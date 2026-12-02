@@ -1,5 +1,8 @@
 # API 通訊規格與邊界
 
+2026-11-05 更新：外部正式介接合約請看 [API_V1.md](API_V1.md) 與 [OpenAPI v1](docs/openapi-v1.json)。本文件以下內容為既有本機管理／設備模擬接口，與 v1 認證及回應格式分開。
+
+
 版本：draft-2026-11-03。此文件記錄本機原型的實際介面；尚未宣告為可交付外部廠商的正式 v1。目前介接服務、WCS、RCS、ECS 及三台 AGV 共七個獨立程序，共用一個 Rust 專案。設備位址目前固定為本機連接埠，跨電腦部署與正式認證尚待實作。
 
 ## 角色與資料責任
@@ -49,6 +52,44 @@
 | legacy 舊版相容 | 介接服務 GET /api/vehicle | 固定取 CT-SIM-01，外部改用 /api/vehicles |
 
 介接服務的模擬移車、建立阻擋情境、路段復歸三個接口已移除，呼叫回 404。RCS 模擬接口仍保留供內部測試。
+
+### 車端接單結果
+
+`POST /api/missions` 成功回傳 `accepted: true`、`task_id` 與 `vehicle_id`。同一車端程序內重送已接任務會回傳 `duplicate: true`，沿用原任務。
+
+車端拒絕時回傳 `accepted: false`、`task_id`、`vehicle_id`、`code` 和 `error`。HTTP 400 使用 `INVALID_MISSION`。HTTP 409 可能是 `VEHICLE_RESTARTED`、`VEHICLE_MISMATCH`、`VEHICLE_BUSY`、`VEHICLE_PAUSED` 或 `CALLBACK_PENDING`。
+
+RCS 能核對車號與任務的明確拒絕時，任務進入 `FAILED`，並保存 `dispatch_issue: {outcome: "REJECTED", code, message}`。網路失敗、回覆不符或回覆與既有道路許可矛盾時，任務進入 `INTERRUPTED`，保存 `outcome: "UNKNOWN"` 與原因。兩種情況皆不自動重派。結果不明時保留原指派及未確認的交管預約。
+
+### AGV 接單後的故障回報
+
+AGV 透過 `POST /api/events` 回傳 `status: "FAULTED"`、`boot_id`、`seq`、`vehicle_id`、`task_id`、進度和 `fault`。後者包含 `code`、`at`（毫秒時間戳）、`x/y`（最後模擬座標）、`node` 和 `road_edge`。故障碼為 `DRIVE_FAULT` 或 `LOCALIZATION_LOST`。RCS 以 `INTERRUPTED` 保存，故障資料在任務的 `execution_fault` 欄位。
+
+車端本機 `POST /api/sim/fault` 可用 `TRIGGER`、`task_id`、`code` 觸發故障。回報送達後，以 `CLEAR` 和相同 `task_id` 清除車端訊號。RCS 仍保留未確認的路權和原任務，需完成模擬復歸或 WCS 人工結案。
+
+### 模擬車輛派車條件
+
+`GET /api/state` 與心跳的 `readiness` 提供 `control_mode`（AUTO / MANUAL / MAINTENANCE）、`safety_state`（NORMAL / PROTECTIVE_STOP / EMERGENCY_STOP）、`cargo_state`（EMPTY / LOADED / UNKNOWN）。車端停妥後可用 `POST /api/sim/readiness` 設定，設定於重啟後保留。資料缺欄位或值不合法時暫停派車，舊版車端未提供 readiness 時保持既有相容模式。
+
+RCS 檢查自動模式、正常安全狀態、適用的載貨狀態及回充門檻。自動讓位與新作業用車也採相同條件。原 WCS 作業已確認取料且鎖定原車時，可在內部 MOVE 子任務帶 `allow_loaded: true`，允許原車載貨移動。模擬載貨欄位可在車端設定，ECS 作業交接結果由 WCS 另外保存。
+
+### RCS 回充
+
+以 `GET/POST /api/charging/policy` 讀寫 RCS 的 `general_below`、`forced_below` 與 `target`，預設 35、20、80。低於一般門檻而且 RCS 與 WCS 無待派工作時回充。低於強制門檻後暫停接新單或自動讓位，已保留的原 WCS 作業可完成。強制狀態會維持到達標且確認離站。已預約週期保留預約當下目標。
+
+RCS 使用現有路權派出回充移動，確認停妥後呼叫車端 `POST /api/sim/charge` 模擬增加電量。車輛未確認離站前保留充電站，即使收到完成充電回報。車端重啟或移動結果不明時轉待人工核對。自動派車暫停期間，已開始的充電仍可完成，新的回充和離站等到派車恢復。
+
+### 模擬行駛耗電
+
+車端 `GET /api/state` 保留無條件捨去小數的 `battery` 整數百分比，另提供 `battery_percent`（兩位小數）及 `distance_traveled`（本次啟動後累計行駛的路網示意單位）。主動心跳也可帶 `battery_percent`。每行駛一單位消耗 0.05 個百分點，包含讓位、前往充電站及離站路段。RCS 按目前規劃路徑評估車輛是否能抵達充電站，也會在需要時補足離站用電，最高充到 100%。
+
+若行駛耗盡電量，車端在耗盡位置停車並透過原任務事件回報 `BATTERY_DEPLETED`。RCS 將任務轉為中斷並保留路權，等候人工核對。
+
+### AGV 主動車況心跳
+
+新車端約每秒對 RCS 發 `POST /api/heartbeat`，包含車號、啟動識別、版本（`1`）、同次啟動內遞增的序號、取樣時間、電量、位置、暫停、任務與故障旗標。RCS 只接受來源車號及啟動識別與已核對車輛一致、時效有效的資料。重複或倒序回覆 `ignored: true`，不延長期限。
+
+RCS 接收期限預設 5 秒，可於啟動前以 `RCS_HEARTBEAT_TIMEOUT_MS` 設定 2000–60000 毫秒。逾時保留原任務與路權，暫停新派車、新通行核准與自動釋放。原啟動識別的新鮮心跳可恢復檢查，車端重啟仍須依既有位置／任務核對流程。舊車端未宣告 `telemetry_version` 時沿用輪詢；宣告版本的車端同時需要有效心跳和輪詢位置。
 
 ## 已實作的資料與處理規則
 

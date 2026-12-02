@@ -2,10 +2,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 mod catalog;
+mod charging;
+mod dispatch;
+mod energy;
+mod fleet_health;
+mod heartbeat;
+mod readiness;
+mod vehicle_fault;
 mod navigation;
 mod traffic;
 mod yielding;
 mod workflow;
+mod protocol;
 use std::{
     collections::VecDeque,
     fs,
@@ -46,10 +54,11 @@ fn fleet_states() -> Vec<Value> {
         .iter()
         .map(
             |(id, port)| match http(*port, "GET", "/api/state", Value::Null) {
-                Ok(mut v) => {
+                Ok(mut v) if v["vehicle_id"]==*id => {
                     v["port"] = json!(port);
                     v
                 }
+                Ok(_) => json!({"vehicle_id":id,"port":port,"online":false,"error":"車端車號與連線設定不符"}),
                 Err(e) => json!({"vehicle_id":id,"port":port,"online":false,"error":e}),
             },
         )
@@ -65,11 +74,38 @@ const FLEET_UI: &str = include_str!("../web/fleet.html");
 const STATION_UI: &str = include_str!("../web/stations.html");
 const STATION_SCRIPT: &str = include_str!("../web/stations.js");
 const FACTORY_SCRIPT: &str = include_str!("../web/factory.js");
+const MODEL_LIBRARY_UI: &str = include_str!("../web/model-library.html");
+const MODEL_LIBRARY_SCRIPT: &str = include_str!("../web/model-library.js");
+const FACTORY_MODELS: &str = concat!(
+    "const SimuLab = (() => {\n",
+    include_str!("../web/vendor/simulab/engine.js"),
+    "\nreturn {Cam,Xf,drawBox,drawCyl,drawPrism,rrPlan,fillStroke,onPlane};\n})();\n",
+    include_str!("../web/factory-models.js"),
+);
 const ROAD_SCRIPT: &str = include_str!("../web/roads.js");
 const CONSOLE_SCRIPT: &str = include_str!("../web/console.js");
 const WORKFLOW_UI: &str = include_str!("../web/workflow.html");
 const WORKFLOW_SCRIPT: &str = include_str!("../web/workflow.js");
-const APP_THEME: &str = include_str!("../web/theme.css");
+const APP_THEME: &str = concat!(
+    include_str!("../web/vendor/astryx/neutral.css"),
+    "\n",
+    include_str!("../web/theme.css"),
+    "\n",
+    include_str!("../web/astryx-workbench.css"),
+);
+
+fn theme_asset(request: &Request) -> Option<Response> {
+    if request.method != "GET" {
+        return None;
+    }
+    let font: &[u8] = match request.path.as_str() {
+        "/assets/astryx/figtree-400.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-400-normal.woff2"),
+        "/assets/astryx/figtree-600.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-600-normal.woff2"),
+        "/assets/astryx/figtree-700.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-700-normal.woff2"),
+        _ => return None,
+    };
+    Some(Response { code: 200, body: font.to_vec(), content_type: "font/woff2" })
+}
 const APP_SHELL: &str = include_str!("../web/shell.html");
 fn app_shell(role: &str) -> String {
     APP_SHELL.replace("__AGV_PORT__", &if role == "agv" { vehicle_port(vehicle_id()).unwrap_or(8212) } else { 8212 }.to_string())
@@ -118,6 +154,10 @@ struct Task {
     parent_task: Option<String>,
     #[serde(default)]
     job_id: Option<String>,
+    #[serde(default)]
+    allow_loaded: bool,
+    #[serde(default)]
+    charge_move: bool,
     request_id: String,
     from: String,
     to: String,
@@ -127,6 +167,10 @@ struct Task {
     created_at: u64,
     updated_at: u64,
     note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dispatch_issue: Option<dispatch::DispatchIssue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_fault: Option<vehicle_fault::Fault>,
     last_seq: u64,
     #[serde(default)]
     assigned_vehicle: Option<String>,
@@ -161,6 +205,8 @@ struct Event {
 #[derive(Serialize, Deserialize)]
 struct RcsState {
     #[serde(default)]
+    charging: charging::Charging,
+    #[serde(default)]
     job_cancellations: Vec<workflow::JobCancellation>,
     #[serde(default)]
     job_recoveries: Vec<workflow::recovery::Receipt>,
@@ -171,6 +217,8 @@ struct RcsState {
     auto_dispatch: bool,
     #[serde(skip)]
     storage_error: Option<String>,
+    #[serde(skip)]
+    heartbeats: heartbeat::Receipts,
     #[serde(default)]
     traffic: traffic::Traffic,
     #[serde(default)]
@@ -179,12 +227,14 @@ struct RcsState {
 impl Default for RcsState {
     fn default() -> Self {
         Self {
+            charging: charging::Charging::default(),
             job_cancellations: vec![],
             job_recoveries: vec![],
             job_locks: vec![],
             tasks: vec![],
             events: VecDeque::new(),
             auto_dispatch: true,
+            heartbeats: heartbeat::Receipts::default(),
             storage_error: None,
             traffic: traffic::Traffic::default(),
             roads: navigation::RoadState::default(),
@@ -234,9 +284,16 @@ fn load() -> Result<RcsState, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => RcsState::default(),
         Err(e) => return Err(e.to_string()),
     };
+    for observation in &mut s.traffic.observations {
+        observation["online"] = json!(false);
+    }
     let mut ids = vec![];
     for t in &mut s.tasks {
         if !terminal(&t.status) && t.status != "QUEUED" {
+            if t.status == "DISPATCHING" {
+                t.dispatch_issue = Some(dispatch::DispatchIssue::unknown(
+                    "DELIVERY_RCS_RESTARTED", "RCS 重啟前未保存車端接單結果"));
+            }
             t.status = "INTERRUPTED".into();
             t.note = "RCS 重啟，先前執行結果待人工確認；不自動重派。".into();
             t.updated_at = now();
@@ -265,6 +322,12 @@ struct Mission {
     to: String,
     #[serde(default = "default_vehicle_id")]
     vehicle_id: String,
+    #[serde(default)]
+    allow_loaded: bool,
+    #[serde(default)]
+    charge_move: bool,
+    #[serde(default)]
+    min_battery: Option<u8>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Callback {
@@ -275,6 +338,10 @@ struct Callback {
     phase: String,
     #[serde(default = "default_vehicle_id")]
     vehicle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fault: Option<vehicle_fault::Fault>,
 }
 #[derive(Clone)]
 struct Active {
@@ -285,6 +352,12 @@ struct Active {
 }
 struct Vehicle {
     active: Option<Active>,
+    execution_fault: Option<Callback>,
+    display_name: String,
+    model: String,
+    energy: energy::Energy,
+    readiness: readiness::Readiness,
+    charging: Option<charging::OnboardCharge>,
     x: f64,
     y: f64,
     paused: bool,
@@ -299,10 +372,25 @@ struct Vehicle {
     route_token: Option<String>,
     road_edge: Option<(String, String)>,
 }
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VehicleProfile {
+    battery: u8,
+    display_name: String,
+    model: String,
+}
+
 impl Default for Vehicle {
     fn default() -> Self {
         Self {
             active: None,
+            execution_fault: None,
+            readiness: readiness::Readiness::default(),
+            charging: None,
+            display_name: vehicle_id().into(),
+            model: "SIM-LIFT".into(),
+            energy: energy::Energy::default(),
             x: match vehicle_id() {
                 "CT-SIM-02" => 48.,
                 "CT-SIM-03" => 65.,
@@ -385,13 +473,24 @@ fn record_trace(
     {
         return;
     }
+    let source = if role == "central"
+        && req.path.starts_with("/api/v1/")
+        && req.source == "browser"
+        && !req.headers.contains_key("sec-fetch-site")
+        && !req.headers.contains_key("origin")
+    {
+        "api-client"
+    } else {
+        req.source.as_str()
+    };
     let mut traces = trace_store().lock().unwrap();
-    // Sample repeated state polling; keep every task/control request and callback.
-    if req.method == "GET"
+    // Sample routine vehicle telemetry while retaining task and control requests.
+    if (req.method == "GET" || req.path == "/api/heartbeat")
         && traces.iter().any(|t| {
-            t.method == "GET"
-                && t.source == req.source
+            t.method == req.method
+                && t.source == source
                 && t.path == req.path
+                && (req.path != "/api/heartbeat" || t.status == res.code)
                 && at.saturating_sub(t.at) < 2000
         })
     {
@@ -431,7 +530,7 @@ fn record_trace(
         received_at: at,
         response_ready_at,
         responded_at,
-        source: req.source.clone(),
+        source: source.into(),
         target: role.into(),
         port,
         method: req.method.clone(),
@@ -464,6 +563,8 @@ struct Request {
     path: String,
     body: Vec<u8>,
     source: String,
+    query: String,
+    headers: std::collections::BTreeMap<String,String>,
 }
 struct Response {
     code: u16,
@@ -513,13 +614,20 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or("").split_whitespace();
     let method = first.next().unwrap_or("").to_string();
-    let path = first
-        .next()
-        .unwrap_or("")
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .to_string();
+    let target = first.next().unwrap_or("");
+    let (path,query) = target.split_once('?').unwrap_or((target,""));
+    let path = path.to_string();
+    let query = query.to_string();
+    let mut headers = std::collections::BTreeMap::new();
+    for line in head.lines().skip(1) {
+        if let Some((key,value))=line.split_once(':') {
+            let key=key.to_ascii_lowercase();
+            if headers.insert(key.clone(),value.trim().to_string()).is_some()
+                && matches!(key.as_str(),"authorization"|"idempotency-key") {
+                return Err("Duplicate security header".into());
+            }
+        }
+    }
     let mut length = 0usize;
     let mut lengths = 0;
     for l in head.lines().skip(1) {
@@ -591,6 +699,8 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
         path,
         body: data[end..end + length].to_vec(),
         source,
+        query,
+        headers,
     })
 }
 fn http(port: u16, method: &str, path: &str, body: Value) -> Result<Value, String> {
@@ -648,10 +758,27 @@ fn proxy(port: u16, r: &Request) -> Response {
 
 fn rcs_state_json(state: &Shared<RcsState>) -> Value {
     let s = state.lock().unwrap();
-    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":s.roads.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
+    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":s.roads.view(),"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
 }
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
+    if r.method == "GET" {
+        let asset: Option<(&[u8], &str)> = match r.path.as_str() {
+            "/assets/eq001/AGV_Forklift_Web.glb" => Some((include_bytes!("../web/assets/eq001/AGV_Forklift_Web.glb"), "model/gltf-binary")),
+            "/assets/eq001/AGV_Carrier.glb" => Some((include_bytes!("../web/assets/eq001/AGV_Carrier.glb"), "model/gltf-binary")),
+            "/assets/eq001/AGV_SIMULAB.mjs" => Some((include_bytes!("../web/assets/eq001/AGV_SIMULAB.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq001/eq001-three.mjs" => Some((include_bytes!("../web/vendor/three/eq001-three.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq001/viewer.mjs" => Some((include_bytes!("../web/eq001-viewer.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq002/AGV_Roller_Web.glb" => Some((include_bytes!("../web/assets/eq002/AGV_Roller_Web.glb"), "model/gltf-binary")),
+            "/assets/eq002/viewer.mjs" => Some((include_bytes!("../web/eq002-viewer.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq002/AGV_Roller.mjs" => Some((include_bytes!("../web/assets/eq002/AGV_Roller.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq002/AGV_Roller_Config.json" => Some((include_bytes!("../web/assets/eq002/AGV_Roller_Config.json"), "application/json")),
+            _ => None,
+        };
+        if let Some((body, content_type)) = asset {
+            return Some(Response { code: 200, body: body.to_vec(), content_type });
+        }
+    }
     if role != "agv" {
         if r.path.starts_with("/api/jobs/") && (r.path.ends_with("/recover")||r.path.ends_with("/continue")) && role=="central" {return Some(error(403,"人工復歸／接續請至內部 WCS 操作頁"));}
         if r.path == "/api/jobs" || r.path.starts_with("/api/jobs/") {
@@ -683,13 +810,15 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
                 .replace("<!-- PROJECT-NOTES -->", NOTES_UI)
                 .replace("<!-- CURRENT-ARCHITECTURE -->", ARCHITECTURE_UI)
                 .replace("<!-- FLEET-UI -->", FLEET_UI)
+                .replace("<!-- MODEL-LIBRARY -->", MODEL_LIBRARY_UI)
                 .replace("<!-- WORKFLOW-UI -->", WORKFLOW_UI)
                 .replace("<!-- STATION-UI -->", STATION_UI)
                 .replace(
                     "<!-- APP-SCRIPT -->",
                     &format!(
-                        "{}\n{}\n{}\n{}\n{}\n{}",
-                        APP_SCRIPT, STATION_SCRIPT, CONSOLE_SCRIPT, FACTORY_SCRIPT, ROAD_SCRIPT, WORKFLOW_SCRIPT
+                        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                        APP_SCRIPT, STATION_SCRIPT, FACTORY_MODELS, MODEL_LIBRARY_SCRIPT,
+                        CONSOLE_SCRIPT, FACTORY_SCRIPT, ROAD_SCRIPT, WORKFLOW_SCRIPT
                     ),
                 )
                 .replace("__ROLE__", role)
@@ -725,7 +854,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         }
         let rcs = rcs_state_json(state.expect("RCS snapshot requires local state"));
         // UI refreshes read the observations maintained by the dispatch loop.
-        let vehicles = state.unwrap().lock().unwrap().traffic.observations.clone();
+        let vehicles = fleet_health::view(&state.unwrap().lock().unwrap());
         let current_id = if role == "agv" {
             vehicle_id()
         } else {
@@ -770,6 +899,8 @@ struct NewTask {
     to: String,
     #[serde(default)]
     requested_vehicle: Option<String>,
+    #[serde(default)]
+    allow_loaded: bool,
 }
 fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
     if let Some(r) = common("rcs", r, Some(s)) {
@@ -779,13 +910,26 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         ("GET", "/api/state") => {
             ok(rcs_state_json(s))
         }
-        ("GET", "/api/vehicles") => ok(json!({"vehicles":fleet_states()})),
+        ("GET", "/api/vehicles") => {
+            let mut fleet=fleet_states();
+            let state=s.lock().unwrap();
+            for car in &mut fleet {
+                let (code,message)=fleet_health::reason(&state,car);
+                heartbeat::decorate(&state,car);
+                car["dispatch_code"]=json!(code);
+                car["dispatch_reason"]=json!(message);
+                car["dispatch_eligible"]=json!(code=="READY");
+            }
+            ok(json!({"vehicles":fleet}))
+        }
+        ("POST", "/api/sim/reconnect") => fleet_health::confirm(s,r),
         ("POST", "/api/job-lock") => workflow::vehicle_lock(s,r,false),
         ("POST", "/api/job-unlock") => workflow::vehicle_lock(s,r,true),
         ("POST", "/api/job-cancel") => workflow::cancel_barrier(s,r),
         ("POST", "/api/job-recover") => workflow::recovery::rcs(s,r),
         ("POST", "/api/job-continue-check") => workflow::continuation::rcs_check(s,r),
         ("POST", "/api/entry") => traffic::entry(s, r),
+        ("GET" | "POST", "/api/charging/policy") => charging::policy(s,r),
         ("POST", "/api/roads/recover") => navigation::recover(s, r),
         ("POST", "/api/sim/park") => traffic::park(s, r),
         ("POST", "/api/sim/blocking-demo") => traffic::demo(s),
@@ -812,6 +956,9 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 return error(400, "請填有效請求編號，並選擇不同的起點與終點。");
             }
             let mut s = s.lock().unwrap();
+            if n.allow_loaded && n.job_id.is_none() {
+                return error(403,"僅限 WCS 已鎖定原車的載貨子任務");
+            }
             if let Some(job)=n.job_id.as_deref() {
                 if workflow::canceled(&s,job) {return error(409,"整張作業正在取消，拒絕新增子任務");}
                 if r.source != "wcs" || n.kind != "MOVE" || !s.job_locks.iter().any(|l|
@@ -820,7 +967,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 }
             }
             if let Some(t) = s.tasks.iter().find(|t| t.request_id == n.request_id) {
-                if t.from != n.from || t.to != n.to || t.requested_vehicle != n.requested_vehicle || t.kind != n.kind || t.job_id != n.job_id {
+                if t.from != n.from || t.to != n.to || t.requested_vehicle != n.requested_vehicle || t.kind != n.kind || t.job_id != n.job_id || t.allow_loaded != n.allow_loaded {
                     return error(409, "相同請求編號已用於另一條路線。");
                 };
                 return ok(json!({"task":t,"duplicate":true}));
@@ -833,8 +980,10 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             }
             let ts = now();
             let t = Task {
+                charge_move: false,
                 kind: n.kind,
                 job_id: n.job_id,
+                allow_loaded: n.allow_loaded,
                 parent_task: None,
                 id: format!("CT-{ts}-{}", s.tasks.len() + 1),
                 request_id: n.request_id,
@@ -846,6 +995,8 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 created_at: ts,
                 updated_at: ts,
                 note: String::new(),
+                dispatch_issue: None,
+                execution_fault: None,
                 last_seq: 0,
                 assigned_vehicle: None,
                 requested_vehicle: n.requested_vehicle,
@@ -884,13 +1035,15 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             save(&mut s);
             ok(json!({"auto_dispatch":enabled}))
         }
+        ("POST", "/api/heartbeat") => heartbeat::receive(s, r),
         ("POST", "/api/events") => {
             let c: Callback = match parse(r) {
                 Ok(v) => v,
                 Err(e) => return e,
             };
-            if !matches!(c.status.as_str(), "RUNNING" | "COMPLETED" | "CANCELED")
+            if !matches!(c.status.as_str(), "RUNNING" | "COMPLETED" | "CANCELED" | "FAULTED")
                 || c.progress > 100
+                || (c.status == "FAULTED") != c.fault.is_some()
             {
                 return error(400, "無效的回報狀態");
             }
@@ -900,6 +1053,9 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             };
             if s.tasks[i].assigned_vehicle.as_deref() != Some(c.vehicle_id.as_str()) {
                 return error(409, "回報車號與任務指派車號不符");
+            }
+            if c.status == "FAULTED" {
+                return vehicle_fault::receive(&mut s, i, &c);
             }
             if terminal(&s.tasks[i].status) || c.seq <= s.tasks[i].last_seq {
                 return ok(json!({"ok":true,"ignored":true}));
@@ -986,7 +1142,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
     }
 }
 fn vehicle_json(v: &Vehicle) -> Value {
-    json!({"role":"agv","vehicle_id":vehicle_id(),"port":vehicle_port(vehicle_id()),"online":true,"mode":"SIMULATION","x":v.x,"y":v.y,"battery":85,"paused":v.paused,"active":v.active.as_ref().map(|a|&a.mission),"phase":v.phase,"progress":v.progress,"last_task":v.last_task,"pending_callbacks":v.pending.len(),"sample_at":now(),"callback_error":v.callback_error,"waiting_for":v.waiting_for,"station":traffic::location(&json!({"x":v.x,"y":v.y})),"current_node":navigation::at(v.x,v.y),"route_path":v.route_path,"route_token":v.route_token,"road_edge":v.road_edge})
+    json!({"role":"agv","vehicle_id":vehicle_id(),"port":vehicle_port(vehicle_id()),"online":true,"mode":"SIMULATION","boot_id":fleet_health::boot_id(),"telemetry_version":heartbeat::VERSION,"readiness":v.readiness,"charging":v.charging,"x":v.x,"y":v.y,"battery":v.energy.whole_percent(),"battery_percent":v.energy.percent(),"distance_traveled":v.energy.distance(),"display_name":v.display_name,"model":v.model,"paused":v.paused,"active":v.active.as_ref().map(|a|&a.mission),"phase":v.phase,"progress":v.progress,"last_task":v.last_task,"execution_fault":v.execution_fault,"pending_callbacks":v.pending.len(),"sample_at":now(),"callback_error":v.callback_error,"waiting_for":v.waiting_for,"station":traffic::location(&json!({"x":v.x,"y":v.y})),"current_node":navigation::at(v.x,v.y),"route_path":v.route_path,"route_token":v.route_token,"road_edge":v.road_edge})
 }
 fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
     if r.method == "GET" && r.path == "/api/snapshot" {
@@ -1000,6 +1156,30 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
     }
     match (r.method.as_str(), r.path.as_str()) {
         ("GET", "/api/state") => ok(vehicle_json(&s.lock().unwrap())),
+        ("POST", "/api/sim/fault") => vehicle_fault::simulate(s, r),
+        ("POST", "/api/sim/readiness") => readiness::simulate(s,r),
+        ("POST", "/api/sim/charge") => charging::start(s,r),
+        ("POST", "/api/sim/profile") => {
+            let mut profile: VehicleProfile = match parse(r) {
+                Ok(profile) => profile,
+                Err(e) => return e,
+            };
+            if profile.battery > 100 {
+                return error(400, "電量必須是 0 至 100 的整數");
+            }
+            profile.display_name = profile.display_name.trim().into();
+            profile.model = profile.model.trim().into();
+            if [&profile.display_name, &profile.model].into_iter().any(|value| {
+                value.is_empty() || value.chars().count() > 40 || value.chars().any(char::is_control)
+            }) {
+                return error(400, "車輛名稱與型號須為 1 至 40 個可顯示字元");
+            }
+            let mut vehicle = s.lock().unwrap();
+            vehicle.energy.set_percent(profile.battery);
+            vehicle.display_name = profile.display_name;
+            vehicle.model = profile.model;
+            ok(vehicle_json(&vehicle))
+        }
         ("POST", "/api/sim/position") => {
             if r.source != "rcs" {
                 return error(403, "模擬位置只能由 RCS 設定");
@@ -1012,7 +1192,10 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
                 return error(400, "未知點位");
             };
             let mut v = s.lock().unwrap();
-            if v.active.is_some() || !v.pending.is_empty() {
+            if v.execution_fault.is_some() {
+                return error(409, "請先在車端清除故障，再由 RCS 核對位置");
+            }
+            if v.active.is_some() || v.charging.is_some() || !v.pending.is_empty() {
                 return error(409, "車輛有任務或回報尚未送完");
             }
             v.route_path.clear();
@@ -1026,35 +1209,53 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
             ok(vehicle_json(&v))
         }
         ("POST", "/api/missions") => {
+            let expected_boot = serde_json::from_slice::<Value>(&r.body).ok()
+                .and_then(|v|v["expected_boot_id"].as_str().map(str::to_owned));
             let m: Mission = match parse(r) {
                 Ok(m) => m,
-                Err(e) => return e,
+                Err(_) => return dispatch::rejected(400, None, "INVALID_MISSION", "任務格式無效"),
             };
+            let reject = |status, code, message| dispatch::rejected(status, Some(&m.task_id), code, message);
+            if expected_boot.as_deref().is_some_and(|boot|boot!=fleet_health::boot_id()){
+                return reject(409, "VEHICLE_RESTARTED", "車端已重啟，請先由 RCS 核對");
+            }
             if !matches!(m.kind.as_str(), "TRANSPORT" | "MOVE" | "YIELD") {
-                return error(400, "未知任務類型");
+                return reject(400, "INVALID_MISSION", "未知任務類型");
+            }
+            if m.allow_loaded && (r.source!="rcs" || m.kind!="MOVE") {
+                return reject(400,"INVALID_MISSION","載貨子任務須由 RCS 交付");
+            }
+            if (m.charge_move||m.min_battery.is_some()) && (r.source!="rcs" || m.min_battery.is_some_and(|b|b>100)) {
+                return reject(400,"INVALID_MISSION","充電任務與電量門檻僅接受 RCS");
             }
             if m.kind == "YIELD"
                 && (m.parent_task.is_none() || !PARKING_NODES.contains(&m.to.as_str()))
             {
-                return error(400, "讓位任務需有原任務編號及可用避讓／空閒點");
+                return reject(400, "INVALID_MISSION", "讓位任務需有原任務編號及可用避讓／空閒點");
             }
             if m.vehicle_id != vehicle_id() {
-                return error(409, "任務指定車號與此車端不符");
+                return reject(409, "VEHICLE_MISMATCH", "任務指定車號與此車端不符");
             }
             if node(&m.from).is_none()
                 || node(&m.to).is_none()
                 || m.from == m.to
                 || m.task_id.is_empty()
             {
-                return error(400, "無效的模擬任務");
+                return reject(400, "INVALID_MISSION", "無效的模擬任務");
             };
             let mut v = s.lock().unwrap();
             if v.seen.contains(&m.task_id) {
-                return ok(json!({"accepted":true,"duplicate":true,"vehicle_id":vehicle_id()}));
+                return ok(json!({"accepted":true,"duplicate":true,"vehicle_id":vehicle_id(),"task_id":m.task_id}));
             }
-            if v.active.is_some() || v.paused || !v.pending.is_empty() {
-                return error(409, "車輛忙碌、暫停或仍有回報待送");
-            };
+            if v.execution_fault.is_some() { return reject(409, "VEHICLE_FAULTED", "車端故障尚未清除"); }
+            if v.charging.is_some(){return reject(409,"VEHICLE_BUSY","車端正在充電");}
+            if let Some((code, message))=readiness::vehicle_block(&v,m.allow_loaded,m.min_battery.unwrap_or(readiness::MIN_BATTERY)) {
+                return reject(409,code,message);
+            }
+            if v.active.is_some() { return reject(409, "VEHICLE_BUSY", "車輛正在執行任務"); }
+            if v.paused { return reject(409, "VEHICLE_PAUSED", "車輛已暫停"); }
+            if !v.pending.is_empty() { return reject(409, "CALLBACK_PENDING", "車輛尚有回報待送"); }
+            let task_id = m.task_id.clone();
             v.seen.push_back(m.task_id.clone());
             while v.seen.len() > 1000 {
                 v.seen.pop_front();
@@ -1071,7 +1272,7 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
             });
             v.progress = 0;
             v.phase = if moving { "已接單，準備前往移動起點" } else { "已接單，準備前往取料點" }.into();
-            ok(json!({"accepted":true,"vehicle_id":vehicle_id()}))
+            ok(json!({"accepted":true,"vehicle_id":vehicle_id(),"task_id":task_id}))
         }
         ("POST", "/api/control") => {
             let p: Value = match parse(r) {
@@ -1101,6 +1302,8 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
                 progress: v.progress,
                 phase: "模擬走行已取消".into(),
                 vehicle_id: vehicle_id().into(),
+                boot_id: None,
+                fault: None,
             };
             v.last_task = Some(c.clone());
             v.pending.push_back(c);
@@ -1113,6 +1316,7 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
     }
 }
 fn integration_handler(r: &Request) -> Response {
+    if let Some(result)=protocol::integration(r) {return result;}
     if let Some(r) = common("central", r, None) {
         return r;
     }
@@ -1137,9 +1341,11 @@ fn dispatch_loop(s: Shared<RcsState>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(500));
         let fleet = fleet_states();
-        {
+        let check_general={charging::needs_demand_check(&s.lock().unwrap(),&fleet)};
+        let general=check_general&&charging::demand_clear();
+        let starts={
             let mut state = s.lock().unwrap();
-            state.traffic.refresh(&fleet);
+            fleet_health::observe(&mut state,&fleet);
             navigation::release_arrived(&mut state);
             yielding::cancel_orphaned(&mut state);
             let completed: Vec<String> = state
@@ -1153,6 +1359,7 @@ fn dispatch_loop(s: Shared<RcsState>) {
                             && state.traffic.observations.iter().any(|v| {
                                 v["vehicle_id"] == l.vehicle_id
                                     && v["online"] == true
+                                    && heartbeat::ready(&state,v)
                                     && v["active"].is_null()
                                     && v["pending_callbacks"] == 0
                                     && v["sample_at"].as_u64().unwrap_or(0) >= t.updated_at
@@ -1168,9 +1375,10 @@ fn dispatch_loop(s: Shared<RcsState>) {
                     .retain(|l| !completed.contains(&l.task_id));
                 save(&mut state);
             }
-            if !state.auto_dispatch || state.storage_error.is_some() {
-                continue;
-            }
+            charging::plan(&mut state,&fleet,general)
+        };
+        for (port,command) in starts {
+            let _=http(port,"POST","/api/sim/charge",command);
         }
         let mut available: Vec<Value> = fleet
             .into_iter()
@@ -1188,13 +1396,14 @@ fn dispatch_loop(s: Shared<RcsState>) {
                     break;
                 }
                 available.retain(|v| {
-                    !state
+                    fleet_health::movement_ready(&state,v) && !state
                         .roads
                         .leases
                         .iter()
                         .any(|l| Some(l.vehicle_id.as_str()) == v["vehicle_id"].as_str())
                         && !state.traffic.leases.iter().any(|l| {
                             Some(l.vehicle_id.as_str()) == v["vehicle_id"].as_str()
+                                && l.stage!="charger"
                                 && !state.tasks.iter().any(|t| {
                                     t.id == l.task_id && t.kind == "YIELD" && t.status == "QUEUED"
                                 })
@@ -1253,6 +1462,7 @@ fn dispatch_loop(s: Shared<RcsState>) {
                     });
                 }
                 let car = available.remove(0);
+                let expected_boot=car["boot_id"].as_str().map(str::to_owned);
                 let id = car["vehicle_id"].as_str().unwrap().to_string();
                 let port = vehicle_port(&id).unwrap();
                 let t = &mut state.tasks[i];
@@ -1274,45 +1484,19 @@ fn dispatch_loop(s: Shared<RcsState>) {
                 if state.storage_error.is_some() {
                     break;
                 }
-                (t, id, port)
+                let minimum=if t.charge_move||t.job_id.is_some(){0}else{state.charging.policy.forced_below};
+                (t, id, port, expected_boot,minimum)
             };
-            let (task, id, port) = assignment;
-            let result = http(
+            let (task, id, port, expected_boot,minimum) = assignment;
+            let result = http_response(
                 port,
                 "POST",
                 "/api/missions",
-                json!({"task_id":task.id,"vehicle_id":id,"from":task.from,"to":task.to,"kind":task.kind,"parent_task":task.parent_task}),
+                json!({"task_id":task.id,"vehicle_id":id,"from":task.from,"to":task.to,"kind":task.kind,"parent_task":task.parent_task,
+                    "expected_boot_id":expected_boot,"allow_loaded":task.allow_loaded,"charge_move":task.charge_move,"min_battery":minimum}),
             );
             let mut state = s.lock().unwrap();
-            let Some(i) = state.tasks.iter().position(|t| t.id == task.id) else {
-                continue;
-            };
-            match result {
-                Ok(_) => {
-                    if state.tasks[i].status == "DISPATCHING" {
-                        state.tasks[i].status = "RUNNING".into();
-                        state.tasks[i].phase = format!("{id} 已接單");
-                        state.tasks[i].timing.accepted_at = Some(now());
-                        state.tasks[i].updated_at = now();
-                        log_event(&mut state, &task.id, &format!("{id} 已接受任務"));
-                    }
-                }
-                Err(e) => {
-                    if state.tasks[i].status == "DISPATCHING" {
-                        state.tasks[i].status = "INTERRUPTED".into();
-                        state.tasks[i].phase = "交付結果待確認".into();
-                        state.tasks[i].timing.interrupted_at = Some(now());
-                        state.tasks[i].updated_at = now();
-                        state.tasks[i].note = format!("{id}: {e}；不自動改派，請確認車端狀態。");
-                        log_event(
-                            &mut state,
-                            &task.id,
-                            &format!("{id} 的任務交付未確認，不自動重派"),
-                        );
-                    }
-                }
-            }
-            save(&mut state);
+            dispatch::record(&mut state, &task.id, &id, result);
         }
     });
 }
@@ -1385,6 +1569,7 @@ fn vehicle_loop(s: Shared<Vehicle>) {
         }
         let pending = {
             let mut v = s.lock().unwrap();
+            charging::step(&mut v);
             if !v.paused && admission {
                 navigation::advance(&mut v);
             }
@@ -1428,12 +1613,12 @@ fn serve(
             let request = read_request(&mut s);
             let received = now();
             let r = match &request {
-                Ok(r) => match role.as_str() {
+                Ok(r) => theme_asset(r).unwrap_or_else(|| match role.as_str() {
                     "central" => integration_handler(&r),
                     "rcs" => rcs_handler(&rcs, &r),
                     "wcs"|"ecs" => workflow::handler(&role,&r),
                     _ => agv_handler(&agv, &r),
-                },
+                }),
                 Err(e) => error(400, e),
             };
             let response_ready_at = now();
@@ -1483,8 +1668,13 @@ fn main() {
     } else {
         role.into()
     });
+    if let Err(e)=protocol::start(role) {eprintln!("{e}");std::process::exit(1);}
     if let Err(e)=workflow::start(role) {eprintln!("{e}");std::process::exit(1);}
     let state = if role == "rcs" {
+        if let Err(message) = heartbeat::configure() {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
         match load() {
             Ok(s) => s,
             Err(e) => {
@@ -1496,12 +1686,20 @@ fn main() {
         RcsState::default()
     };
     let rcs = Arc::new(Mutex::new(state));
-    let agv = Arc::new(Mutex::new(Vehicle::default()));
+    let mut vehicle=Vehicle::default();
+    if role=="agv" {
+        match readiness::load() {
+            Ok(fields)=>vehicle.readiness=fields,
+            Err(error)=>{eprintln!("AGV readiness unavailable: {error}");std::process::exit(1);}
+        }
+    }
+    let agv = Arc::new(Mutex::new(vehicle));
     if role == "rcs" {
         dispatch_loop(rcs.clone());
     }
     if role == "agv" {
         vehicle_loop(agv.clone());
+        heartbeat::send_loop(agv.clone());
     }
     let port = match role {
         "central" => INTEGRATION,
@@ -1525,6 +1723,8 @@ mod tests {
             path: path.into(),
             body: serde_json::to_vec(&body).unwrap(),
             source: "test".into(),
+            query: String::new(),
+            headers: Default::default(),
         }
     }
     #[test]

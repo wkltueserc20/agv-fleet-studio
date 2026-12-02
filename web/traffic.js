@@ -1,7 +1,8 @@
 (() => {
   const get = id => document.getElementById(id);
+  let openedVehicleQueries = false;
   let traces = [], selected = null, taskOptions = '', tasks = [];
-  let displayPaused = false, latestSnapshot = null, workflowTraces=[];
+  let displayPaused = false, latestSnapshot = null, latestWorkflow = null, jobs = [];
   get('trace-display-toggle').onclick=()=>{
     displayPaused=!displayPaused;
     get('trace-display-toggle').textContent=displayPaused?'繼續更新':'暫停畫面更新';
@@ -14,9 +15,96 @@
     if(!displayPaused&&latestSnapshot) applySnapshot(latestSnapshot);
   };
   const roleLabel = {wcs:'WCS :8215',ecs:'ECS :8216',central:'介接服務 :8210',rcs:'RCS :8211',agv:'AGV :8212',browser:'操作畫面',test:'測試程式','CT-SIM-01':'AGV 01 :8212','CT-SIM-02':'AGV 02 :8213','CT-SIM-03':'AGV 03 :8214'};
+  function sourceLabel(t) {
+    if (t.source === 'api-client') return 'API 呼叫端';
+    return roleLabel[t.source] || t.source || '來源未記錄';
+  }
+  function direction(t) { return sourceLabel(t) + ' → ' + targetLabel(t); }
+  function isV1(t) { return t.path.startsWith('/api/v1/') || t.path === '/api/v1-command'; }
+  function outcome(t) {
+    const reply = t.response ?? {};
+    if (t.status >= 400) return String(reply.message || reply.error || '請求失敗');
+    if (reply._notice) return reply._notice;
+    if (reply.granted === false) return '暫未核准通行' + (reply.reason ? ' · ' + reply.reason : '');
+    if (reply.granted === true) return '已核准通行' + (reply.node ? ' · ' + reply.node : '');
+    if (reply.ignored === true) return '收到回報，未套用更新';
+    if (reply.duplicate === true || reply.code === 'DUPLICATE') return '重複請求 · 沿用既有紀錄';
+    if (reply.accepted === false || reply.ok === false) return '接收方回報未接受';
+    if (isRcsQuery(t) && Number.isFinite(reply.battery)) {
+      return ['電量 '+reply.battery+'%',reply.current_node || reply.station,reply.phase].filter(Boolean).join(' · ');
+    }
+    if(t.path==='/api/heartbeat')return '心跳已驗收 · 序號 '+reply.seq;
+    const record = reply.data ?? reply.task ?? reply.job ?? reply.interaction ?? reply;
+    if (Array.isArray(record)) return '回傳 ' + record.length + ' 筆資料';
+    if (Number.isInteger(record.total)) return '查詢共 ' + record.total + ' 筆';
+    const info = [record.missionCode || record.id, record.status, record.current_node || record.station].filter(Boolean);
+    if (info.length) return info.join(' · ');
+    if (t.status === 202) return '已受理，等待後續處理';
+    if (reply.accepted === true) return '接收方已接受';
+    return reply.code || (t.method === 'GET' ? '已回傳查詢結果' : '已回應');
+  }
+  function v1Operation(t) {
+    const path = t.path === '/api/v1-command' && typeof t.request?.path === 'string' ? t.request.path : t.path;
+    const method = t.request?.method || t.method;
+    if (path.endsWith('/capabilities')) return '查詢支援能力';
+    if (path.includes('/robots')) return '查詢車況';
+    if (path.endsWith('/resume')) return '上游放行目前步驟';
+    if (path.endsWith('/cancel')) return '提出取消任務';
+    if (path.endsWith('/replay')) return '重新排送事件回呼';
+    if (path.includes('/missions')) return method === 'POST' ? '建立新版任務' : '查詢新版任務';
+    return '新版介接請求';
+  }
+  function requestSummary(t) {
+    const body = (t.path === '/api/v1-command' ? t.request?.body : t.request) ?? {};
+    if ((t.request?.method || t.method) === 'GET') return '查詢 ' + (t.request?.path || t.path);
+    const steps = Array.isArray(body.steps)
+      ? body.steps.map(s => [s?.target?.code, s?.action !== 'NONE' ? s?.action : null, s?.waitFor === 'UPSTREAM' ? '等放行' : null].filter(Boolean).join('／')).filter(Boolean).join(' → ')
+      : '';
+    const route = body.from && body.to ? body.from + ' → ' + body.to : '';
+    const details = [body.missionCode || body.task_id || body.job_id, steps || route || body.station, body.kind || body.action || body.mode || body.status,
+      Number.isFinite(body.progress) ? '進度 ' + body.progress + '%' : null,
+      Number.isInteger(body.stepIndex) ? '步驟 ' + body.stepIndex : null,
+      Array.isArray(body.robotIds) ? (body.robotIds.length ? body.robotIds.join('、') : steps ? '自動選車' : null) : null];
+    return details.filter(Boolean).join(' · ') || (t.request == null ? '無請求本文' : '查看請求欄位');
+  }
   function isRcsQuery(t){return t.source==='rcs'&&t.target==='agv'&&t.method==='GET'&&t.path==='/api/state';}
+  const hops = {
+    CREATE: {label:'下單', match:t=>t.path==='/api/tasks'&&t.target==='rcs'
+      ||t.path==='/api/jobs'&&t.target==='wcs'
+      ||t.path==='/api/v1/missions'&&t.target==='central'},
+    DISPATCH: {label:'RCS → AGV 派車', match:t=>t.source==='rcs'&&t.target==='agv'&&t.path==='/api/missions'},
+    REPORT: {label:'AGV → RCS 任務回報', match:t=>t.target==='rcs'&&t.path==='/api/events'
+      &&(t.source==='agv'||t.source.startsWith('CT-SIM-'))},
+    EQUIPMENT: {label:'WCS → ECS 設備握手', match:t=>t.source==='wcs'&&t.target==='ecs'&&t.path==='/api/interactions'}
+  };
+  function matchesType(type, t) {
+    if (hops[type]) return t.method==='POST' && hops[type].match(t);
+    if(t.path==='/api/heartbeat')return type==='HEARTBEAT'||type==='ALL';
+    return type==='ALL' || (type==='V1' ? isV1(t) : type==='RCS_QUERY' ? isRcsQuery(t) : t.method===type);
+  }
+  function relatedJob(t) {
+    return t.job_id || tasks.find(task=>task.id===t.task_id)?.job_id;
+  }
+  function emptyMessage(type, task, car, hop) {
+    if (!hops[type]) return task!=='all' && ['GET','RCS_QUERY'].includes(type)
+      ? '車況查詢通常不帶任務編號。可改選全部任務查看輪詢。'
+      : '目前沒有符合篩選的傳輸紀錄。';
+    const selectedJob = jobs.find(j=>j.id===task || j.task_ids?.includes(task));
+    const latestJob = task==='all' && car==='all' && hop==='all'
+      ? jobs.at(-1) : null;
+    const job = selectedJob || latestJob;
+    const parts = ['目前沒有符合篩選的「'+hops[type].label+'」紀錄。'];
+    if (job && job.wait_reason) {
+      parts.push('作業 '+job.id+'：'+job.wait_reason+'。');
+      if (job.step==='WAIT_SOURCE' && !job.task_ids?.length) parts.push('WCS 尚未建立 RCS 子任務，這張作業還沒派車。');
+    }
+    if (type==='REPORT') parts.push('AGV 接單後才會主動回報進度；待命車況可用「看 RCS 查詢車況」查看。');
+    if (task!=='all'||car!=='all'||hop!=='all') parts.push('可放寬任務、車輛或傳輸方向篩選。');
+    parts.push('傳輸區顯示服務本次啟動後保留的紀錄。');
+    return parts.join(' ');
+  }
   function targetLabel(t){return t.target==='agv'?(t.vehicle_id||t.response?.vehicle_id||'AGV')+' :'+t.port:(roleLabel[t.target]||t.target);}
-  function openQueries(vehicle='all',trace=null){get('trace-task').value='all';get('trace-type').value='RCS_QUERY';get('trace-vehicle').value=vehicle;selected=trace?.id||traces.find(t=>isRcsQuery(t)&&(vehicle==='all'||traceCar(t)===vehicle))?.id||null;draw();}
+  function openQueries(vehicle='all',trace=null){get('trace-task').value='all';get('trace-direction').value='all';get('trace-type').value='RCS_QUERY';get('trace-vehicle').value=vehicle;selected=trace?.id||traces.find(t=>isRcsQuery(t)&&(vehicle==='all'||traceCar(t)===vehicle))?.id||null;draw();}
   function pollingCards(){
     get('rcs-query-cards').replaceChildren();
     ['CT-SIM-01','CT-SIM-02','CT-SIM-03'].forEach((id,i)=>{const trace=traces.find(t=>isRcsQuery(t)&&traceCar(t)===id);const card=document.createElement('button');card.type='button';card.className='rcs-query-card';card.dataset.vehicle=id;card.setAttribute('aria-pressed',String(trace?.id===selected));card.disabled=!trace;
@@ -32,6 +120,10 @@
     return new Date(Number(ms) + 8*3600000).toISOString().replace('T',' ').replace('Z',' +08:00');
   }
   function explanation(t) {
+    if (isV1(t)) return t.path === '/api/v1-command'
+      ? '介接服務將已驗證的客戶請求轉交 WCS。此次操作為「' + v1Operation(t) + '」。'
+      : '外部介接入口收到「' + v1Operation(t) + '」。受理請求與車輛執行完成是不同狀態。';
+    if (t.path.startsWith('/api/v1-review/')) return '操作員提交人工確認，WCS 保存後核對原車、設備及保留資源。';
     if(t.path.startsWith('/api/jobs/')&&t.path.endsWith('/cancel'))return '提出取消整張作業；HTTP 202 只代表已保存要求。WCS 會協調 RCS／ECS，最終可能為已取消、待人工確認或交接已完成。';
     if(t.path.startsWith('/api/jobs/')&&t.path.endsWith('/recover'))return '內部操作員提出人工確認與模擬復歸；202 表示已保存，WCS 核對 ECS／RCS 後才解除保留，原搬運流程不恢復。';
     if(t.path==='/api/job-recover')return 'WCS 請 RCS 核對停止、最新車況、目標占用與作業保留；直接設定模擬位置後保存收據並解除資源，同一確認不重做。';
@@ -49,7 +141,8 @@
     if(t.path==='/api/interactions')return 'WCS 請 ECS 執行模擬取料／放料握手，以 command_id 去重；回應包含允許與完成狀態。';
     if(t.path==='/api/equipment/sim/signals')return '操作員切換模擬機台信號，非實際 PLC 點位寫入。';
     if(t.path==='/api/tasks'&&t.request?.kind==='MOVE') return t.target==='central'?'介接服務接收點到點移動需求，轉交 RCS 建單；不執行取料或放料。':'RCS 建立 MOVE 點到點移動任務，回傳任務編號；後續再派發給可用 AGV。';
-    if(isRcsQuery(t)) return 'RCS 主動查詢 '+(t.vehicle_id||t.response?.vehicle_id||'AGV')+' 的車況；AGV 回傳位置、電量及任務狀態。這筆是 GET 查詢，不是 AGV 主動推送。';
+    if(isRcsQuery(t)) return 'RCS 主動查詢 '+(t.vehicle_id||t.response?.vehicle_id||'AGV')+' 的位置、電量與任務狀態。';
+    if(t.path==='/api/heartbeat')return 'AGV 定期上報車況。RCS 核對啟動識別、版本及序號後，更新最後心跳時間。';
     if(t.path==='/api/roads/recover') return '操作員手動設定模擬車到等待點並解除待確認的道路預約；不是行駛任務或真車控制。';
     if(t.path==='/api/entry') return t.response?.granted?'RCS 確認點位可用並保存預留，允許此車前進。':'車端申請進站；點位占用、預留或任務條件不符時，保持原位等待。';
     if(t.path==='/api/sim/blocking-demo') return '設定三台模擬車的位置，並建立指定 AGV01 執行的 A → B 測試任務。';
@@ -61,16 +154,21 @@
     if(t.path.startsWith('/api/cancel/')) return '取消指定任務；執行中的任務需交由車端處理。';
     if(t.path==='/api/dispatch') return '操作人員切換 RCS 是否繼續派發排隊任務。';
     if(t.path==='/api/control') return '操作人員暫停或恢復模擬 AGV。';
-    return '服務讀取目前任務或車輛狀態，供畫面刷新與派車判斷。';
+    return t.method === 'GET' ? '向接收端查詢資料。' : '向接收端提交請求。';
   }
   function describe(t) {
+    if (isV1(t)) return [
+      t.method === 'GET' ? 'GET 查詢透過網址指定，沒有 JSON 本文。' :
+      t.path === '/api/v1-command' ? 'method／path 是原始操作；client 是客戶識別；body 是轉交參數。' : 'missionCode 是外部任務編號；steps 是目的點與動作；robotIds 可指定候選車。',
+      'code 是 API 結果；data.status 是任務狀態；requestId 可用來追查該次回應。'
+    ];
     if(t.path==='/api/entry'&&tasks.find(task=>task.id===t.task_id)?.kind==='MOVE') return ['MOVE 點到點任務：pickup＝先前往移動起點；destination＝移動到終點；均不取放料。','granted＝通行許可；path＝核准路徑；route_token＝路徑預約。HTTP 200 仍可能需要等待。'];
     if(t.path==='/api/entry') return ['task_id＝執行任務；vehicle_id＝申請車號；stage＝pickup 取料站、destination 目的地或 move 讓位移動。','granted＝是否允許前進；path＝核准路徑；route_token＝路徑預約編號；node＝目標點；reason／blockers＝等待原因。HTTP 200 仍可能 granted:false。'];
     if(t.path==='/api/tasks') return ['request_id＝下單去重編號；kind＝TRANSPORT 搬運或 MOVE 點到點移動；from／to＝起終點。MOVE 不執行取放料。','task.id＝RCS 任務單號；timing＝任務時間點（Unix 毫秒）；duplicate＝是否重送。'];
     if(t.path==='/api/missions') return ['task_id＝RCS 任務編號；vehicle_id＝指定車號；kind＝TRANSPORT 搬運、MOVE 點到點移動或 YIELD 讓位；parent_task＝原任務；from／to＝起終點。','accepted＝車端是否接受；duplicate＝是否已收過此任務。'];
     if(t.path==='/api/events') return ['vehicle_id＝回報車號；seq＝順序；status＝狀態；progress＝百分比；phase＝目前步驟。','ok＝RCS 是否接收；ignored＝重複、舊順序或任務已結束而略過。'];
     if(t.method==='GET') return ['GET 沒有 JSON 本文，查詢目標由網址決定。','這是該次查詢的實際回應快照，不是目前即時值。'];
-    return ['實際送出的控制參數。','實際回應；error 代表失敗原因。'];
+    return ['接收服務記錄的請求參數。','接收服務產生的回應；error 代表失敗原因。'];
   }
   function addClock(parent,label,value) {
     const item=document.createElement('div'); item.className='api-clock';
@@ -82,9 +180,15 @@
   function milestone() {
     const requested=get('trace-task').value;
     const current=traces.find(t=>t.id===selected);
-    const task=tasks.find(t=>t.id===(requested==='all'?current?.task_id:requested)) || (requested==='all'?tasks[tasks.length-1]:null);
+    const task=tasks.find(t=>t.id===(requested==='all'?current?.task_id:requested));
+    const job = jobs.find(j=>j.id===(requested==='all' && current ? relatedJob(current) : requested))
+      || (requested==='all' && !current ? jobs.at(-1) : null);
     get('task-times').replaceChildren();
-    if(!task) {get('task-times-title').textContent='任務時間點：等待建立任務';return;}
+    if(!task) {
+      get('task-times-title').textContent = job ? 'WCS 作業 '+job.id+' ｜ '+(job.wait_reason || job.status)
+        : '任務時間點：請選擇有 RCS 任務編號的紀錄';
+      return;
+    }
     get('task-times-title').textContent='任務時間點：'+task.id+' ｜ '+(task.assigned_vehicle||'尚未指派／舊版未記錄');
     const t=task.timing||{};
     addClock(get('task-times'),'RCS 建立任務',task.created_at);
@@ -99,14 +203,20 @@
     if(!t) return;
     get('trace-empty').hidden=true;get('trace-detail').hidden=false;
     get('trace-explain').textContent=explanation(t);
-    get('trace-meta').textContent=`${roleLabel[t.source]||t.source} → ${targetLabel(t)}\n${t.method} http://127.0.0.1:${t.port}${t.path}\nHTTP ${t.status} · 接收端處理 ${t.duration_ms.toFixed(2)} ms${t.write_error?' · 回應傳送失敗：'+t.write_error:''}`;
+    const sender = sourceLabel(t), receiver = targetLabel(t);
+    get('trace-request-hop').textContent = sender + ' → ' + receiver;
+    get('trace-response-hop').textContent = receiver + ' → ' + sender;
+    get('trace-request-summary').textContent = requestSummary(t);
+    get('trace-response-summary').textContent = 'HTTP ' + t.status + ' · ' + outcome(t)
+      + (t.write_error ? ' · 回應寫入失敗' : '');
+    get('trace-meta').textContent=`${t.method} http://127.0.0.1:${t.port}${t.path}\n接收端處理 ${Number(t.duration_ms).toFixed(2)} ms${t.write_error?' · 回應傳送失敗：'+t.write_error:''}`;
     get('trace-times').replaceChildren();
     addClock(get('trace-times'),'① 完整收到請求',t.received_at??t.at);
     addClock(get('trace-times'),'② 回應內容已產生',t.response_ready_at);
     addClock(get('trace-times'),'③ 回應已寫入連線',t.responded_at);
     const desc=describe(t);get('request-desc').textContent=desc[0];get('response-desc').textContent=desc[1];
-    get('trace-request').textContent=t.request===null?'（沒有 JSON 本文）':JSON.stringify(t.request,null,2);
-    get('trace-response').textContent=JSON.stringify(t.response,null,2);
+    get('trace-request').textContent=t.request==null?'（沒有 JSON 本文）':JSON.stringify(t.request,null,2);
+    get('trace-response').textContent=t.response==null?'（沒有回應本文）':JSON.stringify(t.response,null,2);
     get('trace-identity').textContent=`作業：${t.job_id||'不適用'} ｜ 指令：${t.command_id||'不適用'} ｜ 任務：${t.task_id||'此筆沒有任務編號'} ｜ 關聯車輛：${traceCar(t)||'尚未指派／不適用'} ｜ 紀錄 ID：${t.id}`;
   }
   function draw() {
@@ -114,28 +224,44 @@
     const savedScroll=get('trace-list').scrollTop;
     const task=get('trace-task').value,type=get('trace-type').value,car=get('trace-vehicle').value;
     get('api-traffic').classList.toggle('query-view',type==='RCS_QUERY');
-    const visible=traces.filter(t=>(type==='ALL'||(type==='RCS_QUERY'?isRcsQuery(t):t.method===type))&&(task==='all'||t.task_id===task)&&(car==='all'||traceCar(t)===car));
-    get('trace-count').textContent=`符合 ${visible.length} 筆，顯示最新 60 筆`;
+    const hop=get('trace-direction').value;
+    document.querySelectorAll('[data-hop]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.hop===type)));
+    const visible=traces.filter(t=>matchesType(type,t)
+      &&(hop==='all'||direction(t)===hop)&&(task==='all'||t.task_id===task||relatedJob(t)===task)&&(car==='all'||traceCar(t)===car));
+    get('trace-count').textContent=`符合 ${visible.length} 筆，顯示 ${Math.min(60,visible.length)} 筆`;
     get('trace-list').replaceChildren();
     if(!visible.length) {
-      const empty=document.createElement('div');empty.className='empty';empty.textContent=get('trace-task').value!=='all'&&['GET','RCS_QUERY'].includes(get('trace-type').value)?'車況查詢通常不帶任務編號。請選全部任務，或按「看 RCS 查詢車況」。':'尚無符合的傳輸紀錄；可按上方「看 RCS 查詢車況」。';
+      selected=null;
+      const message = emptyMessage(type,task,car,hop);
+      const empty=document.createElement('div');empty.className='empty';empty.textContent=hops[type]?'此類紀錄為 0 筆':message;
+      get('trace-empty').textContent=message;
       get('trace-list').append(empty);get('trace-empty').hidden=false;get('trace-detail').hidden=true;milestone();return;
     }
     if(!visible.some(t=>t.id===selected)) selected=(visible.find(t=>t.path==='/api/tasks'&&t.target==='rcs')||visible[0]).id;
     visible.slice(0,60).forEach(t=>{
       const b=document.createElement('button');b.type='button';b.className='api-entry';b.setAttribute('aria-pressed',String(t.id===selected));
-      const title=document.createElement('strong');title.textContent=(roleLabel[t.source]||t.source)+' → '+targetLabel(t);
-      const path=document.createElement('small');path.textContent=t.method+' '+t.path;
+      const title=document.createElement('strong');title.textContent=direction(t);
+      const path=document.createElement('small');path.textContent=t.method+' '+t.path+(isV1(t)?' · '+v1Operation(t):'');
+      const summary=document.createElement('small');summary.className='trace-row-summary';summary.textContent=outcome(t);
       const info=document.createElement('div');info.className='trace-time';
       const stamp=document.createElement('time');stamp.textContent=time(t.received_at??t.at);stamp.dateTime=new Date(t.received_at??t.at).toISOString();
       const status=document.createElement('span');status.textContent='HTTP '+t.status;
-      info.append(stamp,status);b.append(title,path,info);b.onclick=()=>{selected=t.id;draw();};get('trace-list').append(b);
+      info.append(stamp,status);b.append(title,path,summary,info);b.onclick=()=>{selected=t.id;draw();};get('trace-list').append(b);
     });
     show(visible.find(t=>t.id===selected));milestone();get('trace-list').scrollTop=savedScroll;
   }
   function applySnapshot(snapshot){
-    traces=[...new Map([...(snapshot.traffic||[]),...workflowTraces].map(t=>[t.id,t])).values()].sort((a,b)=>b.at-a.at);tasks=snapshot.rcs?.tasks||[];
-    const ids=[...new Set([...tasks].reverse().map(t=>t.id).concat(traces.map(t=>t.task_id).filter(Boolean)))];
+    jobs=latestWorkflow?.jobs||[];
+    traces=[...new Map([...(snapshot.traffic||[]),...(latestWorkflow?.traffic||[])].map(t=>[t.id,t])).values()].sort((a,b)=>b.at-a.at);tasks=snapshot.rcs?.tasks||[];
+    const directionFilter = get('trace-direction');
+    const previousDirection = directionFilter.value;
+    const directions = [...new Set(traces.map(direction))].sort();
+    directionFilter.replaceChildren(new Option('所有傳輸方向','all'), ...directions.map(hop=>new Option(hop,hop)));
+    if (previousDirection !== 'all' && previousDirection) {
+      if (!directions.includes(previousDirection)) directionFilter.add(new Option(previousDirection,previousDirection));
+      directionFilter.value = previousDirection;
+    }
+    const ids=[...new Set([...jobs].reverse().map(j=>j.id).concat([...tasks].reverse().map(t=>t.id),traces.map(t=>t.task_id).filter(Boolean)))];
     const fingerprint=ids.join('|');
     if(taskOptions!==fingerprint) {
       const previous=get('trace-task').value;get('trace-task').replaceChildren();
@@ -143,17 +269,25 @@
       ids.forEach(id=>{const o=document.createElement('option');o.value=id;o.textContent=id;get('trace-task').append(o);});
       get('trace-task').value=ids.includes(previous)?previous:'all';taskOptions=fingerprint;
     }
-    draw();
+    if (location.hash==='#rcs-queries' && !openedVehicleQueries) {
+      openedVehicleQueries=true;
+      const vehicle=new URLSearchParams(location.search).get('vehicle');
+      openQueries(['CT-SIM-01','CT-SIM-02','CT-SIM-03'].includes(vehicle)?vehicle:'all');
+    } else {
+      draw();
+    }
   }
-  document.addEventListener('workflow-snapshot',event=>{workflowTraces=event.detail.traffic||[];if(!displayPaused&&latestSnapshot)applySnapshot(latestSnapshot);});
+  document.addEventListener('workflow-snapshot',event=>{latestWorkflow=event.detail;if(!displayPaused&&latestSnapshot)applySnapshot(latestSnapshot);});
   document.addEventListener('rcs-snapshot',event=>{
     latestSnapshot=event.detail;
     if(!displayPaused) applySnapshot(latestSnapshot);
   });
   document.querySelectorAll('[data-hop]').forEach(b=>b.onclick=()=>{
-    const task=get('trace-task').value,car=get('trace-vehicle').value;
-    const match=traces.find(t=>(task==='all'||t.task_id===task)&&(car==='all'||traceCar(t)===car)&&(b.dataset.hop==='create'?((t.path==='/api/tasks'&&t.target==='rcs')||(t.path==='/api/jobs'&&t.target==='wcs')):b.dataset.hop==='mission'?t.path==='/api/missions':b.dataset.hop==='equipment'?t.path==='/api/interactions':t.path==='/api/events'&&(t.source==='agv'||t.source.startsWith('CT-SIM-'))));
-    if(match){get('trace-type').value='POST';selected=match.id;draw();}
+    get('trace-direction').value='all';
+    get('trace-type').value=b.dataset.hop;
+    selected=null;
+    draw();
   });
   get('trace-task').onchange=()=>{selected=null;draw();};get('trace-type').onchange=()=>{selected=null;draw();};get('trace-vehicle').onchange=()=>{selected=null;draw();};
+  get('trace-direction').onchange=()=>{selected=null;draw();};
 })();

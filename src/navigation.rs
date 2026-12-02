@@ -234,6 +234,12 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
     else {
         return error(409, "車輛未連線");
     };
+    if !car["execution_fault"].is_null() {
+        return error(409, "請先在車端清除故障，保留目前路權");
+    }
+    if !s.charging.can_recover(id)||!car["charging"].is_null() {
+        return error(409,"充電任務仍在進行，保留充電站");
+    }
     if s.job_locks.iter().any(|l|l.vehicle_id==id)
         || !car["active"].is_null()
         || car["pending_callbacks"] != 0
@@ -248,9 +254,10 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
     if !blockers.is_empty() {
         return error(409, &blockers.join("；"));
     }
-    if let Err(e) = http(port, "POST", "/api/sim/position", json!({"node":target})) {
-        return error(502, &format!("復歸位置尚未確認，保留預約：{e}"));
-    }
+    let position=match http(port, "POST", "/api/sim/position", json!({"node":target})) {
+        Ok(position) if position["current_node"]==target && position["active"].is_null() && position["road_edge"].is_null()=>position,
+        _=>return error(502,"復歸位置尚未確認，保留預約"),
+    };
     s.roads.leases.retain(|l| l.vehicle_id != id);
     let done: Vec<String> = s
         .tasks
@@ -259,6 +266,12 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
         .map(|t| t.id.clone())
         .collect();
     s.traffic.leases.retain(|l| !done.contains(&l.task_id));
+    s.traffic.leases.retain(|l|l.vehicle_id!=id||l.stage!="charger");
+    s.charging.recover(id);
+    for t in s.tasks.iter_mut().filter(|t|t.charge_move&&t.status=="QUEUED"&&t.requested_vehicle.as_deref()==Some(id)){
+        t.status="CANCELED".into();t.phase="人工復歸，取消原回充移動".into();t.updated_at=now();
+        t.timing.canceled_at=Some(t.updated_at);
+    }
     for t in s.tasks.iter_mut().filter(|t| done.contains(&t.id)) {
         for path in &mut t.routes {
             if path.released_at.is_none() {
@@ -266,7 +279,7 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
             }
         }
     }
-    s.traffic.refresh(&fleet_states());
+    fleet_health::reconcile(&mut s,&position);
     log_event(
         &mut s,
         "SYSTEM",
@@ -282,6 +295,8 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
 }
 pub fn release_arrived(s: &mut RcsState) {
     let mut released = vec![];
+    let fresh_cars: Vec<_> = s.traffic.observations.iter()
+        .filter(|car| heartbeat::ready(s,car)).collect();
     s.roads.leases.retain(|l| {
         let allowed = s
             .tasks
@@ -289,8 +304,9 @@ pub fn release_arrived(s: &mut RcsState) {
             .find(|t| t.id == l.task_id)
             .is_some_and(|t| t.status != "INTERRUPTED");
         let arrived = allowed
-            && s.traffic.observations.iter().any(|v| {
+            && fresh_cars.iter().any(|v| {
                 v["online"] == true
+                    && v["execution_fault"].is_null()
                     && v["vehicle_id"] == l.vehicle_id
                     && v["route_token"] == l.token
                     && v["road_edge"].is_null()
@@ -314,6 +330,19 @@ pub fn release_arrived(s: &mut RcsState) {
         save(s);
     }
 }
+pub fn route_for_vehicle(s: &RcsState, start: &str, target: &str, vehicle_id: &str) -> Option<Vec<String>> {
+    let blocked: Vec<String> = s
+        .traffic
+        .observations
+        .iter()
+        .filter(|v| v["vehicle_id"] != vehicle_id)
+        .flat_map(|v| [v["current_node"].as_str().or_else(|| traffic::location(v)),v["reconnect_node"].as_str()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    shortest(start, target, &blocked)
+}
+
 pub fn reserve(
     s: &mut RcsState,
     i: usize,
@@ -332,16 +361,8 @@ pub fn reserve(
     let start = car["current_node"]
         .as_str()
         .ok_or("車輛停在路段中，需確認位置後才能重新規劃")?;
-    let blocked: Vec<String> = s
-        .traffic
-        .observations
-        .iter()
-        .filter(|v| v["vehicle_id"] != own)
-        .filter_map(|v| v["current_node"].as_str().or_else(|| traffic::location(v)))
-        .map(str::to_owned)
-        .collect();
-    let path =
-        shortest(start, target, &blocked).ok_or("沒有可通行路徑；沿線點位被占用或方向不允許")?;
+    let path = route_for_vehicle(s, start, target, &own)
+        .ok_or("沒有可通行路徑；沿線點位被占用或方向不允許")?;
     let conflicts = s.roads.conflict(&path, &own);
     if !conflicts.is_empty() {
         return Err(format!("等待路段／路口：{}", conflicts.join("；")));
@@ -387,14 +408,14 @@ impl Motion {
             total,
         })
     }
-    pub fn step(&mut self) -> ((f64, f64), Option<(String, String)>, bool) {
+    pub fn step(&mut self, budget:f64) -> ((f64, f64), Option<(String, String)>, bool) {
         if self.index + 1 >= self.path.len() {
             return (xy(self.path.last().unwrap()).unwrap(), None, true);
         }
         let a = &self.path[self.index];
         let b = &self.path[self.index + 1];
         let distance = length(a, b);
-        let delta = 8_f64.min(distance - self.offset);
+        let delta = 8_f64.min(distance - self.offset).min(budget);
         self.offset += delta;
         self.traveled += delta;
         let start = xy(a).unwrap();
@@ -420,7 +441,14 @@ pub fn advance(v: &mut Vehicle) {
     let point_to_point = a.mission.kind == "MOVE";
     let mut done = false;
     if let Some(mut motion) = a.motion.take() {
-        let (pos, edge, arrived) = motion.step();
+        let budget=v.energy.drivable_distance();
+        if budget==0.0 {
+            vehicle_fault::battery_depleted(v,a.mission.task_id,a.seq);
+            return;
+        }
+        let previous=motion.traveled;
+        let (pos, edge, arrived) = motion.step(budget);
+        v.energy.drive(motion.traveled-previous);
         v.x = pos.0;
         v.y = pos.1;
         v.road_edge = edge;
@@ -438,6 +466,10 @@ pub fn advance(v: &mut Vehicle) {
         } else {
             37 + (f * 50.) as u32
         };
+        if v.energy.drivable_distance()==0.0 {
+            vehicle_fault::battery_depleted(v,a.mission.task_id,a.seq);
+            return;
+        }
         v.phase = if moving {
             "沿路網讓位移動"
         } else if point_to_point && a.ticks == 0 {
@@ -498,6 +530,8 @@ pub fn advance(v: &mut Vehicle) {
         status: if done { "COMPLETED" } else { "RUNNING" }.into(),
         progress: v.progress,
         phase: v.phase.clone(),
+        boot_id: None,
+        fault: None,
     };
     v.last_task = Some(c.clone());
     v.pending.push_back(c);
@@ -559,7 +593,7 @@ mod tests {
     fn motion_follows_edges_and_reaches_exact_endpoint() {
         let mut m = Motion::new(shortest("A", "B", &[]).unwrap()).unwrap();
         for _ in 0..40 {
-            let (pos, edge, done) = m.step();
+            let (pos, edge, done) = m.step(f64::INFINITY);
             assert_eq!(pos.1, 25.);
             if let Some((a, b)) = edge {
                 assert!(legal(&a, &b));

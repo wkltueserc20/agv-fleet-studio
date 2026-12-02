@@ -11,4 +11,71 @@
 
 .status-pill.RESUMING{background:#fff0ce;color:#805b10}
 
+/* Shared text-field styles must not size the confirmation checkboxes. */
+.recovery-dialog {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: hidden;
+}
+.recovery-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 26px);
+  min-width: 0;
+}
+.recovery-dialog .panel-head {
+  flex: none;
+  padding: 14px clamp(14px,4vw,24px);
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+.recovery-dialog .panel-head .button { flex: none; }
+.recovery-dialog h2 { font-size: clamp(18px,4vw,24px); line-height: 1.35; }
+.recovery-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px clamp(14px,4vw,24px) 16px;
+  color: #20382d;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.recovery-body p { margin: 0 0 12px; }
+.recovery-body :is(.sub,.mono,.job-recovery-info) { font-size: 14px; color: #405c4d; }
+.recovery-body textarea { min-height: 5em; resize: vertical; }
+.recovery-body :is(input:not([type=checkbox]),select,textarea) { font-size: 16px; }
+.recovery-dialog .recovery-checks { padding: 6px 12px; margin-bottom: 14px; }
+.recovery-dialog .recovery-checks label {
+  display: grid;
+  grid-template-columns: 20px minmax(0,1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 0;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.recovery-dialog .recovery-checks label + label { border-top: 1px solid var(--line); }
+.recovery-dialog .recovery-checks input[type=checkbox] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: #246448;
+}
+.recovery-dialog .recovery-actions {
+  flex: none;
+  margin: 0;
+  padding: 12px clamp(14px,4vw,24px);
+  border-top: 1px solid var(--line);
+  background: white;
+}
+@media (max-width: 520px) {
+  .recovery-dialog .recovery-fields { gap: 0; }
+  .recovery-dialog .recovery-actions .button { width: 100%; white-space: normal; }
+}
+
 .attention-banner{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;margin:14px 0;border-radius:9px;border:1px solid #cbd8cf;background:#f0f5f1}.attention-banner[data-severity=WARNING]{background:#fff6de;border-color:#d7b36b}.attention-banner[data-severity=CRITICAL]{background:#fff0e9;border-color:#d89d87}.attention-body{padding:0 20px 20px}.attention-policy{padding:12px 0;border-block:1px solid var(--line);margin:16px 0}.attention-policy summary{cursor:pointer}.attention-policy label{display:grid;gap:6px;margin:12px 0;font-size:13px}.attention-policy input{padding:9px;border:1px solid #cbd8cf;border-radius:7px;font:inherit;box-sizing:border-box;width:100%}.attention-policy #attention-policy-result{font-size:12px;margin-left:10px}.attention-body .service-filters{padding:0}.attention-card{border:1px solid #cbd8cf;border-left:5px solid #8b9f94;border-radius:9px;margin:16px 0;padding:18px}.attention-card[data-severity=WARNING]{border-left-color:#bb8c28}.attention-card[data-severity=CRITICAL]{border-left-color:#b74f35}.attention-card h3{font-size:17px;margin:0 0 5px}.attention-level{font-size:12px;color:#617868}.attention-card[data-severity=WARNING] .attention-level{color:#906619}.attention-card[data-severity=CRITICAL] .attention-level{color:#a03b27}.attention-wait{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;font-size:12px}.attention-wait strong{font-size:16px}.attention-resources{background:#f4f7f3;padding:12px;border-radius:7px;font-size:13px;overflow-wrap:anywhere}.attention-resources div,.attention-resources small{display:block;margin-top:7px}.attention-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}@media(max-width:600px){.attention-banner{align-items:flex-start;flex-direction:column}.attention-body{padding:0 14px 14px}.attention-card{padding:12px}.attention-actions .button{width:100%}}

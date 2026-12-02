@@ -22,6 +22,7 @@ pub struct JobCancellation {
     pub job_id: String,
     pub at: u64,
     pub released_at: Option<u64>,
+    #[serde(default)] pub drain_tasks: Vec<String>,
 }
 pub fn canceled(state: &RcsState, job: &str) -> bool {
     state.job_cancellations.iter().any(|item|item.job_id==job)
@@ -34,13 +35,23 @@ pub fn cancel_barrier(s: &Shared<RcsState>, r: &Request) -> Response {
     if s.storage_error.is_some(){return error(503,"RCS 儲存異常，取消屏障尚未確認");}
     if let Some(fence)=s.job_cancellations.iter().find(|f|f.job_id==job){return ok(json!({"job_id":job,"fence":fence,"duplicate":true}));}
     if s.job_cancellations.len()>=10000{return error(409,"取消紀錄達上限");}
-    s.job_cancellations.push(JobCancellation{job_id:job.into(),at:now(),released_at:None});save(&mut s);
+    let drain_tasks:Vec<String>=match v.get("drain_tasks") {Some(value)=>match serde_json::from_value(value.clone()){Ok(v)=>v,Err(_)=>return error(400,"Invalid drain_tasks")},None=>vec![]};
+    if drain_tasks.len()>1 || drain_tasks.iter().any(|id|!s.tasks.iter().any(|t|t.id==*id&&t.job_id.as_deref()==Some(job)&&t.kind=="MOVE"&&matches!(t.status.as_str(),"RUNNING"|"DISPATCHING"))) {
+        return error(409,"Only the already executing MOVE may drain during SAFE cancellation");
+    }
+    s.job_cancellations.push(JobCancellation{job_id:job.into(),at:now(),released_at:None,drain_tasks});save(&mut s);
     if s.storage_error.is_some(){return error(503,"取消屏障保存失敗");}
     ok(json!({"job_id":job,"fenced":true}))
 }
 
 pub fn eligible(state: &RcsState, task: &Task, car: &Value) -> bool {
+    if car["battery_percent"].as_f64()==Some(0.0){return false;}
+    if task.charge_move {
+        return state.charging.owns_move(task,car) && readiness::condition(car,false).is_none();
+    }
     !task.job_id.as_deref().is_some_and(|job|canceled(state,job))
+        && readiness::condition(car,task.allow_loaded).is_none()
+        && (task.job_id.is_some() || !state.charging.blocked_new(car))
         && task.requested_vehicle.as_deref().is_none_or(|id| car["vehicle_id"] == id)
         && state.job_locks.iter().all(|lock| {
             car["vehicle_id"] != lock.vehicle_id || task.job_id.as_deref() == Some(&lock.job_id)
@@ -60,7 +71,10 @@ pub fn vehicle_lock(s: &Shared<RcsState>, r: &Request, release: bool) -> Respons
         let Some(lock) = state.job_locks.iter().find(|l| l.job_id == job).cloned() else {
             return ok(json!({"released":true,"duplicate":true}));
         };
-        let safe = fleet.iter().any(|v| v["vehicle_id"] == lock.vehicle_id && v["online"] == true
+        let safe = fleet.iter().any(|v| v["vehicle_id"] == lock.vehicle_id && fleet_health::fresh(v) && fleet_health::session_matches(&state,v)
+            && heartbeat::ready(&state,v)
+            && v["execution_fault"].is_null()
+            && readiness::condition(v,false).is_none()
             && v["active"].is_null() && v["pending_callbacks"] == 0)
             && !state.roads.leases.iter().any(|l| l.vehicle_id == lock.vehicle_id)
             && !state.traffic.leases.iter().any(|l| l.vehicle_id == lock.vehicle_id)
@@ -84,7 +98,9 @@ pub fn vehicle_lock(s: &Shared<RcsState>, r: &Request, release: bool) -> Respons
     }
     let mut available: Vec<&Value> = fleet.iter().filter(|v| {
         let id = v["vehicle_id"].as_str().unwrap_or("");
-        v["online"] == true && v["active"].is_null() && v["paused"] == false && v["pending_callbacks"] == 0
+        fleet_health::movement_ready(&state,v)
+            && readiness::condition(v,false).is_none()
+            && !state.charging.blocked_new(v)
             && value["requested_vehicle"].as_str().is_none_or(|requested| requested == id)
             && !state.job_locks.iter().any(|l| l.vehicle_id == id)
             && !state.roads.leases.iter().any(|l| l.vehicle_id == id)
@@ -287,26 +303,63 @@ fn step(job: &mut Job) {
                 // A car already at the requested station needs no artificial move.
                 let fleet=http(RCS,"GET","/api/vehicles",Value::Null)?;
                 let car=fleet["vehicles"].as_array().and_then(|vs|vs.iter().find(|v|v["vehicle_id"].as_str()==job.vehicle_id.as_deref())).ok_or("等待用車資訊")?;
+                if let Some(reason)=vehicle_fault::reason(car) {
+                    interrupt(job,&reason);
+                    return Ok(());
+                }
+                if car["dispatch_code"]=="RECONNECT_REVIEW" {
+                    interrupt(job,"原車重啟後位置或任務待核對，保持作業用車與預約");
+                    return Ok(());
+                }
+                if !fleet_health::fresh(car) {return Err("原車斷線或車況過期，保留任務與作業用車".into());}
+                if heartbeat::waiting(car) {return Err("等待原車心跳，保留作業用車".into());}
+                if let Some((_,reason))=readiness::condition(car,job.loaded) {
+                    return Err(format!("{reason}，保留作業用車"));
+                }
                 let existing=http(RCS,"GET","/api/state",Value::Null)?;
                 let task=existing["tasks"].as_array().and_then(|ts|ts.iter().find(|t|t["request_id"]==request_id)).cloned();
                 if let Some(task)=task {
                     if !job.task_ids.contains(&task["id"].as_str().unwrap_or("").to_string()) {job.task_ids.push(task["id"].as_str().unwrap().into());}
                     match task["status"].as_str().unwrap_or("") {
                         "COMPLETED"=>change(job,if source{"PICK"}else{"DROP"},"RCS 已確認移動完成，接著等待設備交接"),
-                        "CANCELED"|"FAILED"|"INTERRUPTED"=>interrupt(job,"子任務中止或結果不確定，保留作業用車待人工處理"),
+                        "CANCELED"|"FAILED"|"INTERRUPTED"=>{
+                            let reason = if task["dispatch_issue"].is_object() || task["execution_fault"].is_object() {
+                                task["note"].as_str().unwrap_or("子任務交付異常")
+                            } else {
+                                "子任務中止或結果不確定"
+                            };
+                            interrupt(job,&format!("{reason} 保留作業用車待人工處理"));
+                        },
                         _=>wait(job,format!("等待 RCS 任務 {}：{}",task["id"].as_str().unwrap_or(""),task["wait_reason"].as_str().or(task["phase"].as_str()).unwrap_or("執行中"))),
                     }
                 } else if car["online"]==true && car["active"].is_null() && car["current_node"]==to && car["pending_callbacks"]==0 {
                     change(job,if source{"PICK"}else{"DROP"},"車已在交接點，不建立原地移動任務");
                 } else {
                     let from=car["current_node"].as_str().ok_or("車停在路段中，等待位置確認")?;
-                    let v=http(RCS,"POST","/api/tasks",json!({"request_id":request_id,"kind":"MOVE","from":from,"to":to,"requested_vehicle":job.vehicle_id,"job_id":job.id}))?;
+                    let v=http(RCS,"POST","/api/tasks",json!({"request_id":request_id,"kind":"MOVE","from":from,"to":to,"requested_vehicle":job.vehicle_id,"job_id":job.id,"allow_loaded":job.loaded}))?;
                     job.task_ids.push(v["task"]["id"].as_str().ok_or("缺少 RCS 任務編號")?.into());
                     wait(job,"RCS 已建立點到點子任務".into());
                 }
             }
             "PICK"|"DROP" => {
                 let pick=job.step=="PICK";
+                let station=if pick{&job.from}else{&job.to};
+                let fleet=http(RCS,"GET","/api/vehicles",Value::Null)?;
+                let car=fleet["vehicles"].as_array().and_then(|vs|vs.iter().find(|v|v["vehicle_id"].as_str()==job.vehicle_id.as_deref())).ok_or("等待原車資訊")?;
+                if let Some(reason)=vehicle_fault::reason(car) {
+                    interrupt(job,&reason);
+                    return Ok(());
+                }
+                if car["dispatch_code"]=="RECONNECT_REVIEW" {
+                    interrupt(job,"原車重啟，取放料結果須人工核對");
+                    return Ok(());
+                }
+                if !fleet_health::fresh(car) || heartbeat::waiting(car) || car["current_node"]!=*station || !car["active"].is_null() || car["pending_callbacks"]!=0 {
+                    return Err("等待原車恢復連線並確認停在交接點，保留作業用車".into());
+                }
+                if let Some((_,reason))=readiness::condition(car,!pick) {
+                    return Err(format!("{reason}，暫停設備交接"));
+                }
                 let v=http(ECS,"POST","/api/interactions",json!({"command_id":format!("{}-{}",job.id,job.step),"job_id":job.id,"vehicle_id":job.vehicle_id,"station":if pick{&job.from}else{&job.to},"action":if pick{"PICK"}else{"DROP"}}))?;
                 let op=&v["interaction"];
                 match op["status"].as_str().unwrap_or("") {
@@ -331,6 +384,7 @@ fn step(job: &mut Job) {
 }
 
 pub fn handler(role: &str, r: &Request) -> Response {
+    if role=="wcs" {if let Some(result)=protocol::wcs_handler(r) {return result;}}
     if r.method=="GET" && r.path=="/" {return Response{code:200,body:include_str!("../web/services.html")
         .replace("__SERVICE__",role)
         .replace("<!-- APP-THEME -->",APP_THEME)
@@ -346,6 +400,12 @@ pub fn handler(role: &str, r: &Request) -> Response {
 }
 fn jobs_handler(r: &Request) -> Response {
     let shared=JOBS.get().unwrap();
+    if r.method=="GET" && r.path=="/api/charging-demand" {
+        if r.source!="rcs"{return error(403,"僅供 RCS 判斷車輛是否空閒");}
+        let pending=shared.try_lock().map_or(true,|s|s.storage_error.is_some()||s.jobs.iter().any(|job|
+            job.vehicle_id.is_none() && !matches!(job.status.as_str(),"COMPLETED"|"CANCELED"|"INTERRUPTED"|"FAILED")));
+        return ok(json!({"pending":pending||protocol::charging_demand()}));
+    }
     if r.method=="GET"&&r.path=="/api/attention"{return ok(attention::snapshot(shared));}
     if r.method=="POST"&&r.path=="/api/attention/policy"{return attention::policy(shared,r);}
     if matches!(r.method.as_str(),"GET"|"POST")&&r.path=="/api/policy"{return limits::wcs_policy(shared,r);}

@@ -41,12 +41,22 @@ impl Traffic {
                     continue;
                 }
                 if let Some(i) = old {
+                    let previous = &self.observations[i];
+                    if previous["reconnect_pending"] == true
+                        || (previous["boot_id"].is_string() && previous["boot_id"] != v["boot_id"])
+                    {
+                        continue;
+                    }
+                    value["reconciled_at"] = previous["reconciled_at"].clone();
                     self.observations[i] = value;
                 } else {
                     self.observations.push(value);
                 }
             } else if let Some(i) = old {
                 self.observations[i]["online"] = json!(false);
+                if self.observations[i]["reconnect_pending"] != true {
+                    self.observations[i]["error"] = v["error"].clone();
+                }
             } else {
                 self.observations.push(v.clone());
             }
@@ -58,6 +68,9 @@ impl Traffic {
             let id = v["vehicle_id"].as_str().unwrap_or("unknown");
             if id == own {
                 continue;
+            }
+            if v["reconnect_pending"] == true && (v["reconnect_node"].is_null() || v["reconnect_node"] == target) {
+                out.push(format!("{id} 重連位置待確認"));
             }
             if v["online"] == true
                 && now().saturating_sub(v["observed_at"].as_u64().unwrap_or(0)) > 5000
@@ -115,7 +128,7 @@ pub fn entry(s: &Shared<RcsState>, r: &Request) -> Response {
         return error(404, "找不到任務");
     };
     let t = &s.tasks[i];
-    if t.job_id.as_deref().is_some_and(|job|workflow::canceled(&s,job)) {
+    if t.job_id.as_deref().is_some_and(|job|s.job_cancellations.iter().any(|f|f.job_id==job&&!f.drain_tasks.contains(&t.id))) {
         return error(409,"整張作業正在取消，停止核准新的路徑");
     }
     if t.assigned_vehicle.as_deref() != Some(&e.vehicle_id)
@@ -146,6 +159,15 @@ pub fn entry(s: &Shared<RcsState>, r: &Request) -> Response {
     else {
         return error(409, "等待申請車輛連線資訊");
     };
+    if !car["execution_fault"].is_null() {
+        return error(409, "車端故障，停止核准新路徑");
+    }
+    if let Some((_,message))=readiness::condition(&car,s.tasks[i].allow_loaded) {
+        return ok(json!({"granted":false,"node":target,"reason":message}));
+    }
+    if !heartbeat::ready(&s,&car) {
+        return ok(json!({"granted":false,"node":target,"reason":"等待車端心跳恢復"}));
+    }
     if s.traffic.observations.len() != VEHICLES.len()
         || now().saturating_sub(car["observed_at"].as_u64().unwrap_or(0)) > 5000
     {
@@ -191,7 +213,7 @@ pub fn entry(s: &Shared<RcsState>, r: &Request) -> Response {
         ));
     }
     if !blockers.is_empty() {
-        let plan = yielding::plan(&mut s, i, &target, &e.vehicle_id);
+        let plan = if s.tasks[i].charge_move {"回充移動等候空位".into()} else {yielding::plan(&mut s, i, &target, &e.vehicle_id)};
         let reason = format!("等待進入 {target}：{}；{plan}", blockers.join("；"));
         if s.tasks[i].wait_reason.as_deref() != Some(&reason) {
             s.tasks[i].wait_since.get_or_insert(now());
@@ -333,6 +355,8 @@ pub fn demo(s: &Shared<RcsState>) -> Response {
     s.traffic.refresh(&fleet_states());
     let ts = now();
     let t = Task {
+        charge_move: false,
+        allow_loaded: false,
         job_id: None,
         kind: "TRANSPORT".into(),
         parent_task: None,
@@ -349,6 +373,8 @@ pub fn demo(s: &Shared<RcsState>) -> Response {
         updated_at: ts,
         note: "點位占用測試：AGV02 停在 B；手動移至 P2 後 AGV01 才能進 B。".into(),
         last_seq: 0,
+        dispatch_issue: None,
+        execution_fault: None,
         timing: TaskTiming::default(),
         routes: vec![],
         wait_reason: None,

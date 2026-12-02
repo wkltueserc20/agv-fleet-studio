@@ -33,11 +33,14 @@ function renderAttention(){
         txt('small','共用這些車輛／預約的後續任務可能等待；關聯設備不等於已確認被占用。',resources);
       }
       const actions=txt('div','',card,'attention-actions'),job=(snapshot.jobs||[]).find(j=>j.id===item.job_id);
-      const view=txt('button','查看作業',actions,'button');view.type='button';view.onclick=()=>showAttentionJob(item.job_id);
+      if(item.kind==='v1'){
+        txt('div','標準 v1：'+item.mission_code+' ／ 客戶 '+item.client_id,identity,'job-context');
+        const view=txt('a','開啟新版人工確認',actions,'button primary');view.href='http://127.0.0.1:8215/v1-review#'+encodeURIComponent(item.job_id);
+      }else{const view=txt('button','查看作業',actions,'button');view.type='button';view.onclick=()=>showAttentionJob(item.job_id);}
       if(job&&item.can_continue){const b=txt('button','確認異常後繼續',actions,'button primary');b.type='button';b.onclick=()=>openContinue(job);}
       if(job&&item.can_recover){const b=txt('button',job.recovery?'重試人工結案':'人工確認與模擬復歸',actions,'button primary');b.type='button';b.onclick=()=>openRecovery(job);}
       if(item.can_cancel){const b=txt('button','取消並進入結案流程',actions,'button danger');b.type='button';b.onclick=async()=>{b.disabled=true;try{await api('/api/jobs/'+encodeURIComponent(item.job_id)+'/cancel',{reason:'操作員從待人工確認清單提出取消並結案'});actionError='';}catch(e){actionError=e.message;}attentionKey='';jobKey='';await refresh();};}
-      if(item.status!=='INTERRUPTED')txt('small','已提出處理，系統仍在核對；通過後才移出清單。',actions);
+      if(!['INTERRUPTED','ATTENTION_REQUIRED'].includes(item.status))txt('small','已提出處理，系統仍在核對；通過後才移出清單。',actions);
     }
   }
   for(const item of items){const node=[...el('attention-list').querySelectorAll('[data-attention-job]')].find(n=>n.dataset.attentionJob===item.job_id);if(node)node.querySelector('.attention-age').textContent='已等待 '+ageText(item.waiting_ms);}

@@ -1,0 +1,146 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AGV Fleet Studio local WCS operator review",
+    "version": "1.0.0",
+    "description": "Loopback operator interface only. Not an upstream API or a production authentication boundary. Operator name is an attestation; login/RBAC is pending. CLOSE directly sets simulated position after validation."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8215"
+    }
+  ],
+  "paths": {
+    "/api/v1-review/{internalJobId}": {
+      "post": {
+        "summary": "Persist internal operator confirmation, then asynchronously verify before continuation or closure",
+        "parameters": [
+          {
+            "name": "internalJobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "requestId",
+                  "operator",
+                  "note",
+                  "decision",
+                  "stepIndex",
+                  "phase",
+                  "expectedUpdatedAt",
+                  "vehicleStopped",
+                  "cargoConfirmed",
+                  "equipmentReady",
+                  "roadsClear",
+                  "loaded"
+                ],
+                "properties": {
+                  "vehicleStopped": {
+                    "type": "boolean"
+                  },
+                  "cargoConfirmed": {
+                    "type": "boolean"
+                  },
+                  "equipmentReady": {
+                    "type": "boolean"
+                  },
+                  "roadsClear": {
+                    "type": "boolean"
+                  },
+                  "loaded": {
+                    "type": "boolean"
+                  },
+                  "interactionCompleted": {
+                    "type": "boolean"
+                  },
+                  "simulationPosition": {
+                    "type": "boolean"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "decision": {
+                    "enum": [
+                      "CONTINUE",
+                      "CLOSE"
+                    ]
+                  },
+                  "stepIndex": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "phase": {
+                    "type": "string"
+                  },
+                  "expectedUpdatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "targetNode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      null,
+                      "P1",
+                      "P2",
+                      "P3",
+                      "I1",
+                      "I2"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Duplicate completed confirmation"
+          },
+          "202": {
+            "description": "Persisted; state REVIEWING; no release implied"
+          },
+          "400": {
+            "description": "Invalid or incomplete confirmation"
+          },
+          "403": {
+            "description": "Integration-service forwarding prohibited"
+          },
+          "404": {
+            "description": "Mission not found"
+          },
+          "409": {
+            "description": "Stale state or conflicting confirmation"
+          },
+          "503": {
+            "description": "Storage error; action not accepted"
+          }
+        }
+      }
+    }
+  }
+}

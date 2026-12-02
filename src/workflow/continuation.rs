@@ -102,7 +102,8 @@ pub fn rcs_check(shared:&Shared<RcsState>,r:&Request)->Response{
     };
     if !lock.is_some_and(|l|l.vehicle_id==car_id){return error(409,"原用車保留不符，不能換車接續");}
     let Some(car)=fleet.iter().find(|c|c["vehicle_id"]==car_id)else{return error(409,"缺少原車車況");};
-    if car["online"]!=true||car["paused"]!=false||!car["active"].is_null()||car["pending_callbacks"]!=0||!car["road_edge"].is_null()
+    if !fleet_health::session_matches(&s,car){return error(409,"原車重連待核對，無法自動接續");}
+    if car["online"]!=true||car["paused"]!=false||!car["execution_fault"].is_null()||!car["active"].is_null()||car["pending_callbacks"]!=0||!car["road_edge"].is_null()
         ||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000||v["expected_node"].as_str().and_then(node).is_none()||car["current_node"]!=v["expected_node"]{return error(409,"原車須在線、停止於預期站點、未暫停且回報送完；不會設定車輛位置");}
     if s.tasks.iter().any(|t|t.assigned_vehicle.as_deref()==Some(car_id)&&!terminal(&t.status))||s.roads.leases.iter().any(|l|l.vehicle_id==car_id)||s.traffic.leases.iter().any(|l|l.vehicle_id==car_id){return error(409,"原車仍有任務或未確認的道路／站點預約");}
     ok(json!({"checked_at":now(),"vehicle":car,"retained":true}))

@@ -38,7 +38,7 @@ function renderError(){const error=actionError||snapshot?.storage_error||snapsho
 function renderMetrics(){
   const jobs=snapshot.jobs||[],eq=equipment(),operations=eq?.interactions||[];
   const metrics=service==='wcs'?
-    [['處理中作業',jobs.filter(j=>!['COMPLETED','CANCELED','INTERRUPTED'].includes(j.status)).length,''],['等待條件',jobs.filter(j=>j.status==='WAITING'&&!j.paused).length,'warning'],['已完成作業',jobs.filter(j=>j.status==='COMPLETED').length,'success'],['待人工確認',jobs.filter(j=>j.status==='INTERRUPTED').length,'danger']]:
+    [['既有作業進行中',jobs.filter(j=>!['COMPLETED','CANCELED','INTERRUPTED'].includes(j.status)).length,''],['既有作業等待',jobs.filter(j=>j.status==='WAITING'&&!j.paused).length,'warning'],['既有作業完成',jobs.filter(j=>j.status==='COMPLETED').length,'success'],['待處理／核對（全部）',snapshot?.attention?.summary?.total??jobs.filter(j=>j.status==='INTERRUPTED').length,'danger']]:
     [['設備總數',eq?.devices?.length||0,''],['故障設備',(eq?.devices||[]).filter(d=>d.fault).length,'danger'],['交接中',operations.filter(op=>['REQUESTED','ALLOWED'].includes(op.status)).length,'warning'],['交接待確認',operations.filter(op=>uncertainStatuses.includes(op.status)&&!reviewed(op,eq)).length,'danger']];
   const key=JSON.stringify(metrics);if(el('service-metrics').dataset.key===key)return;
   el('service-metrics').dataset.key=key;el('service-metrics').replaceChildren();

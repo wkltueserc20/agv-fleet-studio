@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant" data-astryx-theme="neutral">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AGV 調度系統｜客戶 API 介接指南</title>
+<style><!-- APP-THEME -->
+:root{color-scheme:light;--ink:#20382f;--muted:#526b60;--line:#d4e0d9;--accent:#236448}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:var(--ink);font:15px/1.65 system-ui,"Microsoft JhengHei",sans-serif}
+main{max-width:1100px;margin:auto;padding:30px 20px}header{margin-bottom:24px}h1{font-size:clamp(26px,4vw,40px);margin:.2em 0}
+h2{font-size:20px;margin:0 0 10px}h3{font-size:16px;margin:0 0 8px}p{margin:7px 0 12px}
+a{color:var(--accent)}.muted{color:var(--muted)}.panel{background:white;border:1px solid var(--line);border-radius:12px;padding:20px;margin:0 0 15px}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.payload{background:#f6f9f6;border:1px solid var(--line);border-radius:8px;padding:13px;min-width:0}
+.direction{font-weight:700;color:var(--accent);margin:0 0 8px}.endpoint{display:block;overflow-wrap:anywhere;color:var(--accent);margin-bottom:8px}
+pre{background:#eaf0ec;padding:12px;margin:8px 0 0;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+code{overflow-wrap:anywhere}.index{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:14px 0 24px}
+.index a{background:#e7f0e9;border-radius:6px;padding:8px 11px;text-decoration:none}.index a:hover{text-decoration:underline}
+@media(max-width:680px){.split,.index{grid-template-columns:1fr}main{padding:18px 12px}.panel{padding:14px}}
+@media print{body{background:white}main{max-width:none;padding:0}.panel{break-inside:avoid}.index a{color:inherit}}
+</style>
+</head>
+<body class="customer-api-page"><main>
+<header>
+  <p class="muted">AGV 調度系統 · API v1</p>
+  <h1>客戶 API 介接指南</h1>
+  <p>適用於 MCS 等上游系統。各節列出請求與回傳的方向、參數和 JSON 範例。</p>
+</header>
+<section class="panel">
+  <h2>連線與認證</h2>
+  <p>請向部署方取得服務位址及客戶金鑰。本版已在本機模擬環境驗證，正式環境的位址依部署設定提供。</p>
+  <pre>Authorization: Bearer &lt;客戶 API 金鑰&gt;
+Content-Type: application/json
+Idempotency-Key: &lt;UUID，所有 POST 請帶入&gt;</pre>
+  <p>GET 以網址帶入條件，無 JSON 本文。原請求重送時沿用同一個 Idempotency-Key；內容變更時使用新的 UUID。相同鍵搭配不同內容會回 HTTP 409。</p>
+  <p>HTTP 200 表示此次 API 成功受理或查詢成功。任務是否完成請查 <code>data.status</code> 或接收事件。所有下方資料均為範例。</p>
+</section>
+<nav class="index" id="index" aria-label="API 索引"></nav>
+<div id="endpoints"></div>
+<section class="panel" id="errors">
+  <h2>錯誤回傳</h2>
+  <p><code>code</code> 是結果代碼，<code>message</code> 提供原因，<code>requestId</code> 可供查詢。常見狀態為 400 參數錯誤、401 金鑰無效、404 找不到資源、409 狀態或重送鍵衝突、422 操作未支援、500 服務錯誤。</p>
+  <pre>{
+  "code": "NOT_FOUND",
+  "message": "Mission not found",
+  "requestId": "0b7465f1-f5e8-4be5-85e1-08016459e751",
+  "data": null
+}</pre>
+</section>
+</main>
+<script>
+const step = {target:{type:"NODE",code:"A"},action:"NONE",waitFor:"UPSTREAM"};
+const order = {missionCode:"MCS-001",robotIds:[],priority:50,steps:[step]};
+const mission = {missionCode:"MCS-001",status:"WAITING",currentStep:0,robotId:"CT-SIM-01",resolvedNode:"A",phase:"UPSTREAM",loaded:false};
+const robot = {robotId:"CT-SIM-01",robotType:"LIFT",status:"BUSY",online:true,battery:85,nodeCode:"A",missionCode:"MCS-001",coordinateUnit:"SCHEMATIC",simulated:true};
+const eventId = "f318c443-cb3d-4334-a28b-4b567f442293";
+const requestId = "7149e57d-f581-4f66-aba3-27fea14e36ba";
+const entries = [
+  {id:"create",title:"派車到指定點／建立任務",route:"POST /api/v1/missions",request:order,
+    detail:"此例請一台車到 A 點後保留用車。robotIds 為空時由系統選車，填入 [\"CT-SIM-01\"] 可指定一台車。NONE 只移動，UPSTREAM 到站後等放行。若到站即結束，將 waitFor 改為 NONE。",
+    result:{...mission,status:"CREATED",phase:"ASSIGN",robotId:null,resolvedNode:null},meaning:"CREATED 表示已建單，後續會選車與派發。"},
+  {id:"mission",title:"查詢單筆任務",route:"GET /api/v1/missions/{missionCode}",request:"GET /api/v1/missions/MCS-001",
+    detail:"以網址帶入建立時提供的 missionCode。",result:mission,meaning:"WAITING 搭配 UPSTREAM 表示正在等待上游放行。currentStep 從 0 起算。"},
+  {id:"missions",title:"查詢任務清單",route:"GET /api/v1/missions",request:"GET /api/v1/missions?status=WAITING&limit=20&offset=0",
+    detail:"可依 status、robotId、from、to 篩選，並用 limit、offset 分頁。from／to 使用含時區的 ISO 8601 時間，篩選建立時間。",
+    result:{total:1,offset:0,limit:20,items:[mission]},meaning:"items 是本頁資料，total 是全部符合條件的筆數。"},
+  {id:"resume",title:"放行目前步驟",route:"POST /api/v1/missions/{missionCode}/resume",request:{stepIndex:0},
+    detail:"範例網址為 /api/v1/missions/MCS-001/resume。stepIndex 須等於目前等待的 currentStep。",
+    result:{...mission,status:"RUNNING",phase:"NEXT"},meaning:"已解除該步等待。若沒有後續步驟，系統會完成任務並在核對後釋放用車。異常待人工確認的任務會拒絕一般放行。"},
+  {id:"cancel",title:"取消任務",route:"POST /api/v1/missions/{missionCode}/cancel",request:{mode:"SAFE",reason:"上游撤銷搬運需求"},
+    detail:"範例網址為 /api/v1/missions/MCS-001/cancel。SAFE 等目前動作完成後停止，FORCE 提出軟體停止。",
+    result:{...mission,status:"CANCELLING",cancelMode:"SAFE"},meaning:"CANCELLING 表示已受理取消。請等 CANCELLED，若停止或載貨情況無法確認，可能轉為 ATTENTION_REQUIRED。"},
+  {id:"robots",title:"查詢車隊狀況",route:"GET /api/v1/robots",request:"GET /api/v1/robots",
+    detail:"查詢各車在線狀態、電量、節點及相關任務。",result:[robot],meaning:"data 是車況陣列。示意座標及電量為模擬值。"},
+  {id:"robot",title:"查詢指定車輛",route:"GET /api/v1/robots/{robotId}",request:"GET /api/v1/robots/CT-SIM-01",
+    detail:"以網址指定 robotId。",result:robot,meaning:"data 是單一車況物件。online 與 status 可和 nodeCode 一起判讀。"},
+  {id:"capabilities",title:"查詢服務支援能力",route:"GET /api/v1/capabilities",request:"GET /api/v1/capabilities",
+    detail:"可在介接初次連線時查詢環境與支援的動作。",
+    result:{apiVersion:"1.0",mode:"SIMULATION",robotTypes:["LIFT"],targets:["NODE","AREA"],actions:["NONE","LIFT","DROP"],waitFor:["NONE","UPSTREAM"],cancelModes:["SAFE","FORCE"],extensions:[]},
+    meaning:"依回傳的能力組合建立任務。"},
+  {id:"callback",title:"接收任務事件回呼",route:"POST <客戶預先設定的回呼網址>",callback:true,
+    request:{eventId,eventType:"MISSION_WAITING",occurredAt:"2026-11-18T08:30:00.000+08:00",missionCode:"MCS-001",stepIndex:0,robotId:"CT-SIM-01",nodeCode:"A",message:"Waiting for upstream resume of this step",extra:{phase:"UPSTREAM"}},
+    detail:"驗證 X-Signature。它是用回呼密鑰對原始 UTF-8 本文計算的 HMAC-SHA256 小寫十六進位值。依 eventId 去重。",
+    result:"HTTP 204 No Content",meaning:"客戶收到並接受事件後回 HTTP 2xx，204 為無本文的範例。傳送失敗會重試，重複收到已處理的事件可再回 2xx。"},
+  {id:"replay",title:"重新排送回呼（維運）",route:"POST /api/v1/events/{eventId}/replay",request:{},
+    detail:"在網址指定本客戶的死信事件 eventId。適用於回呼已耗盡重試的事件。",
+    result:{eventId,queued:true},meaning:"已重新排入傳送佇列。事件沿用原 eventId 與原始本文。"}
+];
+
+function append(parent,tag,content,className) {
+  const element = document.createElement(tag);
+  element.textContent = content;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+for (const entry of entries) {
+  const link = append(document.getElementById("index"),"a",entry.title);
+  link.href = "#" + entry.id;
+  const section = append(document.getElementById("endpoints"),"section","","panel");
+  section.id = entry.id;
+  append(section,"h2",entry.title);
+  append(section,"code",entry.route,"endpoint");
+  const grid = append(section,"div","","split");
+  const customer = "客戶 MCS";
+  const server = entry.callback ? "我方 WCS" : "我方介接服務";
+  const sent = append(grid,"div","","payload");
+  append(sent,"h3","請求 Request");
+  append(sent,"p",entry.callback ? server+" → "+customer : customer+" → "+server,"direction");
+  append(sent,"p",entry.detail);
+  append(sent,"pre",typeof entry.request === "string" ? entry.request : JSON.stringify(entry.request,null,2));
+  const received = append(grid,"div","","payload");
+  append(received,"h3","回傳 Response");
+  append(received,"p",entry.callback ? customer+" → "+server : server+" → "+customer,"direction");
+  append(received,"p",entry.meaning);
+  if (!entry.callback) append(received,"code","HTTP 200","endpoint");
+  append(received,"pre",entry.callback ? entry.result : JSON.stringify({code:"OK",message:"",requestId,data:entry.result},null,2));
+}
+</script>
+</body>
+</html>

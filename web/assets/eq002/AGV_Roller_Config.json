@@ -1,0 +1,638 @@
+{
+  "cad_units": "mm",
+  "gltf_units": "m",
+  "cad_to_gltf": [
+    "x",
+    "z",
+    "-y"
+  ],
+  "references": {
+    "AGV_ORIGIN": {
+      "mm": [
+        0,
+        0,
+        0
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "FRONT_REFERENCE": {
+      "mm": [
+        500.0,
+        0,
+        0
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "REAR_REFERENCE": {
+      "mm": [
+        -500.0,
+        0,
+        0
+      ],
+      "direction": [
+        -1,
+        0,
+        0
+      ]
+    },
+    "LEFT_REFERENCE": {
+      "mm": [
+        0,
+        500.0,
+        0
+      ],
+      "direction": [
+        0,
+        1,
+        0
+      ]
+    },
+    "RIGHT_REFERENCE": {
+      "mm": [
+        0,
+        -500.0,
+        0
+      ],
+      "direction": [
+        0,
+        -1,
+        0
+      ]
+    },
+    "CONVEYOR_IN": {
+      "mm": [
+        -500.0,
+        0,
+        800
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "CONVEYOR_OUT": {
+      "mm": [
+        500.0,
+        0,
+        800
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "LOAD_CENTER": {
+      "mm": [
+        0,
+        0,
+        800
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "DOCKING_REFERENCE_A": {
+      "mm": [
+        -500.0,
+        0,
+        800
+      ],
+      "direction": [
+        -1,
+        0,
+        0
+      ]
+    },
+    "DOCKING_REFERENCE_B": {
+      "mm": [
+        500.0,
+        0,
+        800
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ]
+    },
+    "CHARGING_REFERENCE": {
+      "mm": [
+        0,
+        500.0,
+        0
+      ],
+      "direction": [
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  "joints": {
+    "Wheel_FL": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        293.0,
+        415.0,
+        101.5
+      ],
+      "range_rad": null
+    },
+    "Wheel_FR": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        293.0,
+        -415.0,
+        101.5
+      ],
+      "range_rad": null
+    },
+    "Wheel_RL": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -293.0,
+        415.0,
+        101.5
+      ],
+      "range_rad": null
+    },
+    "Wheel_RR": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -293.0,
+        -415.0,
+        101.5
+      ],
+      "range_rad": null
+    },
+    "Roller_01": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -423.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_02": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -346.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_03": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -269.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_04": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -192.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_05": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -115.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_06": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        -38.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_07": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        38.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_08": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        115.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_09": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        192.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_10": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        269.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_11": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        346.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Roller_12": {
+      "type": "continuous",
+      "axis_CAD": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        423.5,
+        0,
+        775.0
+      ],
+      "range_rad": null
+    },
+    "Door_Left": {
+      "type": "revolute",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        -460.0,
+        -494.0,
+        842
+      ],
+      "range_rad": [
+        -1.6580627893946132,
+        0
+      ]
+    },
+    "Door_Right": {
+      "type": "revolute",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        460.0,
+        -494.0,
+        842
+      ],
+      "range_rad": [
+        0,
+        1.6580627893946132
+      ]
+    },
+    "ServiceDoor_Left": {
+      "type": "revolute",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        -460.0,
+        494.0,
+        842
+      ],
+      "range_rad": [
+        0,
+        1.6580627893946132
+      ]
+    },
+    "ServiceDoor_Right": {
+      "type": "revolute",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        460.0,
+        494.0,
+        842
+      ],
+      "range_rad": [
+        -1.6580627893946132,
+        0
+      ]
+    },
+    "Transfer_Door": {
+      "type": "fixed",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        460.0,
+        0,
+        808
+      ],
+      "range_rad": null
+    },
+    "Rear_Transfer_Door": {
+      "type": "fixed",
+      "axis_CAD": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        -460.0,
+        0,
+        808
+      ],
+      "range_rad": null
+    }
+  },
+  "collision": {
+    "Body": {
+      "aabb_mm": [
+        [
+          -523.0,
+          -523.0,
+          1e-05
+        ],
+        [
+          523.0,
+          523.0,
+          1824.0
+        ]
+      ]
+    },
+    "Chassis": {
+      "aabb_mm": [
+        [
+          -523.0,
+          -523.0,
+          0.08445
+        ],
+        [
+          523.0,
+          523.0,
+          291.0
+        ]
+      ]
+    },
+    "Upper_Frame": {
+      "aabb_mm": [
+        [
+          -500.0,
+          -502.0,
+          291.0
+        ],
+        [
+          500.0,
+          502.0,
+          1552.0
+        ]
+      ]
+    },
+    "Door_Left_Sweep": {
+      "aabb_mm": [
+        [
+          -528.5455091948452,
+          -949.9232391532593,
+          842.0
+        ],
+        [
+          -4.960441280101463,
+          -485.4953152717674,
+          1515.0
+        ]
+      ]
+    },
+    "Door_Right_Sweep": {
+      "aabb_mm": [
+        [
+          4.960441280101463,
+          -949.9232391532593,
+          842.0
+        ],
+        [
+          528.5455091948452,
+          -485.4953152717674,
+          1515.0
+        ]
+      ]
+    },
+    "ServiceDoor_Left_Sweep": {
+      "aabb_mm": [
+        [
+          -528.5455091948452,
+          485.4953152717674,
+          842.0
+        ],
+        [
+          -4.960441280101463,
+          949.9232391532593,
+          1515.0
+        ]
+      ]
+    },
+    "ServiceDoor_Right_Sweep": {
+      "aabb_mm": [
+        [
+          4.960441280101463,
+          485.4953152717674,
+          842.0
+        ],
+        [
+          528.5455091948452,
+          949.9232391532593,
+          1515.0
+        ]
+      ]
+    },
+    "Dock_A": {
+      "aabb_mm": [
+        [
+          -740.0,
+          -380.0,
+          800
+        ],
+        [
+          -260.0,
+          380.0,
+          980
+        ]
+      ]
+    },
+    "Dock_B": {
+      "aabb_mm": [
+        [
+          260.0,
+          -380.0,
+          800
+        ],
+        [
+          740.0,
+          380.0,
+          980
+        ]
+      ]
+    },
+    "Cargo_Transfer": {
+      "aabb_mm": [
+        [
+          -980.0,
+          -280.0,
+          800
+        ],
+        [
+          980.0,
+          280.0,
+          980
+        ]
+      ]
+    },
+    "Spin_Sweep": {
+      "radius_mm": 720.1069365031835,
+      "aabb_mm": [
+        [
+          -720.1069365031835,
+          -720.1069365031835,
+          1e-05
+        ],
+        [
+          720.1069365031835,
+          720.1069365031835,
+          1824.0
+        ]
+      ]
+    }
+  },
+  "simulation": {
+    "belt_mm_s": 250,
+    "roller_rad_s": null,
+    "bidirectional": true,
+    "transfer_mode": "removable",
+    "carrier_mm": [
+      480,
+      560,
+      180
+    ],
+    "door_angle_deg": 95
+  },
+  "roller_radius_mm": 25.0,
+  "wheel_radius_mm": 101.5,
+  "half_wheelbase_mm": 293.0,
+  "half_track_mm": 415.0
+}

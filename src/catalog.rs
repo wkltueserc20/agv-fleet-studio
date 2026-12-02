@@ -14,10 +14,14 @@ pub fn catalog() -> Value {
         json!({"role":"rcs","method":"POST","path":"/api/tasks","title":"RCS 建立並保存任務","direction":"介接服務 → RCS","request":{"request_id":"REQ-001","from":"A","to":"B","kind":"MOVE"},"response":{"duplicate":false,"task":{"id":"CT-範例","status":"QUEUED","progress":0,"timing":{"dispatched_at":null,"accepted_at":null}}},"notes":"kind 接受 TRANSPORT（預設）或 MOVE；外部不可建立 YIELD。新任務 HTTP 201；相同請求 HTTP 200 並標示 duplicate:true。相同請求編號但不同路線會回 HTTP 409。"}),
         json!({"role":"rcs","method":"GET","path":"/api/state","title":"讀取 RCS 任務與事件","direction":"操作畫面／介接服務 → RCS","request":null,"response":{"role":"rcs","tasks":[],"events":[],"auto_dispatch":true,"storage_error":null},"notes":"tasks 的 created_at、updated_at、timing、wait_since 都是 Unix 毫秒；kind 為 TRANSPORT、MOVE 或 YIELD；parent_task 為讓位所屬搬運單；wait_reason 為等待原因；routes 保留各趟路徑與核准／釋放時間；roads 包含路網及路段預約；stations 包含點位占用、預留與最近位置，離線車保留最後資訊。"}),
         json!({"role":"rcs","method":"POST","path":"/api/dispatch","title":"開啟／暫停新任務派發","direction":"RCS 畫面 → RCS","request":{"enabled":false},"response":{"auto_dispatch":false},"notes":"只影響等待中的任務，已交給車端的任務繼續執行。"}),
-        json!({"role":"rcs","method":"POST","path":"/api/events","title":"接收車端進度回報","direction":"AGV → RCS","request":{"task_id":"CT-範例","vehicle_id":"CT-SIM-02","seq":12,"status":"RUNNING","progress":37,"phase":"取料中（模擬）"},"response":{"ok":true},"notes":"狀態接受 RUNNING、COMPLETED、CANCELED；progress 為 0～100。vehicle_id 必須與任務指派車號相符，否則 HTTP 409。重複、亂序或已終結任務的回報可能帶 ignored:true。"}),
+        json!({"role":"rcs","method":"POST","path":"/api/events","title":"接收車端進度與故障回報","direction":"AGV → RCS","request":{"task_id":"CT-範例","vehicle_id":"CT-SIM-02","seq":12,"status":"FAULTED","progress":37,"phase":"驅動故障","boot_id":"車端啟動識別","fault":{"code":"DRIVE_FAULT","at":1795392000000u64,"x":48,"y":64,"node":"P2","road_edge":null}},"response":{"ok":true},"notes":"狀態接受 RUNNING、COMPLETED、CANCELED、FAULTED。故障回報需 boot_id 和故障碼、時間、最後座標及可用的點位／路段；行駛電量耗盡回報 BATTERY_DEPLETED。RCS 保存為 INTERRUPTED，保留未確認的路權。重複或較舊序號可能回 ignored:true。"}),
+        json!({"role":"rcs","method":"POST","path":"/api/heartbeat","title":"接收 AGV 主動車況心跳","direction":"AGV → RCS","request":{"vehicle_id":"CT-SIM-02","boot_id":"車端啟動識別","version":1,"seq":12,"sample_at":1795392000000u64,"battery":85,"battery_percent":85.0,"x":48,"y":64,"current_node":"P2","paused":false,"task_id":null,"faulted":false},"response":{"ok":true,"seq":12,"received_at":1795392000010u64,"timeout_ms":5000},"notes":"車端每秒回報；來源須與車號一致，啟動識別應與已核對車況一致。重複或較舊序號不續計有效時間。逾時停止派新任務、核准新路段與自動釋放路權。保留 RCS GET 查詢與任務事件。"}),
         json!({"role":"rcs","method":"POST","path":"/api/cancel/{task_id}","title":"取消排隊或執行中的任務","direction":"介接服務／RCS 畫面 → RCS → 必要時 AGV","request":{},"response":{"ok":true},"notes":"排隊中直接取消；執行中轉給車端；交付中或任務已結束會拒絕。"}),
-        json!({"role":"agv","method":"POST","path":"/api/missions","title":"車端接受搬運或讓位任務","direction":"RCS → AGV","request":{"task_id":"CT-範例","vehicle_id":"CT-SIM-02","from":"A","to":"B","kind":"TRANSPORT","parent_task":null},"response":{"accepted":true,"vehicle_id":"CT-SIM-02"},"notes":"kind 為 TRANSPORT 搬運、MOVE 點到點移動或 YIELD 讓位；MOVE 到起點後直接移至終點，不進行取放料；讓位帶 parent_task 且終點須為 P1/P2/P3/I1/I2。讓位僅移動，不進行取放貨。忙碌、暫停或還有回報待補送時拒絕。必須指定與接收車端相符的 vehicle_id。相同任務重送不重新啟動；可回 duplicate:true。"}),
-        json!({"role":"agv","method":"GET","path":"/api/state","title":"讀取車端執行狀態","direction":"RCS → AGV","request":null,"response":{"role":"agv","vehicle_id":"CT-SIM-01","mode":"SIMULATION","battery":85,"x":48,"y":52,"paused":false,"active":null,"phase":"待命","progress":0,"pending_callbacks":0},"notes":"回應另有 last_task 與 callback_error。電量固定 85%，座標為示意百分比，不是真實定位資料。"}),
+        json!({"role":"agv","method":"POST","path":"/api/missions","title":"車端接單","direction":"RCS → AGV","request":{"task_id":"CT-範例","vehicle_id":"CT-SIM-02","from":"A","to":"B","kind":"TRANSPORT","parent_task":null,"expected_boot_id":"車端目前的啟動識別"},"response":{"accepted":true,"vehicle_id":"CT-SIM-02","task_id":"CT-範例"},"notes":"kind 為 TRANSPORT 搬運、MOVE 點到點移動或 YIELD 讓位。讓位帶 parent_task，終點須為可用避讓／空閒點。重送同一任務可回 duplicate:true。拒絕時回 accepted:false、任務及車號、code 與 error，例如 VEHICLE_BUSY 或 VEHICLE_PAUSED。RCS 分別記錄已拒絕或交付結果待確認。"}),
+        json!({"role":"agv","method":"GET","path":"/api/state","title":"讀取車端執行狀態","direction":"RCS → AGV","request":null,"response":{"role":"agv","vehicle_id":"CT-SIM-01","mode":"SIMULATION","battery":84,"battery_percent":84.75,"distance_traveled":5.0,"display_name":"CT-SIM-01","model":"SIM-LIFT","x":48,"y":52,"paused":false,"active":null,"phase":"待命","progress":0,"pending_callbacks":0},"notes":"電量預設 85%，可與名稱、型號標籤在本車基本資訊頁修改。座標及累計路程使用地圖示意單位。battery_percent 提供兩位小數。"}),
+        json!({"role":"agv","method":"POST","path":"/api/sim/profile","title":"設定本車模擬基本資訊","direction":"車端操作頁 → 本車 AGV","request":{"battery":42,"display_name":"測試車","model":"SIM-LIFT"},"response":{"vehicle_id":"CT-SIM-01","battery":42,"display_name":"測試車","model":"SIM-LIFT"},"notes":"回傳更新後的完整車況，下一次 GET /api/state 也會讀到新值。電量為 0–100 的整數。重啟恢復預設值。"}),
+        json!({"role":"agv","method":"POST","path":"/api/sim/readiness","title":"設定本車模擬派車條件","direction":"車端操作頁 → 本車 AGV","request":{"control_mode":"AUTO","safety_state":"NORMAL","cargo_state":"EMPTY"},"response":{"readiness":{"control_mode":"AUTO","safety_state":"NORMAL","cargo_state":"EMPTY"}},"notes":"停妥、無故障且回報送完才可設定。設定會跨車端重啟保存；RCS 以 GET 車況核對，心跳也會帶相同欄位。電量透過 /api/sim/profile 設定，低於 RCS 強制回充門檻時暫停派新任務。"}),
+        json!({"role":"agv","method":"POST","path":"/api/sim/fault","title":"觸發或清除本車模擬故障","direction":"車端操作頁 → 本車 AGV","request":{"action":"TRIGGER","task_id":"CT-範例","code":"DRIVE_FAULT"},"response":{"vehicle_id":"CT-SIM-01","active":null,"execution_fault":{"task_id":"CT-範例","status":"FAULTED"}},"notes":"僅供本機模擬。TRIGGER 須指定目前的任務，支援 DRIVE_FAULT／LOCALIZATION_LOST。CLEAR 帶原 task_id，須等故障回報送完；清除後仍由 RCS／WCS 人工核對及復歸。"}),
         json!({"role":"agv","method":"POST","path":"/api/control","title":"暫停／恢復模擬走行","direction":"AGV 畫面 → AGV","request":{"paused":true},"response":{"paused":true,"phase":"目前執行階段","progress":37},"notes":"回傳完整車端狀態。暫停保留進度，恢復後接著執行；不是硬體急停。"}),
         json!({"role":"agv","method":"POST","path":"/api/cancel/{task_id}","title":"車端取消目前模擬任務","direction":"RCS → AGV；本車操作頁 → 本車","request":{},"response":{"ok":true},"notes":"只接受目前正在執行的任務編號；產生 CANCELED 回報送往 RCS。"}),
     ];
@@ -78,13 +82,50 @@ pub fn catalog() -> Value {
     entries.push(json!({"role":"ecs","method":"POST","path":"/api/interactions/confirm-result","title":"人工確認交接實際已完成","direction":"WCS → ECS","request":{"job_id":"JOB-範例","command_id":"JOB-範例-PICK","vehicle_id":"CT-SIM-01","station":"A","action":"PICK","confirmation":{"request_id":"CONTINUE-001","operator":"值班員","note":"已排除設備異常，核對原車貨物","equipment_ready":true,"vehicle_stopped":true,"cargo_confirmed":true,"interaction_result":"COMPLETED"}},"response":{"review":{"command_id":"JOB-範例-PICK","action":"PICK"},"simulation":true},"notes":"內部管理功能，外部8210回403。WCS首次202僅表示確認已保存；只支援未取消且待確認的WAIT_SOURCE／WAIT_DEST／PICK／DROP。前兩項要求設備恢復，後兩項必須明確人工確認實際已完成，才跳至下一步；不支援未完成取放料自動重做。原車須在線、原站點、未暫停、空閒且回報／道路清空，用車仍保留。60秒核對未過轉待確認。保存處理人、原異常、證據及時間；重送同一確認不重做，重啟續核對收據。ECS原逾時／不確定狀態保留，另存完成確認，模擬有料信號依人工完成結果更新。不設定車輛位置、不清空貨物、不解除鎖車；成功後重設本步等待期限。來源標頭非正式認證，真車載貨／交接仍需感測驗證。"}));
     entries.push(json!({"role":"wcs","method":"GET","path":"/api/attention","title":"待人工確認清單與資源影響","direction":"內部 WCS 工作台 → WCS → RCS 資源查詢","request":null,"response":{"policy":{"warning_ms":300000,"critical_ms":900000},"notification":"workbench_only","releases_resources":false},"notes":"WCS 內部管理入口，外部8210不轉送。預設5分鐘黃、15分鐘紅；1000≤warning_ms<critical_ms≤86400000，立即套用目前／未來待確認。GET含checked_at、items及summary；依等待最久排序，資源按job_id／task_id核對RCS原作業用車、道路及站點預留。斷線／儲存錯誤顯示known=false，不視為解除。首次待確認時間持久保存，重啟／重試不歸零；RESUMING／RECOVERING／CANCELING仍在清單，確認成功後移出，歷史保留。僅畫面提醒，無外部推播、無自動釋放或自動重試。"}));
     entries.push(json!({"role":"wcs","method":"POST","path":"/api/attention/policy","title":"設定黃色／紅色提醒門檻","direction":"內部 WCS 工作台 → WCS","request":{"warning_ms":300000,"critical_ms":900000},"response":{"policy":{"warning_ms":300000,"critical_ms":900000},"notification":"workbench_only","releases_resources":false},"notes":"WCS 內部管理入口，外部8210不轉送。預設5分鐘黃、15分鐘紅；1000≤warning_ms<critical_ms≤86400000，立即套用目前／未來待確認。GET含checked_at、items及summary；依等待最久排序，資源按job_id／task_id核對RCS原作業用車、道路及站點預留。斷線／儲存錯誤顯示known=false，不視為解除。首次待確認時間持久保存，重啟／重試不歸零；RESUMING／RECOVERING／CANCELING仍在清單，確認成功後移出，歷史保留。僅畫面提醒，無外部推播、無自動釋放或自動重試。"}));
+    entries.push(json!({"role": "central", "method": "GET", "path": "/api/v1/capabilities", "title": "查詢標準介接能力", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": null, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。只列實際已支援能力。擴充模組尚未啟用；車況為模擬資料。"}));
+    entries.push(json!({"role": "central", "method": "POST", "path": "/api/v1/missions", "title": "新版任務：建立", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": {"missionCode": "M-001", "priority": 50, "steps": [{"target": {"type": "NODE", "code": "A"}, "action": "NONE", "waitFor": "NONE"}, {"target": {"type": "NODE", "code": "B"}, "action": "NONE", "waitFor": "UPSTREAM"}]}, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。最多 32 步；NODE／AREA、NONE／LIFT／DROP、NONE／UPSTREAM。不同客戶的任務編號獨立。GET 可依 status、robotId、建立時間 from／to 篩選與 offset／limit 分頁。"}));
+    entries.push(json!({"role": "central", "method": "GET", "path": "/api/v1/missions", "title": "新版任務：篩選查詢", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": null, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。最多 32 步；NODE／AREA、NONE／LIFT／DROP、NONE／UPSTREAM。不同客戶的任務編號獨立。GET 可依 status、robotId、建立時間 from／to 篩選與 offset／limit 分頁。"}));
+    entries.push(json!({"role": "central", "method": "GET", "path": "/api/v1/missions/{missionCode}", "title": "查詢新版任務", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": null, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。只可查本客戶的任務，包含目前狀態、步驟、車號、已解析目標與錯誤訊息。"}));
+    entries.push(json!({"role": "central", "method": "POST", "path": "/api/v1/missions/{missionCode}/resume", "title": "上游放行目前步驟", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": {"stepIndex": 1}, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。stepIndex 從 0 起算，必須對上目前正常上游等待步驟。重新確認車在線、未暫停且停在該站。不允許略過人工確認或設備異常。"}));
+    entries.push(json!({"role": "central", "method": "POST", "path": "/api/v1/missions/{missionCode}/cancel", "title": "請求安全／強制取消", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": {"mode": "SAFE", "reason": "操作人員取消"}, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。SAFE 完成當前動作後停止；FORCE 提出軟體停止。先回 CANCELLING；載貨、停止不明或 60 秒無法驗證則轉 ATTENTION_REQUIRED，保留資源。"}));
+    entries.push(json!({"role": "central", "method": "GET", "path": "/api/v1/robots", "title": "新版車況清單", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": null, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。查三台模擬車的在線、電量、目前節點及任務等資料。建議外部 5–15 秒查一次。"}));
+    entries.push(json!({"role": "central", "method": "GET", "path": "/api/v1/robots/{robotId}", "title": "新版單車車況", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": null, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。座標為 SCHEMATIC 示意單位，角度未量測回 null，電量為模擬值。不透露其他客戶的任務編號。"}));
+    entries.push(json!({"role": "central", "method": "POST", "path": "/api/v1/events/{eventId}/replay", "title": "死信事件重新排送", "direction": "外部系統 → 介接服務 → WCS（車況由 WCS 查 RCS）", "request": {}, "response": {"code": "OK", "message": "", "requestId": "UUID", "data": {}}, "notes": "標準 v1；Bearer API Key。POST 必須帶 UUID Idempotency-Key；同 key 重播原回應，不同內容 409。本機管理補充接口，只能重新排送本客戶的 DEAD_LETTER；保留相同 eventId 與原始 JSON。"}));
+    entries.push(json!({"role":"central","method":"GET","path":"/api/v1-openapi.json","title":"標準介接 OpenAPI 規格","direction":"開發人員 → 介接服務","request":null,"response":{"openapi":"3.1.0"},"notes":"公開的介接結構文件，不含任何金鑰。"}));
+    entries.push(json!({"role":"central","method":"GET","path":"/api/v1-dashboard","title":"本機標準介接管理快照","direction":"管理畫面 → 介接服務 → WCS","request":null,"response":{"missions":[],"deliveries":[],"clients":[]},"notes":"本機管理診斷：完整新版任務、事件、傳送收據；不回傳 API Key 或回呼密鑰。不是外部標準接口。"}));
+    entries.push(json!({"role":"wcs","method":"GET","path":"/api/v1-dashboard","title":"新版 WCS 任務與事件管理快照","direction":"本機管理畫面／介接服務 → WCS","request":null,"response":{"missions":[],"deliveries":[],"storageError":null},"notes":"本機管理診斷，不列為外部合約。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/v1-command","title":"接收已驗證的標準介接命令","direction":"介接服務 → WCS","request":{"client":"客戶識別","method":"POST","path":"/api/v1/missions","query":"","key":"UUID","body":{}},"response":{"code":"OK","message":"","requestId":"UUID","data":{}},"notes":"僅供本機介接服務轉送；客戶身分由介接入口辨識。X-Lab-Source 是本機信任檢查，正式環境必須改為服務間認證，不能向外暴露此埠。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/v1-review/{internalJobId}","title":"新版任務人工確認／結案","direction":"內部操作員 → WCS → RCS／ECS","request":{"requestId":"UUID","decision":"CONTINUE 或 CLOSE","operator":"處理人","note":"現場確認說明","stepIndex":0,"phase":"ACTION","expectedUpdatedAt":"ISO8601","vehicleStopped":true,"cargoConfirmed":true,"equipmentReady":true,"roadsClear":true,"loaded":false,"interactionCompleted":false,"targetNode":null,"simulationPosition":false},"response":{"accepted":true,"mission":{"status":"REVIEWING"}},"notes":"僅本機內部 WCS 入口，外部 API Key 不具此操作權。保存人員確認後非同步核對；通過才接續或人工取消結案。CLOSE 需確認清貨、模擬定位及等待點。原交接與核對收據持久保存，重送不得重做動作。"}));
+    let waiting = json!({"missionCode":"MCS-001","status":"WAITING","phase":"UPSTREAM","currentStep":0,"robotId":"CT-SIM-01","resolvedNode":"A"});
+    let robot = json!({"robotId":"CT-SIM-01","status":"BUSY","online":true,"battery":85,"nodeCode":"A","missionCode":"MCS-001","simulated":true});
+    entries.push(json!({"role":"rcs","method":"GET","path":"/api/charging/policy","title":"讀取回充設定與站位","direction":"RCS 工作台 → RCS","request":null,"response":{"policy":{"forced_below":20,"general_below":35,"target":80},"cycles":[],"forced":[]},"notes":"本機模擬。cycles 保存前往、充電、離站與待確認的週期。"}));
+    entries.push(json!({"role":"rcs","method":"POST","path":"/api/charging/policy","title":"儲存回充門檻","direction":"RCS 工作台 → RCS","request":{"forced_below":20,"general_below":35,"target":80},"response":{"policy":{"forced_below":20,"general_below":35,"target":80},"cycles":[],"forced":[]},"notes":"須符合 0 < 強制 < 一般 < 目標 ≤ 100。已預約週期保留原目標。"}));
+    entries.push(json!({"role":"agv","method":"POST","path":"/api/sim/charge","title":"確認到站並開始模擬充電","direction":"RCS → AGV","request":{"session":"CHG-範例","station":"CHG1","target":80,"boot_id":"車端啟動識別"},"response":{"charging":{"station":"CHG1","target":80}},"notes":"限 RCS 呼叫，需核對啟動識別、停妥位置和車況。充電約每 0.5 秒增加 5%。"}));
+    entries.push(json!({"role":"wcs","method":"GET","path":"/api/charging-demand","title":"判斷是否有作業等車","direction":"RCS → WCS","request":null,"response":{"pending":false},"notes":"一般回充前查詢 WCS 舊版與 v1 是否有未指派用車的作業。僅供 RCS 使用。"}));
+    entries.push(json!({"role":"rcs","method":"POST","path":"/api/sim/reconnect","title":"核對模擬車重連位置","direction":"操作員 → RCS","request":{"vehicle_id":"CT-SIM-01","confirmed_node":"P1","confirmed":true},"response":{"vehicle_id":"CT-SIM-01","confirmed_node":"P1","verified":true},"notes":"僅限沒有未處理任務與資源保留的模擬車。核對新啟動身分、最新車況、停止點位和占用。原任務或交管仍有保留時應先做人工對帳。"}));
     for entry in &mut entries {
         let role = entry["role"].as_str().unwrap_or("");
         let path = entry["path"].as_str().unwrap_or("");
+        let example = match (entry["method"].as_str(), path) {
+            (Some("GET"), "/api/v1/capabilities") => Some(json!({"apiVersion":"1.0","mode":"SIMULATION","actions":["NONE","LIFT","DROP"],"waitFor":["NONE","UPSTREAM"]})),
+            (Some("POST"), "/api/v1/missions") => Some(json!({"missionCode":"M-001","status":"CREATED","phase":"ASSIGN","currentStep":0,"robotId":null})),
+            (Some("GET"), "/api/v1/missions") => Some(json!({"total":1,"offset":0,"limit":20,"items":[waiting]})),
+            (_, "/api/v1/missions/{missionCode}") => Some(waiting.clone()),
+            (_, "/api/v1/missions/{missionCode}/resume") => Some(json!({"missionCode":"MCS-001","status":"RUNNING","phase":"NEXT","currentStep":1})),
+            (_, "/api/v1/missions/{missionCode}/cancel") => Some(json!({"missionCode":"MCS-001","status":"CANCELLING","cancelMode":"SAFE"})),
+            (_, "/api/v1/robots") => Some(json!([robot])),
+            (_, "/api/v1/robots/{robotId}") => Some(robot.clone()),
+            (_, "/api/v1/events/{eventId}/replay") => Some(json!({"eventId":"f318c443-cb3d-4334-a28b-4b567f442293","queued":true})),
+            _ => None,
+        };
         let contract = if path.contains("/sim/") || path == "/api/roads/recover" {
             "simulation"
-        } else if matches!(path, "/health" | "/api/snapshot" | "/api/traces" | "/api/catalog" | "/api/map" | "/api/workflow" | "/api/dashboard") {
+        } else if matches!(path, "/health" | "/api/snapshot" | "/api/traces" | "/api/catalog" | "/api/map" | "/api/workflow" | "/api/dashboard" | "/api/v1-dashboard" | "/api/v1-openapi.json") {
             "diagnostic"
+        } else if path.starts_with("/api/v1/events/") {
+            "management"
+        } else if role=="central"&&path.starts_with("/api/v1/") {
+            "external"
         } else if path == "/api/vehicle" {
             "legacy"
         } else if role == "wcs" {
@@ -92,14 +133,18 @@ pub fn catalog() -> Value {
         } else if role == "ecs" {
             "equipment"
         } else if role == "central" {
-            "external"
-        } else if role == "agv" || matches!(path, "/api/events" | "/api/entry") {
+            "legacy"
+        } else if role == "agv" || matches!(path, "/api/events" | "/api/entry" | "/api/heartbeat") {
             "device"
         } else {
             "management"
         };
+        let version=if path.starts_with("/api/v1/") {"1.0"}else{"draft-2026-11-03"};
+        if let Some(example) = example {
+            entry["response"]["data"] = example;
+        }
         entry["contract"] = json!(contract);
-        entry["contract_version"] = json!("draft-2026-11-03");
+        entry["contract_version"] = json!(version);
     }
     let route_count: usize = entries
         .iter()
@@ -118,7 +163,7 @@ mod tests {
     fn inventory_has_unique_routes_and_correct_counts() {
         let v = super::catalog();
         let entries = v["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 69);
+        assert_eq!(entries.len(), 92);
         let mut keys = std::collections::HashSet::new();
         let mut count = 0;
         for e in entries {
@@ -131,6 +176,6 @@ mod tests {
                 1
             };
         }
-        assert_eq!(count, 99);
+        assert_eq!(count, 130);
     }
 }

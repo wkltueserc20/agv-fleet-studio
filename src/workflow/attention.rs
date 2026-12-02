@@ -19,7 +19,7 @@ fn severity(age:u64,p:&Policy)->&'static str{if age>=p.critical_ms{"CRITICAL"}el
 pub(super) fn snapshot(shared:&Shared<Jobs>)->Value{
     let (jobs,policy,storage_error)={let s=shared.lock().unwrap();(s.jobs.clone(),s.attention_policy.clone(),s.storage_error.clone())};
     let pending:Vec<_>=jobs.iter().filter(|j|j.status=="INTERRUPTED"||j.attention_since.is_some()&&matches!(j.status.as_str(),"RESUMING"|"RECOVERING"|"CANCELING")).collect();
-    let rcs=if pending.is_empty(){Ok(Value::Null)}else{http(RCS,"GET","/api/state",Value::Null).and_then(|v|if !v["storage_error"].is_null(){Err("RCS 儲存異常，資源保留需另行確認".into())}else if [ &v["tasks"], &v["job_locks"], &v["roads"]["reservations"], &v["stations"]["stations"] ].iter().all(|a|a.is_array()){Ok(v)}else{Err("RCS 資源格式不完整，無法確認保留".into())})};
+    let rcs=if pending.is_empty()&&!protocol::has_pending_attention(){Ok(Value::Null)}else{http(RCS,"GET","/api/state",Value::Null).and_then(|v|if !v["storage_error"].is_null(){Err("RCS 儲存異常，資源保留需另行確認".into())}else if [ &v["tasks"], &v["job_locks"], &v["roads"]["reservations"], &v["stations"]["stations"] ].iter().all(|a|a.is_array()){Ok(v)}else{Err("RCS 資源格式不完整，無法確認保留".into())})};
     let checked_at=now();let empty=vec![];
     let mut items:Vec<Value>=pending.into_iter().map(|j|{
         let since=j.attention_since.unwrap_or_else(||j.alarm.as_ref().map_or(j.updated_at,|a|a.occurred_at));
@@ -40,6 +40,7 @@ pub(super) fn snapshot(shared:&Shared<Jobs>)->Value{
             "can_continue":j.status=="INTERRUPTED"&&j.cancel_requested_at.is_none()&&j.recovery.is_none()&&matches!(j.step.as_str(),"WAIT_SOURCE"|"WAIT_DEST"|"PICK"|"DROP"),
             "can_recover":j.status=="INTERRUPTED"&&j.cancel_requested_at.is_some(),"can_cancel":j.cancel_requested_at.is_none()})
     }).collect();
+    items.extend(protocol::attention_items(rcs.as_ref().ok().filter(|v|!v.is_null()),policy.warning_ms,policy.critical_ms));
     items.sort_by_key(|v|v["attention_since"].as_u64().unwrap_or(0));
     json!({"checked_at":checked_at,"policy":policy,"storage_error":storage_error,"rcs_error":rcs.err(),"notification":"workbench_only","releases_resources":false,
         "summary":{"total":items.len(),"warning":items.iter().filter(|i|i["severity"]=="WARNING").count(),"critical":items.iter().filter(|i|i["severity"]=="CRITICAL").count()},"items":items})

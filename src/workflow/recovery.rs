@@ -102,7 +102,7 @@ pub(super) fn equipment(s:&mut Equipment,r:&Request)->Response{
         return if receipt.confirmation==v.confirmation&&receipt.vehicle_id==v.vehicle_id{ok(json!({"receipt":receipt,"duplicate":true}))}else{error(409,"設備已有不同人工確認紀錄")};
     }
     // Fence pending simulator work before recording the operator's separate evidence.
-    let stop=Request{method:"POST".into(),path:"/api/interactions/cancel-job".into(),body:serde_json::to_vec(&json!({"job_id":v.job_id})).unwrap(),source:"wcs".into()};
+    let stop=Request{query:String::new(),headers:Default::default(),method:"POST".into(),path:"/api/interactions/cancel-job".into(),body:serde_json::to_vec(&json!({"job_id":v.job_id})).unwrap(),source:"wcs".into()};
     let response=cancel::equipment(s,&stop);if response.code!=200{return response;}
     if s.interactions.iter().any(|op|op.job_id==v.job_id&&matches!(op.status.as_str(),"REQUESTED"|"ALLOWED")){return error(409,"設備交接仍在執行");}
     let receipt=Receipt{job_id:v.job_id,vehicle_id:v.vehicle_id,confirmation:v.confirmation,at:now()};
@@ -139,7 +139,7 @@ pub fn rcs(shared:&Shared<RcsState>,r:&Request)->Response{
         s.roads.leases.retain(|l|l.vehicle_id!=*id);
         s.traffic.leases.retain(|l|l.vehicle_id!=*id);
         for task in s.tasks.iter_mut().filter(|t|ids.contains(&t.id)){for route in &mut task.routes{route.released_at.get_or_insert(now());}}
-        s.traffic.refresh(&fleet_states());
+        fleet_health::reconcile(&mut s,&position);
     }
     let receipt=Receipt{job_id:v.job_id.clone(),vehicle_id:v.vehicle_id,confirmation:v.confirmation,at:now()};
     s.job_locks.retain(|l|l.job_id!=v.job_id);

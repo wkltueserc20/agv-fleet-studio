@@ -50,6 +50,14 @@ pub fn plan(s: &mut RcsState, parent: usize, target: &str, requester: &str) -> S
             notes.push(format!("{id} 忙碌、暫停或回報／預留待確認，保持等待"));
             continue;
         }
+        if let Some((_,reason))=readiness::condition(&car,false).or_else(||s.charging.reason(&car)) {
+            notes.push(format!("{id}：{reason}，暫停自動讓位"));
+            continue;
+        }
+        if !heartbeat::ready(s,&car) {
+            notes.push(format!("{id} 心跳尚未確認，暫停自動讓位"));
+            continue;
+        }
         let mut parking: Vec<&str> = PARKING_NODES
             .into_iter()
             .filter(|p| {
@@ -79,6 +87,8 @@ pub fn plan(s: &mut RcsState, parent: usize, target: &str, requester: &str) -> S
         }
         let ts = now();
         let child = Task {
+            charge_move: false,
+            allow_loaded: false,
             job_id: None,
             id: format!("YIELD-{ts}-{}", s.tasks.len() + 1),
             request_id: format!("yield-{parent_id}-{id}-{ts}"),
@@ -92,7 +102,9 @@ pub fn plan(s: &mut RcsState, parent: usize, target: &str, requester: &str) -> S
             created_at: ts,
             updated_at: ts,
             note: format!("為 {requester} 的任務 {parent_id} 清空 {target}"),
-            last_seq: 0,
+        last_seq: 0,
+        dispatch_issue: None,
+        execution_fault: None,
             assigned_vehicle: None,
             requested_vehicle: Some(id.into()),
             wait_reason: None,

@@ -1,0 +1,204 @@
+/* Astryx Neutral applied to the workbench's native HTML controls. */
+@font-face {
+  font-family: Figtree;
+  src: url("/assets/astryx/figtree-400.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Figtree;
+  src: url("/assets/astryx/figtree-600.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: Figtree;
+  src: url("/assets/astryx/figtree-700.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+html[data-astryx-theme="neutral"] {
+  color-scheme: light;
+  --bg: var(--color-background-body);
+  --ink: var(--color-text-primary);
+  --muted: var(--color-text-secondary);
+  --line: var(--color-border);
+  --surface: var(--color-background-surface);
+  --white: var(--color-background-surface);
+  --soft: var(--color-background-muted);
+  --green: var(--color-accent);
+  --accent: var(--color-text-accent);
+  --blue: var(--color-text-info);
+  --orange: var(--color-text-warning);
+  --danger: var(--color-text-error);
+  --radius: var(--radius-container);
+  --agv-info-bg: color-mix(in srgb, var(--color-background-blue) 40%, var(--surface));
+  --agv-success-bg: color-mix(in srgb, var(--color-background-green) 40%, var(--surface));
+  --agv-warning-bg: color-mix(in srgb, var(--color-background-yellow) 45%, var(--surface));
+  --agv-danger-bg: color-mix(in srgb, var(--color-background-red) 42%, var(--surface));
+}
+
+[data-astryx-theme] body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-family-body), "Microsoft JhengHei", sans-serif;
+}
+[data-astryx-theme] :is(h1,h2,h3,h4,legend) { color: var(--ink); }
+[data-astryx-theme] h1 { font-weight: 700; }
+[data-astryx-theme] :is(h2,h3,h4,legend) { font-weight: 600; }
+[data-astryx-theme] :is(code,pre,.mono,.api-path) { font-family: var(--font-family-code); }
+[data-astryx-theme] :is(button,a,input,select,textarea,summary):focus-visible {
+  outline: 2px solid var(--color-border-info);
+  outline-offset: 3px;
+}
+
+[data-astryx-theme] .app-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+[data-astryx-theme] .app-brand-mark {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-radius: var(--radius-element);
+}
+[data-astryx-theme] .app-nav a { border-radius: var(--radius-element); }
+[data-astryx-theme] .app-nav a:hover { background: var(--soft); color: var(--ink); }
+[data-astryx-theme] .app-nav a[aria-current="page"] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+[data-astryx-theme] .app-nav a small { color: inherit; }
+[data-astryx-theme] .app-environment {
+  background: var(--agv-warning-bg);
+  color: var(--color-text-yellow);
+  border-color: var(--color-border-yellow);
+}
+[data-astryx-theme] .app-environment i { background: var(--color-text-warning); }
+[data-astryx-theme] .service-status .online::before { background: var(--color-icon-success); }
+[data-astryx-theme] .service-status .offline::before { background: var(--color-icon-error); }
+[data-astryx-theme] .view-tabs { background: var(--bg); }
+
+[data-astryx-theme] :is(.panel,.card,.metric-card,.equipment-card,.service-job,.attention-card,.fleet-card) {
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: var(--radius-container);
+}
+[data-astryx-theme] :is(.fleet-card,.job-card,.mission).selected,
+[data-astryx-theme] :is(.api-entry,.rcs-query-card,.catalog-path)[aria-pressed="true"],
+[data-astryx-theme] #model-library-list [aria-current="true"] {
+  background: var(--agv-info-bg);
+  border-color: var(--color-border-blue);
+  color: var(--ink);
+}
+[data-astryx-theme] #model-library-list a:hover:not([aria-current]) { background: var(--soft); }
+[data-astryx-theme] :is(#model-library-list code,#library-model-id) { color: var(--color-text-info); }
+[data-astryx-theme] :is(.fleet-readings,.live-detail,.payload) {
+  background: var(--soft);
+  border-color: var(--line);
+  border-radius: var(--radius-inner);
+}
+[data-astryx-theme] .fleet-readings dt { color: var(--muted); }
+[data-astryx-theme] .fleet-readings dd { color: var(--ink); }
+
+[data-astryx-theme] :is(.button,.view-tab,.cancel,.factory-toolbar button,.roller-buttons button,.role-v1 main button,.review-page main button) {
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-weight: 600;
+}
+[data-astryx-theme] :is(.button,.view-tab,.cancel,.factory-toolbar button,.roller-buttons button,.role-v1 main button,.review-page main button):hover:not(:disabled) {
+  background: var(--soft);
+  border-color: var(--color-accent-muted);
+}
+[data-astryx-theme] :is(.button.primary,.view-tab[aria-selected="true"],.api-jumps [aria-pressed="true"],
+  .role-v1 main button:not(.secondary),.review-page main button:not(.secondary)) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+[data-astryx-theme] :is(.button.primary,.view-tab[aria-selected="true"],.api-jumps [aria-pressed="true"],
+  .role-v1 main button:not(.secondary),.review-page main button:not(.secondary)):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 86%, var(--surface));
+  color: var(--color-on-accent);
+}
+[data-astryx-theme] .button.danger {
+  color: var(--color-text-error);
+  border-color: var(--color-border-red);
+}
+[data-astryx-theme] .factory-toolbar :is(#map-expand,.factory-view-switch button[aria-pressed="true"]) {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+[data-astryx-theme] .factory-view-switch {
+  background: var(--soft);
+  border-color: var(--line);
+}
+
+[data-astryx-theme] :is(input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"]),select,textarea) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--color-border-emphasized);
+  border-radius: var(--radius-element);
+  font-family: inherit;
+}
+[data-astryx-theme] :is(input[type="checkbox"],input[type="radio"],input[type="range"],progress) {
+  accent-color: var(--color-accent);
+}
+[data-astryx-theme] th {
+  background: var(--soft);
+  color: var(--muted);
+  border-color: var(--line);
+}
+[data-astryx-theme] td { border-color: var(--line); }
+[data-astryx-theme] pre {
+  background: var(--soft);
+  color: var(--ink);
+  border-color: var(--line);
+  border-radius: var(--radius-inner);
+}
+
+[data-astryx-theme] :is(.badge,.status-pill,.pill,.attention-level) {
+  background: var(--soft);
+  color: var(--muted);
+  border-radius: var(--radius-full);
+}
+[data-astryx-theme] :is(.badge,.status-pill):is(.COMPLETED,.healthy,.READY) {
+  background: var(--agv-success-bg);
+  color: var(--color-text-green);
+}
+[data-astryx-theme] :is(.badge,.status-pill):is(.RUNNING,.DISPATCHING,.ALLOWED,.RESUMING,.RECOVERING) {
+  background: var(--agv-info-bg);
+  color: var(--color-text-blue);
+}
+[data-astryx-theme] :is(.badge,.status-pill):is(.QUEUED,.WAITING,.REQUESTED,.CANCELING,.ATTENTION_REQUIRED),
+[data-astryx-theme] :is(.warning,.attention-banner[data-severity="WARNING"]) {
+  background: var(--agv-warning-bg);
+  color: var(--color-text-yellow);
+  border-color: var(--color-border-yellow);
+}
+[data-astryx-theme] :is(.badge,.status-pill):is(.FAILED,.INTERRUPTED,.TIMED_OUT,.fault),
+[data-astryx-theme] :is(.banner,.message.error,.attention-banner[data-severity="CRITICAL"],.equipment-alarm) {
+  background: var(--agv-danger-bg);
+  color: var(--color-text-red);
+  border-color: var(--color-border-red);
+}
+[data-astryx-theme] .message:not(.error) { background: var(--agv-success-bg); color: var(--color-text-green); }
+[data-astryx-theme] .attention-card[data-severity="WARNING"] { border-inline-start-color: var(--color-border-warning); }
+[data-astryx-theme] .attention-card[data-severity="CRITICAL"] { border-inline-start-color: var(--color-border-error); }
+
+[data-astryx-theme] dialog {
+  background: var(--color-background-popover);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-high);
+}
+[data-astryx-theme] dialog::backdrop { background: rgb(0 0 0 / 45%); }
+[data-astryx-theme] .customer-api-page :is(a,.endpoint,.direction) { color: var(--color-text-info); }

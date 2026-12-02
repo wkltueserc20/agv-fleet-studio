@@ -1,0 +1,81 @@
+<section id="view-models" role="tabpanel" hidden>
+  <header id="models" class="model-library-heading">
+    <div><h2>3D 設備模型庫</h2><p>依設備編號查看外觀、尺寸與地圖使用位置。</p></div>
+    <a class="button" href="#fleet-overview">返回即時調度</a>
+  </header>
+  <div class="model-library-layout">
+    <nav class="panel model-library-list" id="model-library-list" aria-label="設備模型清單"></nav>
+    <article class="panel model-library-detail" aria-labelledby="library-model-name">
+      <div class="model-library-top">
+        <div><code id="library-model-id"></code><h3 id="library-model-name"></h3></div>
+        <div class="model-copy-control"><button type="button" class="button" id="library-model-copy">複製編號</button><span id="library-copy-status" role="status"></span></div>
+      </div>
+      <div class="library-preview">
+        <canvas id="library-model-canvas" role="img" width="760" height="460"></canvas>
+        <fieldset id="library-roller-controls" hidden disabled>
+          <legend>動作展示</legend>
+          <output id="library-roller-status" aria-live="polite">待命</output>
+          <h4>車體移動</h4>
+          <div class="roller-buttons">
+            <button type="button" data-roller="front">前進</button><button type="button" data-roller="back">後退</button>
+            <button type="button" data-roller="left">左移</button><button type="button" data-roller="right">右移</button>
+            <button type="button" data-roller="frontLeft">左前斜行</button><button type="button" data-roller="frontRight">右前斜行</button>
+            <button type="button" data-roller="ccw">逆時針</button><button type="button" data-roller="cw">順時針</button>
+          </div>
+          <h4>門板</h4>
+          <div class="roller-buttons">
+            <button type="button" data-roller="open">開雙門</button><button type="button" data-roller="close">關雙門</button>
+            <button type="button" data-roller="port">移開端板</button><button type="button" data-roller="cover">裝回端板</button>
+          </div>
+          <h4>滾輪與載具</h4>
+          <div class="roller-buttons">
+            <button type="button" data-roller="load">載具入料</button><button type="button" data-roller="unload">載具出料</button>
+            <button type="button" data-roller="forward">滾輪正轉</button><button type="button" data-roller="reverse">滾輪反轉</button>
+          </div>
+          <h4>設備控制</h4>
+          <div class="roller-buttons">
+            <button type="button" data-roller="stop">停止動作</button><button type="button" data-roller="alarm">異常警示</button>
+            <button type="button" data-roller="reset">重設模型</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="model-library-controls">
+        <label>旋轉角度 <output id="library-angle-value" for="library-angle">0°</output><input type="range" id="library-angle" min="-180" max="180" value="0"></label>
+        <label>縮放 <output id="library-zoom-value" for="library-zoom">100%</output><input type="range" id="library-zoom" min="70" max="125" value="100" step="5"></label>
+        <label id="library-pose-field">貨叉姿態<select id="library-pose"><option value="stowed">收叉空車</option><option value="extended">兩節伸叉</option><option value="lifted">頂升載框</option></select></label>
+        <button type="button" class="button" id="library-reset-view">重設視角</button>
+      </div>
+      <dl class="model-library-facts">
+        <div><dt>主要尺寸</dt><dd id="library-dimensions"></dd></div>
+        <div><dt>目前使用位置</dt><dd id="library-usage"></dd></div>
+      </dl>
+      <p id="library-model-detail" class="sub"></p>
+      <p id="library-model-load" class="sub" role="status" hidden></p>
+    </article>
+  </div>
+</section>
+<style>
+.model-library-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:0;margin:8px 0 17px}
+.model-library-heading h2{font-size:26px}.model-library-heading p{font-size:13px;margin:3px 0 0}.model-library-heading .button{min-height:35px;font-size:12px;white-space:nowrap}
+.model-library-layout{display:grid;grid-template-columns:minmax(190px,240px) minmax(0,1fr);gap:15px;align-items:start;margin-bottom:25px}
+.model-library-list{padding:8px;display:grid;gap:3px}.model-library-list a{display:grid;grid-template-columns:65px minmax(0,1fr);align-items:center;padding:11px 9px;border:1px solid transparent;border-radius:7px;font-size:13px}
+.model-library-list a:hover{background:#f4f7f2}.model-library-list a[aria-current]{border-color:#b9d3c3;background:#e9f3eb;font-weight:600}
+.model-library-list code,#library-model-id{color:#29644b;font:600 12px Consolas,monospace}
+.model-library-detail{padding:16px 18px}.model-library-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.model-library-top h3{font-size:22px;margin:2px 0 0}
+.model-copy-control{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.model-copy-control .button,.model-library-controls .button{min-height:34px;padding:5px 11px;font-size:12px;white-space:nowrap}.model-copy-control span{font-size:11px;color:var(--green)}
+#library-model-canvas{display:block;width:100%;max-height:460px;aspect-ratio:76/46;object-fit:contain;border:1px solid #d5e1d5;border-radius:9px;background:radial-gradient(ellipse,#fbfcf8,#e7efe8)}
+.library-preview:has(#library-roller-controls:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(196px,235px);gap:12px;align-items:start}
+#library-roller-controls{min-width:0;margin:0;padding:6px 9px 9px;border:1px solid var(--line);border-radius:8px}
+#library-roller-controls legend{font-weight:600;padding:0 5px}
+#library-roller-controls output{display:block;color:var(--green);font-size:13px;margin-bottom:7px}
+#library-roller-controls h4{font-size:12px;margin:7px 0 3px}
+.roller-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.roller-buttons button{min-height:30px;padding:2px 4px;font-size:12px}
+@media(max-width:950px){.library-preview:has(#library-roller-controls:not([hidden])){grid-template-columns:1fr}.roller-buttons{grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}}
+.model-library-controls{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;padding:12px 0;border-bottom:1px solid var(--line)}
+.model-library-controls label{display:block;min-width:115px;margin:0;font-size:12px}.model-library-controls label[hidden]{display:none}
+.model-library-controls output{float:right;color:var(--green);font-variant-numeric:tabular-nums}.model-library-controls input{display:block;padding:0;accent-color:var(--green);height:25px}.model-library-controls select{padding:4px 9px;min-height:34px}
+.model-library-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 6px}.model-library-facts dt{font-size:11px;color:var(--muted)}.model-library-facts dd{margin:2px 0;font-size:13px;font-weight:600}.model-library-detail .sub{margin:4px 0 0}
+.factory-model-library{display:inline-block;margin:0 12px 10px;color:var(--green);font-size:12px;text-decoration:underline}
+@media(max-width:700px){.model-library-layout{grid-template-columns:1fr;gap:9px}.model-library-list{grid-template-columns:repeat(2,minmax(0,1fr));padding:5px}.model-library-list a{grid-template-columns:1fr;padding:5px;font-size:12px}.model-library-heading h2{font-size:21px}.model-library-detail{padding:11px}.model-library-top h3{font-size:18px}.model-library-facts{grid-template-columns:1fr;gap:4px}}
+</style>

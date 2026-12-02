@@ -63,9 +63,10 @@ try:
     for path in ['/api/sim/park', '/api/sim/blocking-demo', '/api/roads/recover']:
         call(8210, path, {}, 404)
     catalog = call(8210, '/api/catalog')
-    assert (catalog['entry_count'], catalog['service_route_count']) == (69, 99)
+    assert (catalog['entry_count'], catalog['service_route_count']) == (92, 130)
     external = [e for e in catalog['entries'] if e['contract'] == 'external']
     assert len(external) == 8 and all(e['role'] == 'central' for e in external)
+    assert all(e['path'].startswith('/api/v1/') for e in external)
     assert all('contract_version' in e for e in catalog['entries'])
     print('PASS: central status codes, idempotency, removed simulation routes and contract inventory', flush=True)
 
