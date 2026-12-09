@@ -202,3 +202,224 @@ html[data-astryx-theme="neutral"] {
 }
 [data-astryx-theme] dialog::backdrop { background: rgb(0 0 0 / 45%); }
 [data-astryx-theme] .customer-api-page :is(a,.endpoint,.direction) { color: var(--color-text-info); }
+
+/* RCS overview prioritizes dispatch state and makes diagnostics available on demand. */
+[data-astryx-theme] :is(.app-brand small,.app-nav small,.app-environment) { font-size: 11px; }
+[data-astryx-theme] .role-rcs #fleet-overview {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-astryx-theme] .role-rcs #fleet-overview > .panel-head { padding-block: 6px 5px; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-dispatch-summary {
+  margin: 0 22px 12px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+[data-astryx-theme] .role-rcs #fleet-overview .stats {
+  padding-block: 12px;
+  margin-inline: 18px;
+  padding-inline: 4px;
+  border-block: 1px solid var(--color-border-emphasized);
+}
+[data-astryx-theme] .role-rcs #fleet-overview .stat span { font-size: 12px; }
+[data-astryx-theme] .role-rcs #fleet-overview .stat strong { line-height: 1.3; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-track {
+  padding: 2px 0;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-info);
+  font-size: 12px;
+  text-decoration: underline;
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-track:disabled { visibility: hidden; }
+[data-astryx-theme] .role-rcs #fleet-overview .stat:has(.fleet-track:not(:disabled)) strong {
+  color: var(--color-text-info);
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-cards { align-items: start; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-card {
+  padding: 12px;
+  border-color: var(--color-border-emphasized);
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-card.selected {
+  background: var(--surface);
+  border-color: var(--color-text-info);
+  box-shadow: inset 0 3px var(--color-text-info);
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-readings {
+  background: transparent;
+  padding: 4px 0;
+  margin-block: 5px;
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-readings dd { overflow-wrap: anywhere; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-pick { font-size: 14px; min-height: 30px; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-card :is(.badge,.sub,p,a),
+[data-astryx-theme] .role-rcs #fleet-overview #fleet-summary,
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-diagnostics summary { font-size: 12px; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-card p { margin-block: 4px; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-card .bar { margin-block: 8px; }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-diagnostics { border-top: 1px solid var(--line); }
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-diagnostics summary {
+  padding-block: 5px;
+  color: var(--color-text-info);
+  min-height: 30px;
+}
+[data-astryx-theme] .role-rcs #fleet-overview .fleet-diagnostics a { color: var(--color-text-info); }
+[data-astryx-theme] .role-rcs :is(#factory-count,.overview-footer) { font-size: 12px; }
+[data-astryx-theme] .role-rcs #factory-map :is(.factory-zone > span,.junction-marker) { color: var(--muted); }
+[data-astryx-theme] .role-rcs.map-expanded #fleet-overview { background: var(--surface); }
+[data-astryx-theme] .role-rcs.map-expanded #fleet-overview .fleet-dispatch-summary { display: none; }
+
+/* Keep supporting text legible and use dividers where the parent already groups content. */
+[data-astryx-theme] :is(.api-foot,.api-desc,.task-clock-note,.station-limits,.architecture-scroll-hint,
+  .notes-legend p,.overview-footer,#factory-count,.flow-note,.flow-id,.service-footnote,.footer-detail) {
+  color: var(--muted);
+  font-size: 12px;
+}
+[data-astryx-theme] :is(.api-foot a,.api-entry small,.api-entry .trace-time,.rcs-query-card small,
+  .rcs-query-card code,.job-card small,.route-record small,.event small,#view-history td small) {
+  font-size: 12px;
+}
+[data-astryx-theme] :is(.notes-section,.notes-intro) > .panel-body > p {
+  max-inline-size: 72ch;
+  overflow-wrap: anywhere;
+}
+[data-astryx-theme] :is(.notes-state.pending,.notes-priority.secondary) { color: var(--muted); }
+[data-astryx-theme] :is(.api-display-controls,.rcs-query-panel,#api-traffic > details.traffic-extras,
+  #library-roller-controls,.notes-summary > div,#station-control #auto-yield) {
+  background: transparent;
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-astryx-theme] .api-display-paused .api-display-controls {
+  border-block-start-color: var(--color-border-warning);
+  background: var(--agv-warning-bg);
+}
+[data-astryx-theme] #notes-architecture {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+[data-astryx-theme] #notes-architecture .architecture-viewport {
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+}
+[data-astryx-theme] .customer-api-page .payload {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-astryx-theme] .flow-steps .flow-step {
+  border: 0;
+  border-block-start: 2px solid var(--color-border-emphasized);
+  border-radius: 0;
+  background: transparent;
+}
+[data-astryx-theme] .flow-steps .flow-step.done { border-block-start-color: var(--color-border-success); }
+[data-astryx-theme] .flow-steps .flow-step.current {
+  border-block-start-color: var(--color-border-info);
+  background: var(--agv-info-bg);
+}
+[data-astryx-theme] .flow-steps .flow-step :is(b,small) { font-size: 12px; }
+[data-astryx-theme] .flow-steps .flow-step b { overflow-wrap: anywhere; }
+[data-astryx-theme] #flow-note { padding-inline: 10px; }
+[data-astryx-theme] .catalog-path { padding: 5px 8px; }
+[data-astryx-theme] .station-grid .station-slot {
+  border: 0;
+  border-block-start: 1px solid var(--color-border-emphasized);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-astryx-theme] .station-grid .station-slot.occupied {
+  background: var(--agv-warning-bg);
+  border-block-start-color: var(--color-border-warning);
+}
+[data-astryx-theme] .station-grid .station-slot.reserved { border-block-start-color: var(--color-border-info); }
+[data-astryx-theme] .station-grid .station-slot p { font-size: 12px; }
+
+[data-astryx-theme] #view-history .history-scroll {
+  max-height: min(64vh, 610px);
+  overflow: auto;
+}
+[data-astryx-theme] #view-history .history-scroll:focus-visible {
+  outline: 2px solid var(--color-border-info);
+  outline-offset: -2px;
+}
+[data-astryx-theme] #view-history table thead { position: sticky; top: 0; z-index: 1; }
+[data-astryx-theme] #view-history table thead th { background: var(--color-background-muted); font-size: 12px; }
+
+[data-astryx-theme] :is(.role-agv,.role-central) #fleet-overview {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-astryx-theme] #fleet-overview :is(.fleet-card p,.fleet-card .sub,.fleet-card a,.fleet-card .badge,#fleet-summary) {
+  font-size: 12px;
+}
+[data-astryx-theme] #factory-map .factory-zone > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+[data-astryx-theme] #factory-map .fleet-car { font-size: 11px; }
+[data-astryx-theme] #factory-map .junction-marker { color: var(--muted); }
+
+[data-astryx-theme] .service-page :is(.job-children,.job-stage,.job-cancel-info .mono,.job-recovery-info .mono,
+  .equipment-mode,.equipment-card .status-pill,
+  .interaction-table .status-pill,.interaction-table .mono,.interaction-times,.metric-card span) {
+  font-size: 12px;
+}
+[data-astryx-theme] .service-page :is(.footer-detail,.equipment-mode,.job-stage) { color: var(--muted); }
+[data-astryx-theme] .interaction-times > div {
+  display: grid;
+  grid-template-columns: max(4em, 52px) minmax(0, 1fr);
+  gap: 8px;
+}
+[data-astryx-theme] .interaction-times time { font-variant-numeric: tabular-nums; }
+[data-astryx-theme] .service-page .job-stage.current {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+[data-astryx-theme] .service-page .job-stage.done {
+  background: var(--agv-success-bg);
+  color: var(--color-text-green);
+}
+[data-astryx-theme] .service-page :is(.job-recovery-info,.equipment-alarm) {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-radius: 0;
+}
+[data-astryx-theme] .service-page .equipment-alarm { border-block-start-color: var(--color-border-error); }
+[data-astryx-theme] .service-page :is(#service-jobs,#service-devices) > .panel {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-astryx-theme] .service-page .equipment-card.has-fault { border-color: var(--color-border-error); }
+[data-astryx-theme] .service-page .signal-toggle.active .signal-value {
+  background: var(--agv-success-bg);
+  color: var(--color-text-green);
+}
+[data-astryx-theme] .service-page .signal-toggle.alert .signal-value {
+  background: var(--agv-danger-bg);
+  color: var(--color-text-red);
+}
+[data-astryx-theme] .role-v1 p.warning { padding: 6px 10px; }
+[data-astryx-theme] .review-page .warning {
+  border: 0;
+  border-block-start: 1px solid var(--color-border-warning);
+  border-radius: 0;
+}
+@media (max-width: 760px) {
+  [data-astryx-theme] body:not(.role-rcs) #fleet-overview .fleet-cards {
+    grid-template-columns: 1fr !important;
+  }
+  [data-astryx-theme] .flow-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  [data-astryx-theme] #view-history .history-scroll { max-height: 58vh; }
+}

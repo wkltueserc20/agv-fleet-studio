@@ -1,5 +1,18 @@
 let mapZoom=1,mapFitWidth=0,mapFitHeight=0;
 let factoryView='2d';
+// A host cookie shares this display preference across the workbench's local ports.
+const factoryViewCookie='agv_fleet_factory_view';
+function savedFactoryView(){
+  try {
+    const entry=document.cookie.split(';').map(cookie=>cookie.trim())
+      .find(cookie=>cookie.startsWith(factoryViewCookie+'='));
+    const view=entry?.slice(factoryViewCookie.length+1);
+    return view==='2d'||view==='3d'?view:null;
+  } catch {
+    return null;
+  }
+}
+
 const factoryViewport=$('map-viewport');
 const factoryToolbar=$('factory-count').parentElement;
 const viewSwitch=document.createElement('div');
@@ -13,7 +26,14 @@ for(const view of ['2d','3d']){
   button.textContent=view.toUpperCase();
   button.setAttribute('aria-label',view==='2d'?'2D 平面地圖':'3D 等角地圖');
   button.setAttribute('aria-pressed',String(view===factoryView));
-  button.onclick=()=>setFactoryView(view);
+  button.onclick=()=>{
+    setFactoryView(view);
+    try {
+      document.cookie=`${factoryViewCookie}=${view}; Path=/; Max-Age=31536000; SameSite=Lax`;
+    } catch {
+      // The current page can still switch views when storage is unavailable.
+    }
+  };
   viewButtons.set(view,button);
   viewSwitch.append(button);
 }
@@ -21,7 +41,7 @@ if(role!=='agv')factoryToolbar.prepend(viewSwitch);
 
 function activeFactoryMap(){return $(factoryView==='3d'?'factory-iso':'factory-map');}
 function setFactoryView(view){
-  if(view===factoryView)return;
+  if(!view||view===factoryView)return;
   factoryView=view;
   $('factory-map').hidden=view==='3d';
   $('factory-iso').hidden=view==='2d';
@@ -338,4 +358,11 @@ function renderFactoryIso(state){
   const detail=selected?.online?status(selected):selected?.dispatch_reason;
   isoNotice.textContent=[observed,detail||'等待有效車況',selected?.current_node,
     selected?.online&&selected.active?.task_id].filter(Boolean).join(' · ');
+}
+
+if(role!=='agv'){
+  setFactoryView(savedFactoryView());
+  window.addEventListener('pageshow',event=>{
+    if(event.persisted)setFactoryView(savedFactoryView());
+  });
 }

@@ -1,11 +1,12 @@
 const role='__ROLE__', ownVehicle='__VEHICLE_ID__';
+const workbenchUrls=JSON.parse('__WORKBENCH_URLS__');
 const $=id=>document.getElementById(id);
 const names={"A": "組裝機 A", "B": "檢測機 B", "C": "清洗機 C", "WIP": "立庫出入庫", "HOME": "待命總站", "P1": "避讓點 P1", "P2": "避讓點 P2", "P3": "避讓點 P3", "CUT": "雷射切割機", "CNC": "CNC 加工機", "OVEN": "烘烤爐", "PACK": "包裝機", "CHG1": "充電站 01", "CHG2": "充電站 02", "S1": "待命席 01", "S2": "待命席 02", "I1": "空閒停車 01", "I2": "空閒停車 02"};
 const coordinates={"A": [15, 25], "B": [80, 25], "C": [15, 78], "WIP": [80, 78], "HOME": [48, 52], "P1": [30, 55], "P2": [48, 64], "P3": [65, 55], "CUT": [15, 7], "CNC": [36, 7], "OVEN": [58, 7], "PACK": [80, 7], "CHG1": [96, 38], "CHG2": [96, 64], "S1": [15, 94], "S2": [36, 94], "I1": [58, 94], "I2": [80, 94]};
 const taskKindLabel=(kind,jobId,chargeMove)=>chargeMove?'回充移動':kind==='MOVE' && jobId ? '作業移動子任務'
   : ({TRANSPORT:'搬運',MOVE:'點到點移動',YIELD:'自動讓位'}[kind]||kind);
 const labels={QUEUED:'等待派車',DISPATCHING:'交付車端',RUNNING:'執行中',COMPLETED:'已完成',CANCELED:'已取消',FAILED:'失敗',INTERRUPTED:'待確認'};
-const fleetConfig=[{id:'CT-SIM-01',port:8212,color:'#266549'},{id:'CT-SIM-02',port:8213,color:'#326b95'},{id:'CT-SIM-03',port:8214,color:'#a97429'}];
+const fleetConfig=[{id:'CT-SIM-01',port:8212,color:'#266549'},{id:'CT-SIM-02',port:8213,color:'#326b95'},{id:'CT-SIM-03',port:8214,color:'#865a1e'}];
 let snapshot=null,requestId=null,busy=false,observed=role==='agv'?ownVehicle:'CT-SIM-01';
 const labTime=ms=>new Date(Number(ms)+8*3600000).toISOString().replace('T',' ').replace('Z',' +08:00');
 const titles={central:['外部介接入口：提出任務需求','同一張佇列，由 RCS 選擇三台車中可執行的車輛。','建立搬運任務'],rcs:['RCS 調度：三台車同時執行','依任務順序，選取料點最近的空閒車；忙碌、暫停或離線的車不派單。','派車控制'],agv:[ownVehicle+'：模擬車上電腦','本頁控制 '+ownVehicle+'；另外兩台車由各自的獨立程序執行。','此頁操作車：'+ownVehicle]};
@@ -15,17 +16,29 @@ async function api(path,body){const res=await fetch(path,body===undefined?{}:{me
 function message(text,error=false){$('message').hidden=false;$('message').className='message'+(error?' error':'');$('message').textContent=text;}
 function light(id,online,label){$(id).className=online?'online':'offline';$(id).textContent=label;}
 function status(v){if(v?.online&&v.execution_fault)return '執行故障';if(v?.online&&!v.active&&snapshot?.rcs?.job_locks?.some(l=>l.vehicle_id===v.vehicle_id))return '作業保留中';return !v?.online?'離線':v.paused?'暫停':v.waiting_for?'等待進站':v.active?'執行中':v.pending_callbacks?'等待補送回報':'待命';}
+const openFleetDetails=new Set();
+const fleetCards=$('fleet-cards');
 if (role==='rcs') {
-  // Put the live vehicle readings before the map controls on the RCS overview.
-  document.querySelector('#fleet-overview .factory-toolbar').before($('fleet-cards'));
-  $('fleet-cards').setAttribute('aria-label','即時車輛資訊');
+  $('fleet-overview').querySelector('.factory-toolbar').before(fleetCards);
+  fleetCards.setAttribute('role','group');
+  fleetCards.setAttribute('aria-label','即時車輛資訊');
+  for (const button of document.querySelectorAll('[data-fleet-track]')) {
+    button.onclick=()=>{
+      const tasks=snapshot?.rcs?.tasks||[];
+      const task=tasks.find(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
+      if (!task) return;
+      setView('tracking',true);
+      trackTask(task.id);
+      $('tab-tracking').focus();
+    };
+  }
 }
 function batteryReading(vehicle) {
   if(Number.isFinite(vehicle.battery_percent)) return vehicle.battery_percent.toFixed(2)+'%';
   return Number.isFinite(vehicle.battery) ? vehicle.battery+'%' : '—';
 }
 
-function fleetReadings(vehicle) {
+function fleetReadings(vehicle,essential=false) {
   const list=document.createElement('dl');
   list.className='fleet-readings';
   const hasPosition=vehicle.online && Number.isFinite(vehicle.x) && Number.isFinite(vehicle.y);
@@ -35,8 +48,10 @@ function fleetReadings(vehicle) {
   const heartbeatLabel={FRESH:'正常',STALE:'逾時',WAITING:'等候回報',UNSUPPORTED:'版本不符',POLL_ONLY:'使用輪詢'}[vehicle.heartbeat_status]||'—';
   const values=[
     ['電量',vehicle.online ? batteryReading(vehicle) : '—'],
-    ['累計路程（示意單位）',vehicle.online && Number.isFinite(vehicle.distance_traveled) ? vehicle.distance_traveled.toFixed(2) : '—'],
     ['目前點位',vehicle.online ? vehicle.current_node || vehicle.station || (vehicle.road_edge ? '路段中' : '未回報') : '—'],
+  ];
+  const diagnostics=[
+    ['累計路程（示意單位）',vehicle.online && Number.isFinite(vehicle.distance_traveled) ? vehicle.distance_traveled.toFixed(2) : '—'],
     ['座標 X／Y（模擬）',hasPosition ? vehicle.x.toFixed(1)+' / '+vehicle.y.toFixed(1) : '—'],
     ['最後有效車況',sample ? sample.slice(11,23) : '—',sample],
     ['主動心跳',heartbeatLabel],
@@ -44,11 +59,11 @@ function fleetReadings(vehicle) {
   ];
   if(vehicle.readiness){
     const {control_mode,safety_state,cargo_state}=vehicle.readiness;
-    values.push(['控制模式',({AUTO:'自動',MANUAL:'手動',MAINTENANCE:'維修'})[control_mode]||'待確認'],
+    diagnostics.push(['控制模式',({AUTO:'自動',MANUAL:'手動',MAINTENANCE:'維修'})[control_mode]||'待確認'],
       ['安全狀態',({NORMAL:'正常',PROTECTIVE_STOP:'保護停止',EMERGENCY_STOP:'急停'})[safety_state]||'待確認'],
       ['載貨狀態',({EMPTY:'空車',LOADED:'已載貨',UNKNOWN:'待確認'})[cargo_state]||'待確認']);
   }
-  for (const [name,value,fullValue] of values) {
+  for (const [name,value,fullValue] of essential?values:diagnostics) {
     const item=document.createElement('div');
     const label=document.createElement('dt');
     const reading=document.createElement('dd');
@@ -83,14 +98,25 @@ function renderFleet(s){
   const count=cars.filter(v=>v.online).length;const running=cars.filter(v=>v.online&&v.active).length;
   $('fleet-summary').textContent=`${count}/${role==='agv'?1:3} 台連線 · ${running} 台執行中`;
   light('agv-light',count===(role==='agv'?1:3),`AGV ${count}/${role==='agv'?1:3} 台連線`);
-  $('fleet-cards').replaceChildren();
+  const focus=document.activeElement;
+  const focusedCar=fleetCards.contains(focus)?focus.closest('[data-vehicle]')?.dataset.vehicle:null;
+  const focusedAction=focusedCar?focus.dataset.fleetAction:null;
+  const nextCards=document.createDocumentFragment();
+  if (role==='rcs') {
+    $('fleet-dispatch-summary').textContent=s.rcs
+      ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'
+      : '等待 RCS 回應';
+    for (const button of document.querySelectorAll('[data-fleet-track]')) {
+      button.disabled=!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
+    }
+  }
   fleetConfig.filter(cfg=>role!=='agv'||cfg.id===ownVehicle).forEach((cfg,index)=>{
     const v=cars.find(v=>v.vehicle_id===cfg.id)||{vehicle_id:cfg.id,online:false};
     const card=document.createElement('article');card.className='fleet-card'+(observed===cfg.id?' selected':'');card.dataset.vehicle=cfg.id;
     const head=document.createElement('div');head.className='fleet-card-head';
-    const b=document.createElement('button');b.className='fleet-pick';b.type='button';b.setAttribute('aria-pressed',String(observed===cfg.id));
+    const b=document.createElement('button');b.className='fleet-pick';b.type='button';b.dataset.fleetAction='observe';b.setAttribute('aria-pressed',String(observed===cfg.id));
     const dot=document.createElement('span');dot.className='fleet-dot';dot.style.background=cfg.color;const name=document.createElement('span');name.textContent=cfg.id;b.append(dot,name);b.onclick=()=>observe(cfg.id);
-    const badge=document.createElement('span');badge.className='badge';badge.textContent=status(v);head.append(b,badge);
+    const badge=document.createElement('span');badge.className='badge'+(!v.online||v.execution_fault?' INTERRUPTED':v.paused||v.waiting_for?' QUEUED':v.active?' RUNNING':'');badge.textContent=status(v);head.append(b,badge);
     const context=role==='agv'?null:fleetTaskContext(v,tasks);
     const phase=document.createElement('p');
     phase.textContent=v.execution_fault ? v.execution_fault.phase : v.online
@@ -102,17 +128,27 @@ function renderFleet(s){
       ? `${taskKindLabel(v.active.kind,context?.jobId,v.active.charge_move)} · ${v.active.task_id} ｜ ${names[v.active.from]} → ${names[v.active.to]}`
       : '目前沒有執行中的車端任務';
     const progress=document.createElement('div');progress.className='bar';const fill=document.createElement('div');fill.style.width=(v.progress||0)+'%';fill.style.background=cfg.color;progress.append(fill);
-    const link=document.createElement('a');link.href='http://127.0.0.1:'+cfg.port;link.textContent=`開啟此車操作頁 :${cfg.port} ↗`;
+    const link=document.createElement('a');link.href=workbenchUrls[cfg.port];link.dataset.fleetAction='vehicle';link.textContent='開啟此車操作頁 ↗';
     card.append(head);
+    let details;
     if (role==='rcs') {
+      card.append(fleetReadings(v,true));
+      details=document.createElement('details');details.className='fleet-diagnostics';
+      details.open=openFleetDetails.has(cfg.id);
+      const summary=document.createElement('summary');summary.dataset.fleetAction='details';summary.textContent='車況明細';
+      details.append(summary);
+      summary.addEventListener('click',()=>{
+        if (details.open) openFleetDetails.delete(cfg.id);
+        else openFleetDetails.add(cfg.id);
+      });
       const profile=[v.display_name!==v.vehicle_id ? v.display_name : null,v.model].filter(Boolean);
       if (profile.length) {
         const caption=document.createElement('div');
         caption.className='fleet-profile-label';
         caption.textContent=profile.join(' · ');
-        card.append(caption);
+        details.append(caption);
       }
-      card.append(fleetReadings(v));
+      details.append(fleetReadings(v));
       const readiness = document.createElement('p');
       readiness.className='fleet-readiness';
       readiness.dataset.ready=String(v.dispatch_eligible===true);
@@ -122,6 +158,7 @@ function renderFleet(s){
         const button=document.createElement('button');
         button.className='button';
         button.type='button';
+        button.dataset.fleetAction='reconnect';
         button.textContent='核對重連位置 '+v.reconnect_node;
         button.onclick=async()=>{
           if (!window.confirm('請確認 '+v.vehicle_id+' 已在模擬點 '+v.reconnect_node+' 停妥，且沒有待核對的任務或交管保留。')) return;
@@ -146,20 +183,29 @@ function renderFleet(s){
       job.title=context.jobId;
       card.append(job);
     }
-    card.append(phase,task,progress,link);
+    card.append(phase,task,progress);
     if (role==='rcs') {
       const query=document.createElement('a');
       query.className='fleet-query-link';
+      query.dataset.fleetAction='api';
       query.href='?vehicle='+encodeURIComponent(cfg.id)+'#rcs-queries';
       query.textContent='查詢回傳 ↗';
-      card.append(query);
+      details.append(link,query);
+      card.append(details);
+    } else {
+      card.append(link);
     }
-    $('fleet-cards').append(card);
+    nextCards.append(card);
     let marker=$('car-'+cfg.id);if(!marker){marker=document.createElement('div');marker.id='car-'+cfg.id;marker.className='car fleet-car';marker.textContent='CT-0'+(index+1);marker.style.background=cfg.color;$('fleet-markers').append(marker);}
     marker.hidden=!v.online;marker.style.left=`clamp(27px,${v.x||0}%,calc(100% - 27px))`;marker.style.top=`clamp(20px,${v.y||0}%,calc(100% - 20px))`;marker.style.transform='translate(-50%,-50%)';marker.classList.toggle('loaded',v.phase==='搬運至目的地'||v.phase==='放料中（模擬）');marker.classList.toggle('observed',observed===cfg.id);
     let route=$('route-'+cfg.id);if(!route){route=document.createElementNS('http://www.w3.org/2000/svg','path');route.id='route-'+cfg.id;route.classList.add('route','fleet-route');route.style.stroke=cfg.color;$('fleet-svg').append(route);}
     if(v.active){const a=coordinates[v.active.from],b=coordinates[v.active.to];route.setAttribute('d',`M${a[0]} ${a[1]} L${b[0]} ${b[1]}`);}else route.setAttribute('d','');
   });
+  fleetCards.replaceChildren(nextCards);
+  if (focusedAction) {
+    (fleetCards.querySelector(`[data-vehicle="${focusedCar}"] [data-fleet-action="${focusedAction}"]`)
+      ||fleetCards.querySelector(`[data-vehicle="${focusedCar}"] .fleet-pick`))?.focus({preventScroll:true});
+  }
   const v=cars.find(v=>v.vehicle_id===observed);$('observe-vehicle').value=observed;
   const currentContext=role==='agv'?null:fleetTaskContext(v,tasks);
   $('vehicle-state').textContent=observed+' · '+status(v);$('vehicle-phase').textContent=v?.online?(v.paused?'車端暫停（保留進度）':(currentContext?.historical?'最近紀錄 · ':'')+(currentContext?.phase||v.phase)):'等待車端連線';$('progress-bar').style.width=(v?.progress||0)+'%';$('progress-text').textContent=(v?.progress||0)+'%';

@@ -39,11 +39,18 @@
           </div>
         </fieldset>
       </div>
+      <div id="library-animation" class="model-library-controls" hidden>
+        <label for="library-clip">模型動作<select id="library-clip" disabled></select></label>
+        <button type="button" class="button primary" id="library-play-clip" disabled>播放動作</button>
+        <button type="button" class="button" id="library-reset-clip" disabled>重設姿勢</button>
+        <output id="library-clip-status" aria-live="polite"></output>
+      </div>
       <div class="model-library-controls">
         <label>旋轉角度 <output id="library-angle-value" for="library-angle">0°</output><input type="range" id="library-angle" min="-180" max="180" value="0"></label>
         <label>縮放 <output id="library-zoom-value" for="library-zoom">100%</output><input type="range" id="library-zoom" min="70" max="125" value="100" step="5"></label>
         <label id="library-pose-field">貨叉姿態<select id="library-pose"><option value="stowed">收叉空車</option><option value="extended">兩節伸叉</option><option value="lifted">頂升載框</option></select></label>
         <button type="button" class="button" id="library-reset-view">重設視角</button>
+        <a class="button primary" id="library-simulation" target="_blank" rel="noopener" hidden>開啟雙烤箱模擬 ↗</a>
       </div>
       <dl class="model-library-facts">
         <div><dt>主要尺寸</dt><dd id="library-dimensions"></dd></div>
@@ -55,6 +62,7 @@
   </div>
 </section>
 <style>
+body:has(#view-models:not([hidden])) #global-error{border:1px solid var(--color-border-red)}
 .model-library-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:0;margin:8px 0 17px}
 .model-library-heading h2{font-size:26px}.model-library-heading p{font-size:13px;margin:3px 0 0}.model-library-heading .button{min-height:35px;font-size:12px;white-space:nowrap}
 .model-library-layout{display:grid;grid-template-columns:minmax(190px,240px) minmax(0,1fr);gap:15px;align-items:start;margin-bottom:25px}
@@ -78,4 +86,5 @@
 .model-library-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 6px}.model-library-facts dt{font-size:11px;color:var(--muted)}.model-library-facts dd{margin:2px 0;font-size:13px;font-weight:600}.model-library-detail .sub{margin:4px 0 0}
 .factory-model-library{display:inline-block;margin:0 12px 10px;color:var(--green);font-size:12px;text-decoration:underline}
 @media(max-width:700px){.model-library-layout{grid-template-columns:1fr;gap:9px}.model-library-list{grid-template-columns:repeat(2,minmax(0,1fr));padding:5px}.model-library-list a{grid-template-columns:1fr;padding:5px;font-size:12px}.model-library-heading h2{font-size:21px}.model-library-detail{padding:11px}.model-library-top h3{font-size:18px}.model-library-facts{grid-template-columns:1fr;gap:4px}}
+.model-library-list .model-category{grid-column:1/-1;margin:6px 4px 0;padding:3px 4px 2px;color:var(--muted,#485651);font-size:.875rem;font-weight:700;line-height:1.4}
 </style>

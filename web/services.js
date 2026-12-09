@@ -17,12 +17,30 @@ function setPanel(panel,updateHash=false){
   if(!['jobs','devices','interactions','attention'].includes(panel)||(service==='ecs'&&['jobs','attention'].includes(panel)))panel=service==='wcs'?'jobs':'devices';
   activePanel=panel;
   document.querySelectorAll('[role=tabpanel]').forEach(node=>node.hidden=node.id!=='service-'+panel);
-  document.querySelectorAll('[data-panel]').forEach(node=>node.setAttribute('aria-selected',String(node.dataset.panel===panel)));
+  document.querySelectorAll('[data-panel]').forEach(node=>{
+    const selected=node.dataset.panel===panel;
+    node.setAttribute('aria-selected',String(selected));
+    node.tabIndex=selected?0:-1;
+    const target=el(node.getAttribute('aria-controls'));
+    if (target) target.setAttribute('aria-labelledby',node.id);
+  });
   if(updateHash){history.replaceState(null,'','#'+panel);window.scrollTo({top:0,behavior:'instant'});}
 }
-document.querySelectorAll('[data-panel]').forEach(button=>button.onclick=()=>setPanel(button.dataset.panel,true));
 window.addEventListener('hashchange',()=>setPanel(location.hash.slice(1)));
 el('attention-tab').hidden=service!=='wcs';el('jobs-tab').hidden=service!=='wcs';el('open-ecs').hidden=service==='ecs';
+const serviceTabs=[...document.querySelectorAll('[data-panel]:not([hidden])')];
+serviceTabs.forEach((button,index)=>{
+  button.onclick=()=>setPanel(button.dataset.panel,true);
+  button.addEventListener('keydown',event=>{
+    const offset=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+    if (!offset&&event.key!=='Home'&&event.key!=='End') return;
+    event.preventDefault();
+    const next=event.key==='Home'?serviceTabs[0]:event.key==='End'?serviceTabs.at(-1)
+      :serviceTabs[(index+offset+serviceTabs.length)%serviceTabs.length];
+    setPanel(next.dataset.panel,true);
+    next.focus();
+  });
+});
 el('service-eyebrow').textContent=service==='wcs'?'WORKFLOW / WCS':'EQUIPMENT / ECS';
 el('title').textContent=service==='wcs'?'WCS 作業流程':'ECS 設備管理';
 el('intro').textContent=service==='wcs'?'追蹤整張搬運作業，協調車輛移動、設備等待與取放料交接。':'查看機台狀態與設備握手，操作模擬信號以確認流程如何前進。';

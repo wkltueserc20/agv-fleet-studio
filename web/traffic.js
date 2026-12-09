@@ -209,7 +209,7 @@
     get('trace-request-summary').textContent = requestSummary(t);
     get('trace-response-summary').textContent = 'HTTP ' + t.status + ' · ' + outcome(t)
       + (t.write_error ? ' · 回應寫入失敗' : '');
-    get('trace-meta').textContent=`${t.method} http://127.0.0.1:${t.port}${t.path}\n接收端處理 ${Number(t.duration_ms).toFixed(2)} ms${t.write_error?' · 回應傳送失敗：'+t.write_error:''}`;
+    get('trace-meta').textContent=`${t.method} ${JSON.parse('__WORKBENCH_PEERS__')[t.port]||'本機服務 '+t.port}${t.path}\n接收端處理 ${Number(t.duration_ms).toFixed(2)} ms${t.write_error?' · 回應傳送失敗：'+t.write_error:''}`;
     get('trace-times').replaceChildren();
     addClock(get('trace-times'),'① 完整收到請求',t.received_at??t.at);
     addClock(get('trace-times'),'② 回應內容已產生',t.response_ready_at);

@@ -147,12 +147,19 @@ const factoryModels=(()=>{
     roller:{id:'EQ-002',name:'滾筒式 AGV',dimensions:'長 1.046 m × 寬 1.046 m × 高 1.824 m（模型外廓）',
       viewer:'/assets/eq002/viewer.mjs',usage:'模型庫展示',
       detail:'AGV Roller R1。本機預覽可操作移動、門板、滾輪、載具與警示燈。'},
+    ovenAgv:{id:'EQ-003',name:'烤箱取放料 AGV',dimensions:'長 1.385 m × 寬 1.076 m × 高 2.272 m（模型外廓）',
+      viewer:'/assets/eq003/viewer.mjs',usage:'模型庫展示與雙烤箱模擬',
+      detail:'115CT1125。雙烤箱模擬包含 GOL-710、MOL-6AS-A 與 36 片口框，可切換取放料並查看剖面與干涉。',
+      simulation:'/assets/eq003/AGV_Oven_Simulab.html'},
     machine:{id:'EQ-005',name:'機台／有護罩設備',dimensions:'高 2.60 m',draw:robotCell,
       stations:['A','C','CUT','PACK'],detail:'依參考照片呈現鋁擠框架、護罩、下櫃與內部機械手臂。寬深採照片比例。'},
     charging:{id:'EQ-006',name:'充電站',dimensions:'本體寬 0.55 m × 深 0.40 m，含燈高 1.476 m',draw:charger,
       stations:['CHG1','CHG2'],detail:'斜面操作台、警示燈與下方充電接點依尺寸圖建模。'},
     electrical:{id:'EQ-008',name:'機電設備',dimensions:'高 2.60 m',draw:electrical,
       stations:['B','CNC','OVEN'],detail:'依參考照片呈現雙櫃、操作面板與側面散熱孔。寬深採照片比例。'},
+    carrierFrame:{id:'EQ-010',name:'36 槽深灰鋁框',dimensions:'長 918 mm × 寬 608 mm × 高 590 mm',
+      viewer:'/assets/eq010/viewer.mjs',usage:'模型庫展示',
+      detail:'共用模型主庫 R2；此為 36 槽鋁框，不更換既有模擬載具。'},
   };
   const cache=new Map();
   let agvViewer=null,agvLoading=null;

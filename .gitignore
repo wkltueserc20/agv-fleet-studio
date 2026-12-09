@@ -5,6 +5,7 @@
 /backups/
 
 # Local credentials and environment settings
+/deployment.json
 .env
 .env.*
 !.env.example

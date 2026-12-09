@@ -233,6 +233,44 @@ API 分頁上方固定顯示三台 AGV 的最近 RCS GET /api/state 接收端紀
 這些查詢通常不帶 task_id，因此選定某張任務時不會出現在原本的任務封包列表。
 RCS 約每 0.5 秒查詢；紀錄面板每 2 秒取樣。車況查詢與 AGV 主動任務回報／心跳是不同方向。
 
+## 區網分機模擬
+
+預設使用本機位址，可用原有的 `啟動.cmd` 啟動全部服務。分機時，把 [位址範例](docs/deployment.example.json) 複製到各主機並換成實際 IP。各服務識別碼沿用 8210–8216，實際埠號可由設定指定。
+
+```mermaid
+flowchart LR
+  MCS["外部系統"] --> I["介接主機 · 外部介接入口"]
+  subgraph Dispatch["調度主機"]
+    W["WCS"]
+    R["RCS"]
+    E["ECS"]
+    W --> R
+    W --> E
+  end
+  I --> W
+  I -. 舊版 MOVE .-> R
+  R -->|派車與查詢| A["各 AGV 車端"]
+  A -->|心跳、任務事件、通行申請| R
+```
+
+| 欄位 | 用途 |
+|---|---|
+| `listen` | 該服務在本機監聽的 IP 和埠號 |
+| `connect` | 其他服務用來連線的 IP 和埠號。車端回報使用 RCS 的這個位址 |
+| `web_url` | 瀏覽器使用的 HTTP(S) 入口，可選填。省略時沿用 `connect` |
+
+在每台電腦只啟動該機負責的服務。下列三行分別在介接主機、調度主機和 AGV 01 電腦上執行。AGV 02、03 對應 `agv02`、`agv03`。
+
+```powershell
+.\start.ps1 -DeploymentFile .\deployment.json -Services integration-service
+.\start.ps1 -DeploymentFile .\deployment.json -Services wcs,rcs,ecs
+.\start.ps1 -DeploymentFile .\deployment.json -Services agv01
+```
+
+也可用 `RCS_DEPLOYMENT_FILE` 指定設定檔後，各自以 `--role`、`--vehicle-id` 啟動。需要更換資料目錄時使用 `-DataDirectory`。以各主機的 `stop.ps1` 停止該機由啟動器登記的服務。
+
+這是隔離測試網路用的模擬配置。內部服務身分認證、TLS 入口、正式車端控制器和實際設備信號仍屬正式部署工作。
+
 ## 注意事項與待辦頁
 
 工作台新增「注意事項與待辦」分頁，直接連結為 `http://127.0.0.1:8211/#project-notes`。

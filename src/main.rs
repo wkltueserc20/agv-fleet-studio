@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 mod catalog;
 mod charging;
 mod dispatch;
+mod deployment;
 mod energy;
 mod fleet_health;
 mod heartbeat;
@@ -18,7 +19,7 @@ use std::{
     collections::VecDeque,
     fs,
     io::{Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -589,7 +590,7 @@ fn parse<T: for<'de> Deserialize<'de>>(r: &Request) -> Result<T, Response> {
 }
 
 // Deliberately small local HTTP transport: bounded payload, timeout, one request per connection.
-// Bind only loopback. Do not expose this prototype to a network as a production server.
+// This prototype defaults to loopback. Keep configured network listeners on a test network.
 fn read_request(s: &mut TcpStream) -> Result<Request, String> {
     s.set_read_timeout(Some(Duration::from_secs(3)))
         .map_err(|e| e.to_string())?;
@@ -632,26 +633,9 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
     let mut lengths = 0;
     for l in head.lines().skip(1) {
         if let Some((k, v)) = l.split_once(':') {
-            if k.eq_ignore_ascii_case("origin")
-                && ![
-                    "http://127.0.0.1:8210",
-                    "http://127.0.0.1:8211",
-                    "http://127.0.0.1:8212",
-                    "http://127.0.0.1:8213",
-                    "http://127.0.0.1:8214",
-                    "http://127.0.0.1:8215",
-                    "http://127.0.0.1:8216",
-                    "http://localhost:8210",
-                    "http://localhost:8211",
-                    "http://localhost:8212",
-                    "http://localhost:8213",
-                    "http://localhost:8214",
-                    "http://localhost:8215",
-                    "http://localhost:8216",
-                ]
-                .contains(&v.trim())
+            if k.eq_ignore_ascii_case("origin") && !deployment::allowed_origin(v.trim())
             {
-                return Err("Only this local simulator's pages may make requests".into());
+                return Err("Only configured simulator origins may make requests".into());
             }
         }
     }
@@ -712,7 +696,7 @@ fn http(port: u16, method: &str, path: &str, body: Value) -> Result<Value, Strin
     }
 }
 fn http_response(port: u16, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let addr = deployment::connect(port);
     let mut s =
         TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(3)))
@@ -724,7 +708,7 @@ fn http_response(port: u16, method: &str, path: &str, body: Value) -> Result<(u1
     } else {
         serde_json::to_vec(&body).map_err(|e| e.to_string())?
     };
-    write!(s,"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Lab-Source: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
+    write!(s,"{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
     s.write_all(&b).map_err(|e| e.to_string())?;
     let mut bytes = vec![];
     std::io::Read::by_ref(&mut s)
@@ -763,6 +747,32 @@ fn rcs_state_json(state: &Shared<RcsState>) -> Value {
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
     if r.method == "GET" {
+        if role == "rcs" {
+            if r.path == "/assets/shared-library/uph-r3.mjs" {
+                let db = db_path();
+                if let Some(root) = db.parent() {
+                    if let Ok(body) = std::fs::read(root.join("shared-models").join("r3").join("uph-library-previews.mjs")) {
+                        return Some(Response { code: 200, body, content_type: "text/javascript; charset=utf-8" });
+                    }
+                }
+                return Some(error(404, "Private shared model previews are not installed."));
+            }
+            let local = match r.path.as_str() {
+                "/assets/eq010/viewer.mjs" => Some(("viewer.mjs", "text/javascript; charset=utf-8")),
+                "/assets/eq010/frame-mesh.mjs" => Some(("frame-mesh.mjs", "text/javascript; charset=utf-8")),
+                "/assets/eq010/Aluminum_Frame_36_Dark_Gray.glb" => Some(("Aluminum_Frame_36_Dark_Gray.glb", "model/gltf-binary")),
+                _ => None,
+            };
+            if let Some((name, mime)) = local {
+                let db = db_path();
+                if let Some(root) = db.parent() {
+                    if let Ok(body) = std::fs::read(root.join("shared-models").join("eq010").join(name)) {
+                        return Some(Response { code: 200, body, content_type: mime });
+                    }
+                }
+                return Some(error(404, "Private shared model asset is not installed."));
+            }
+        }
         let asset: Option<(&[u8], &str)> = match r.path.as_str() {
             "/assets/eq001/AGV_Forklift_Web.glb" => Some((include_bytes!("../web/assets/eq001/AGV_Forklift_Web.glb"), "model/gltf-binary")),
             "/assets/eq001/AGV_Carrier.glb" => Some((include_bytes!("../web/assets/eq001/AGV_Carrier.glb"), "model/gltf-binary")),
@@ -773,6 +783,10 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
             "/assets/eq002/viewer.mjs" => Some((include_bytes!("../web/eq002-viewer.mjs"), "text/javascript; charset=utf-8")),
             "/assets/eq002/AGV_Roller.mjs" => Some((include_bytes!("../web/assets/eq002/AGV_Roller.mjs"), "text/javascript; charset=utf-8")),
             "/assets/eq002/AGV_Roller_Config.json" => Some((include_bytes!("../web/assets/eq002/AGV_Roller_Config.json"), "application/json")),
+            "/assets/eq003/AGV_115CT1125_Web.glb" => Some((include_bytes!("../web/assets/eq003/AGV_115CT1125_Web.glb"), "model/gltf-binary")),
+            "/assets/eq003/viewer.mjs" => Some((include_bytes!("../web/eq003-viewer.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq003/animation.mjs" => Some((include_bytes!("../web/vendor/three/animation.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq003/AGV_Oven_Simulab.html" => Some((include_bytes!("../web/assets/eq003/AGV_Oven_Simulab.html"), "text/html; charset=utf-8")),
             _ => None,
         };
         if let Some((body, content_type)) = asset {
@@ -1600,9 +1614,9 @@ fn serve(
     rcs: Shared<RcsState>,
     agv: Shared<Vehicle>,
 ) -> Result<(), String> {
-    let listener =
-        TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("Cannot bind {port}: {e}"))?;
-    println!("{} ready: http://127.0.0.1:{port} (SIMULATION ONLY)", role);
+    let address = deployment::listen(port);
+    let listener = TcpListener::bind(address).map_err(|e| format!("Cannot bind {address}: {e}"))?;
+    println!("{role} ready: http://{address} (SIMULATION ONLY)");
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
         let role = role.clone();
@@ -1612,7 +1626,7 @@ fn serve(
             let started = Instant::now();
             let request = read_request(&mut s);
             let received = now();
-            let r = match &request {
+            let mut r = match &request {
                 Ok(r) => theme_asset(r).unwrap_or_else(|| match role.as_str() {
                     "central" => integration_handler(&r),
                     "rcs" => rcs_handler(&rcs, &r),
@@ -1621,9 +1635,19 @@ fn serve(
                 }),
                 Err(e) => error(400, e),
             };
+            if r.content_type.starts_with("text/html")
+                && request.as_ref().is_ok_and(|req| matches!(req.path.as_str(), "/" | "/v1" | "/v1-review" | "/customer-api"))
+            {
+                r.body = deployment::page(&String::from_utf8_lossy(&r.body)).into_bytes();
+            }
             let response_ready_at = now();
             let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-            let written=write!(s,"HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n",r.code,if r.code<400{"OK"}else{"Error"},r.content_type,r.body.len()).and_then(|_|s.write_all(&r.body));
+            let sandbox_header = if request.as_ref().is_ok_and(|req| req.path == "/assets/eq003/AGV_Oven_Simulab.html") {
+                "Content-Security-Policy: sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; media-src data: blob:\r\n"
+            } else {
+                ""
+            };
+            let written=write!(s,"HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{}\r\n",r.code,if r.code<400{"OK"}else{"Error"},r.content_type,r.body.len(),sandbox_header).and_then(|_|s.write_all(&r.body));
             let responded_at = written.as_ref().ok().map(|_| now());
             if let Ok(req) = request {
                 record_trace(
@@ -1661,6 +1685,10 @@ fn main() {
     if role == "agv" && vehicle_port(id).is_none() {
         eprintln!("Unknown vehicle id: {id}");
         std::process::exit(2)
+    }
+    if let Err(error) = deployment::configure() {
+        eprintln!("{error}");
+        std::process::exit(2);
     }
     let _ = VEHICLE_ID.set(id.into());
     let _ = ROLE.set(if role == "agv" {
