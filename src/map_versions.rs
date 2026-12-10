@@ -11,6 +11,10 @@ pub type Directions = BTreeSet<Direction>;
 struct Graph {
     nodes: BTreeMap<String, (f64, f64)>,
     directions: Directions,
+    #[serde(default)]
+    headings: BTreeMap<String, f64>,
+    #[serde(default)]
+    edge_headings: BTreeMap<String, f64>,
 }
 
 impl Graph {
@@ -28,7 +32,12 @@ impl Graph {
                     .take(if both { 2 } else { 1 })
             })
             .collect();
-        Self { nodes, directions }
+        Self {
+            nodes,
+            directions,
+            headings: BTreeMap::new(),
+            edge_headings: BTreeMap::new(),
+        }
     }
 
     fn validate(&self) -> Result<(), &'static str> {
@@ -52,6 +61,11 @@ impl Graph {
             .any(|(a, b)| a == b || !self.nodes.contains_key(a) || !self.nodes.contains_key(b))
         {
             return Err("道路指向自身或不存在的點位。");
+        }
+        if self.headings.values().any(|deg| !deg.is_finite())
+            || self.edge_headings.values().any(|deg| !deg.is_finite())
+        {
+            return Err("車頭角度資料無效。");
         }
         Ok(())
     }
@@ -154,16 +168,28 @@ pub(crate) struct Version {
     stations: StationMappings,
     #[serde(default)]
     equipment: Vec<EquipmentBox>,
+    #[serde(default)]
+    sim_spawns: BTreeMap<String, String>,
 }
 
 impl Version {
+    pub(crate) fn effective_spawns(&self) -> BTreeMap<String, String> {
+        let mut spawns = BTreeMap::new();
+        for (tag, station) in &self.stations.by_tag {
+            if let Some(vid) = &station.initial_vehicle {
+                spawns.insert(vid.clone(), tag.clone());
+            }
+        }
+        for (vid, tag) in &self.sim_spawns {
+            spawns.insert(vid.clone(), tag.clone());
+        }
+        spawns
+    }
+
     fn eligibility(&self, baseline: &Graph) -> Result<(), &'static str> {
         if self.ebd {
-            return if self
-                .stations
-                .by_tag
-                .values()
-                .any(|station| station.initial_vehicle.as_deref() == Some(ebd_sim::VEHICLE))
+            let spawns = self.effective_spawns();
+            return if spawns.contains_key(ebd_sim::VEHICLE)
                 && self
                     .stations
                     .by_tag
@@ -172,7 +198,7 @@ impl Version {
             {
                 Ok(())
             } else {
-                Err("EBD 地圖需設定 AGV01 起始 Tag 和至少一個取放料站。")
+                Err("EBD 地圖需在「模擬設定」指定 CT-SIM-01 起始 Tag，並設定至少一個取放料站。")
             };
         }
         self.graph.eligibility(baseline)
@@ -191,14 +217,8 @@ impl Maps {
     }
 
     pub fn has_ebd_vehicle(&self, id: u64) -> bool {
-        self.find(id).is_some_and(|version| {
-            version.ebd
-                && version
-                    .stations
-                    .by_tag
-                    .values()
-                    .any(|station| station.initial_vehicle.as_deref() == Some(ebd_sim::VEHICLE))
-        })
+        self.find(id)
+            .is_some_and(|version| version.ebd && version.effective_spawns().contains_key(ebd_sim::VEHICLE))
     }
 
     fn active_ebd(&self) -> Option<&Version> {
@@ -238,11 +258,13 @@ impl Maps {
             let graph = &version.graph;
             let nodes = graph.nodes.iter().map(|(id,(x,y))| {
                 let mapping = version.stations.by_tag.get(id);
-                json!({"id":id,"x":x,"y":y,"kind":if mapping.is_some() {"station"} else {"junction"},
+                let is_station = mapping.is_some_and(|s| s.purpose != StationPurpose::Waypoint);
+                json!({"id":id,"x":x,"y":y,"kind":if is_station {"station"} else {"junction"},
                     "code":mapping.map(|station| &station.code),"label":mapping.map(|station| &station.label),
                     "category":mapping.map(|station| station.purpose),
                     "model_id":mapping.and_then(|station| station.model_id.as_deref()),
-                    "equipment_side":mapping.and_then(|station| station.equipment_side.as_deref())})
+                    "equipment_side":mapping.and_then(|station| station.equipment_side.as_deref()),
+                    "heading_deg":graph.headings.get(id)})
             }).collect::<Vec<_>>();
             let edges = graph
                 .directions
@@ -261,7 +283,7 @@ impl Maps {
                 })
                 .collect::<Vec<_>>();
             return json!({"version_id":version.id,"version_name":version.name,"revision":version.stations.revision,
-                "nodes":nodes,"edges":edges,"equipment":version.equipment,"units":"mm","policy":"single AGV simulation"});
+                "nodes":nodes,"edges":edges,"edge_headings":graph.edge_headings,"equipment":version.equipment,"units":"mm","policy":"single AGV simulation"});
         }
         let mut graph = navigation::graph();
         graph["version_id"] = json!(self.active);
@@ -521,6 +543,7 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 ebd,
                 stations: StationMappings::default(),
                 equipment,
+                sim_spawns: BTreeMap::new(),
             });
             save(&mut s);
             if s.storage_error.is_some() {
@@ -537,11 +560,12 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 return error(404, "找不到指定的 EBD 地圖版本。");
             };
             ok(
-                json!({"id": id, "name": version.name, "graph": version.graph, "stations": version.stations, "equipment": version.equipment}),
+                json!({"id": id, "name": version.name, "graph": version.graph, "stations": version.stations, "equipment": version.equipment, "sim_spawns": version.effective_spawns()}),
             )
         }
         ("POST", "/api/maps/versions/delete") => delete_version(&mut s, r),
         ("POST", "/api/maps/stations") => update_station(&mut s, r),
+        ("POST", "/api/maps/sim-spawns") => update_sim_spawns(&mut s, r),
         ("POST", "/api/maps/activate") => {
             let change: Switch = match parse(r) {
                 Ok(change) => change,
@@ -643,22 +667,31 @@ impl StationMappings {
         {
             return Err("找不到指定的模擬車。");
         }
-        if mapping.purpose == StationPurpose::Waypoint && mapping.initial_vehicle.is_none() {
-            return Err("路徑點須指定模擬車起始位置，或移除此筆對照。");
-        }
         if mapping
             .model_id
             .as_deref()
-            .is_some_and(|id| !matches!(id, "EQP-001" | "EQP-004" | "EQP-006" | "EQP-008"))
+            .is_some_and(|id| {
+                !matches!(
+                    id,
+                    "EQP-001"
+                        | "EQP-002"
+                        | "EQP-003"
+                        | "EQP-004"
+                        | "EQP-005"
+                        | "EQP-006"
+                        | "EQP-007"
+                        | "EQP-008"
+                )
+            })
         {
             return Err("不支援的設備 3D 模型編號。");
         }
         if mapping
             .equipment_side
             .as_deref()
-            .is_some_and(|side| !matches!(side, "front" | "right" | "left"))
+            .is_some_and(|side| !matches!(side, "front" | "rear" | "left" | "right" | "center"))
         {
-            return Err("設備相對方位須為 front、right 或 left。");
+            return Err("設備相對方位須為 front、rear、left、right 或 center。");
         }
         for (other_tag, existing) in &self.by_tag {
             if other_tag == tag {
@@ -691,6 +724,84 @@ struct StationUpdate {
 enum StationChange {
     Save { mapping: StationMapping },
     Remove,
+}
+
+#[derive(Deserialize)]
+struct SimSpawnsUpdate {
+    version: u64,
+    spawns: BTreeMap<String, Option<String>>,
+}
+
+fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
+    let update: SimSpawnsUpdate = match parse(request) {
+        Ok(payload) => payload,
+        Err(reply) => return reply,
+    };
+    if state.storage_error.is_some() {
+        return error(503, "RCS 儲存異常，請先排除。");
+    }
+    let Some(index) = state
+        .maps
+        .versions
+        .iter()
+        .position(|v| v.id == update.version && v.ebd)
+    else {
+        return error(404, "找不到指定的 EBD 地圖版本。");
+    };
+    let editing_active = state.maps.active == update.version;
+    if editing_active {
+        if state.auto_dispatch {
+            return error(409, "請先暫停新任務派發，再修改啟用中版本的模擬起始位置。");
+        }
+        if ebd_sim::any_moving(&state.maps.versions[index]) {
+            return error(409, "請等候所有 EBD 模擬車停止後，再修改模擬起始位置。");
+        }
+    }
+    let mut next_spawns = BTreeMap::new();
+    let mut used_tags = BTreeSet::new();
+    for (vid, tag_opt) in update.spawns {
+        if vehicle_port(&vid).is_none() {
+            return error(400, "找不到指定的模擬車。");
+        }
+        let Some(tag) = tag_opt.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !state.maps.versions[index].graph.nodes.contains_key(&tag) {
+            return error(400, "指定的起始 Tag 不在此地圖版本中。");
+        }
+        if !used_tags.insert(tag.clone()) {
+            return error(400, "兩台模擬車不可設定在相同的起始 Tag。");
+        }
+        next_spawns.insert(vid, tag);
+    }
+    let prev_spawns = state.maps.versions[index].sim_spawns.clone();
+    let prev_stations = state.maps.versions[index].stations.clone();
+    // Migrate legacy initial_vehicle fields out of station mappings when saving via sim_spawns.
+    for station in state.maps.versions[index].stations.by_tag.values_mut() {
+        station.initial_vehicle = None;
+    }
+    state.maps.versions[index].sim_spawns = next_spawns;
+    state.maps.versions[index].stations.revision += 1;
+    if editing_active {
+        if let Err(reason) = state.maps.versions[index].eligibility(&Graph::baseline()) {
+            state.maps.versions[index].sim_spawns = prev_spawns;
+            state.maps.versions[index].stations = prev_stations;
+            return error(409, reason);
+        }
+    }
+    save(state);
+    if state.storage_error.is_some() {
+        state.maps.versions[index].sim_spawns = prev_spawns;
+        state.maps.versions[index].stations = prev_stations;
+        return error(503, "模擬起始位置儲存失敗，已保留原資料。");
+    }
+    if editing_active {
+        let _ = ebd_sim::initialize(&state.maps.versions[index]);
+    }
+    ok(json!({
+        "sim_spawns": state.maps.versions[index].effective_spawns(),
+        "stations": &state.maps.versions[index].stations
+    }))
 }
 
 #[derive(Deserialize)]
@@ -838,6 +949,7 @@ mod tests {
                     ebd: false,
                     stations: StationMappings::default(),
                     equipment: vec![],
+                    sim_spawns: BTreeMap::new(),
                 }],
             },
             ..RcsState::default()

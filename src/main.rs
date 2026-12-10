@@ -1006,7 +1006,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         }
         ("POST", "/api/maps/move") => map_versions::ebd_sim::external_move(s, r),
         ("GET" | "POST", "/api/maps/simulation") => map_versions::ebd_sim::rcs(s, r),
-        (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations") => map_versions::handle(s, r),
+        (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations" | "/api/maps/sim-spawns") => map_versions::handle(s, r),
         ("POST", "/api/sim/reconnect") => fleet_health::confirm(s,r),
         ("POST", "/api/job-lock") => workflow::vehicle_lock(s,r,false),
         ("POST", "/api/job-unlock") => workflow::vehicle_lock(s,r,true),

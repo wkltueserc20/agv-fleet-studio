@@ -135,6 +135,8 @@ def main() -> None:
                 ["3", "5"],
                 ["5", "3"],
             ],
+            "headings": {"1": 1.7, "4": -89.1},
+            "edge_headings": {"1->2": 0.0, "4->5": 0.0},
         }
         equipment = [
             {"code": "PS1", "name": "Power", "x": -1200.0, "y": -500.0, "w": 800.0, "h": 1000.0},
@@ -147,7 +149,7 @@ def main() -> None:
         )
         vid = saved["id"]
 
-        # 2. Save station mappings including model_id, equipment_side, and CT-SIM-01 + CT-SIM-02
+        # 2. Save station mappings (pure production definitions including a pass-through waypoint)
         rev = 0
         for tag, mapping in [
             (
@@ -156,9 +158,18 @@ def main() -> None:
                     "purpose": "transfer",
                     "code": "PS1",
                     "label": "Station 1",
-                    "initial_vehicle": "CT-SIM-01",
+                    "initial_vehicle": None,
                     "model_id": "EQP-006",
                     "equipment_side": "front",
+                },
+            ),
+            (
+                "2",
+                {
+                    "purpose": "waypoint",
+                    "code": "",
+                    "label": "Main Corridor",
+                    "initial_vehicle": None,
                 },
             ),
             (
@@ -178,7 +189,7 @@ def main() -> None:
                     "purpose": "charging",
                     "code": "CHG_4",
                     "label": "Charger 4",
-                    "initial_vehicle": "CT-SIM-02",
+                    "initial_vehicle": None,
                     "model_id": "EQP-006",
                     "equipment_side": "right",
                 },
@@ -199,8 +210,17 @@ def main() -> None:
             )
             rev = reply["stations"]["revision"]
 
+        # Configure simulation-only AGV starting positions via /api/maps/sim-spawns
+        spawns_reply = api(
+            "/api/maps/sim-spawns",
+            {"version": vid, "spawns": {"CT-SIM-01": "1", "CT-SIM-02": "4", "CT-SIM-03": None}},
+        )
+        assert spawns_reply["sim_spawns"] == {"CT-SIM-01": "1", "CT-SIM-02": "4"}
+        rev = spawns_reply["stations"]["revision"]
+
         stations_reply = api(f"/api/maps/stations?id={vid}")
         assert len(stations_reply["equipment"]) == 2
+        assert stations_reply["sim_spawns"] == {"CT-SIM-01": "1", "CT-SIM-02": "4"}
 
         # 3. Pause dispatch and activate EBD version
         api("/api/dispatch", {"enabled": False})
@@ -214,6 +234,7 @@ def main() -> None:
             assert len(m["equipment"]) == 2
             tag4 = next(n for n in m["nodes"] if n["id"] == "4")
             assert tag4["model_id"] == "EQP-006" and tag4["equipment_side"] == "right"
+            assert tag4["heading_deg"] == -89.1 and m["edge_headings"]["1->2"] == 0.0
 
         # 4. Verify editing active version is allowed while paused & vehicles stopped
         reply = api(

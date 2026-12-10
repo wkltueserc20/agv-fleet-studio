@@ -113,38 +113,38 @@
             <p id="mapping-coordinate"></p>
             <label for="mapping-purpose">用途</label>
             <select id="mapping-purpose">
+              <option value="waypoint">路徑（預設：僅供車輛經過，無其他功能）</option>
               <option value="transfer">取放料站</option>
               <option value="charging">充電</option>
               <option value="standby">待命</option>
               <option value="yield">避讓</option>
               <option value="idle">空閒停車</option>
-              <option value="waypoint">路徑點（模擬車起始位置）</option>
             </select>
+            <p class="sub">未特別設定的 Tag 預設皆為「路徑」，僅供車輛行駛經過；有取放料、充電或待命等功能的 Tag 才需另設用途。</p>
             <label for="mapping-code">站點代號</label>
             <input id="mapping-code" type="text" maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="例如 A 或 CHG1" required>
             <label for="mapping-label">站點名稱（選填）</label>
             <input id="mapping-label" type="text" maxlength="60" placeholder="例如 組裝機取料口">
-            <label for="mapping-vehicle">模擬車起始位置（選填）</label>
-            <select id="mapping-vehicle">
-              <option value="">未設定</option>
-              <option value="CT-SIM-01">CT-SIM-01</option>
-              <option value="CT-SIM-02">CT-SIM-02</option>
-              <option value="CT-SIM-03">CT-SIM-03</option>
-            </select>
             <label for="mapping-model">設備 3D 模型（選填）</label>
             <select id="mapping-model">
               <option value="">自動判斷</option>
-              <option value="EQP-004">EQP-004 · 護罩式轉框機</option>
-              <option value="EQP-006">EQP-006 · 充電站</option>
               <option value="EQP-001">EQP-001 · 護罩式機台</option>
+              <option value="EQP-002">EQP-002 · 櫃式烤箱</option>
+              <option value="EQP-003">EQP-003 · 上下層 PORT 烤箱</option>
+              <option value="EQP-004">EQP-004 · 護罩式轉框機</option>
+              <option value="EQP-005">EQP-005 · 電梯對接設備</option>
+              <option value="EQP-006">EQP-006 · 充電站（AGV 開發版）</option>
+              <option value="EQP-007">EQP-007 · 充電站（欣興 UPH 版）</option>
               <option value="EQP-008">EQP-008 · 機電設備</option>
             </select>
-            <label for="mapping-side">設備相對方位（選填）</label>
+            <label for="mapping-side">設備相對方位（依 AGV 車頭方向，選填）</label>
             <select id="mapping-side">
-              <option value="">自動（充電站右側／其餘正前方）</option>
-              <option value="front">AGV 正前方</option>
-              <option value="right">AGV 右側</option>
+              <option value="">自動（依地圖配置／充電站右側）</option>
+              <option value="front">AGV 車頭（正前方）</option>
+              <option value="rear">AGV 車尾（正後方）</option>
               <option value="left">AGV 左側</option>
+              <option value="right">AGV 右側</option>
+              <option value="center">TAG 正上方（車體上方／內部）</option>
             </select>
             <div class="version-actions">
               <button type="submit">儲存對照</button>
@@ -154,6 +154,24 @@
         </form>
         <p id="mapping-message" role="status"></p>
         <ul id="mapping-list" aria-label="已儲存的站點對照"></ul>
+      </details>
+      <details class="map-panel mapping-panel" id="sim-spawn-panel">
+        <summary><strong>模擬設定（僅測試用：AGV 起始位置）</strong> <span id="sim-spawn-count"></span></summary>
+        <p class="sub">僅供本機模擬測試指定虛擬車的起始 Tag；正式上線由實車回報位置，不會使用此設定。</p>
+        <form id="sim-spawn-form">
+          <fieldset id="sim-spawn-controls" disabled>
+            <label for="sim-spawn-01">CT-SIM-01 起始 Tag</label>
+            <select id="sim-spawn-01"><option value="">未啟用</option></select>
+            <label for="sim-spawn-02">CT-SIM-02 起始 Tag</label>
+            <select id="sim-spawn-02"><option value="">未啟用</option></select>
+            <label for="sim-spawn-03">CT-SIM-03 起始 Tag</label>
+            <select id="sim-spawn-03"><option value="">未啟用</option></select>
+            <div class="version-actions">
+              <button type="submit" id="sim-spawn-save">儲存模擬起始位置</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="sim-spawn-message" role="status"></p>
       </details>
     <aside class="map-panel route-panel">
       <h2>路徑試算</h2>

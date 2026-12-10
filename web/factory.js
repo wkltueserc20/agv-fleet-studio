@@ -139,7 +139,17 @@ function scenePoint(graph,x,y){
   if(!t)return [x,y];
   return [50+(x-t.cx)*t.scale,50-(y-t.cy)*t.scale];
 }
+function headingDegToWorldYaw(deg){
+  // Cartesian heading (0=East +X, +90=North +Y) -> scene yaw (0=East +sx, +pi/2=South +sy).
+  const step=Math.PI/4;
+  const turns=Math.round((-deg*Math.PI/180)/step);
+  return ((turns%8)+8)%8*step;
+}
 function stationFrontVector(graph,node){
+  if(Number.isFinite(node.heading_deg)){
+    const rad=node.heading_deg*Math.PI/180;
+    return [Math.cos(rad),Math.sin(rad)];
+  }
   const byId=new Map(graph.nodes.map(n=>[n.id,n]));
   const neighbors=[];
   for(const e of graph.edges||[]){
@@ -159,7 +169,13 @@ function stationFrontVector(graph,node){
 function stationEquipmentPlacement(graph,node){
   const [ux,uy]=stationFrontVector(graph,node);
   const side=node.equipment_side||(node.category==='charging'?'right':'front');
-  const isCharger=node.model_id==='EQP-006'||(!node.model_id&&node.category==='charging');
+  const isCharger=node.model_id==='EQP-006'||node.model_id==='EQP-007'||(!node.model_id&&node.category==='charging');
+  if(side==='center'){
+    const horizontal=Math.abs(ux)>=Math.abs(uy);
+    const w=isCharger?700:(horizontal?1600:2000);
+    const h=isCharger?700:(horizontal?2000:1600);
+    return {x:node.x,y:node.y,w,h,ux,uy,px:ux,py:uy,side:'center',matched:null};
+  }
   if(side==='right'||side==='left'){
     const px=side==='right'?uy:-uy,py=side==='right'?-ux:ux;
     const offsetMm=isCharger?950:1400;
@@ -167,6 +183,20 @@ function stationEquipmentPlacement(graph,node){
     const w=isCharger?(horizontal?550:650):(horizontal?1200:1800);
     const h=isCharger?(horizontal?650:550):(horizontal?1800:1200);
     return {x:node.x+px*offsetMm,y:node.y+py*offsetMm,w,h,ux,uy,px,py,side,matched:null};
+  }
+  if(side==='rear'){
+    const px=-ux,py=-uy;
+    const offsetMm=isCharger?1100:1550;
+    const depthMm=isCharger?550:1560;
+    const widthMm=isCharger?450:2280;
+    const horizontal=Math.abs(px)>=Math.abs(py);
+    return {
+      x:node.x+px*offsetMm,
+      y:node.y+py*offsetMm,
+      w:horizontal?depthMm:widthMm,
+      h:horizontal?widthMm:depthMm,
+      ux,uy,px,py,side:'rear',matched:null
+    };
   }
   const equipment=graph.equipment||[];
   const byCode=node.code?equipment.find(eq=>eq.code&&eq.code.toLowerCase()===node.code.toLowerCase()):null;
@@ -474,6 +504,103 @@ function isoEqp004(cx,cy,sw,sd,height,labelText){
   }
   return group;
 }
+function isoOven(cx,cy,sw,sd,height,stacked,labelText){
+  // Parametric EQP-002 (cabinet oven) & EQP-003 (stacked dual-PORT oven) with 360° rotation support.
+  const group=factoryShape('g',{class:'iso-equipment '+(stacked?'iso-eqp003':'iso-eqp002')});
+  const x0=cx-sw/2,y0=cy-sd/2;
+  const p=(x,y,z)=>projectFactory(x,y,z);
+  const poly=(pts,attrs)=>factoryShape('polygon',{points:pts.map(pt=>p(...pt).join(',')).join(' '),...attrs});
+  const top=isoRect(x0,y0,sw,sd,height);
+  const front=isoFrontEdges(top);
+  // Oven cabinet body (steel blue-gray for EQP-002, taller warm-steel for EQP-003)
+  const fills=stacked?['#788996','#95a7b4','#c5d1d9']:['#7f9289','#9cb0a6','#cbd8d1'];
+  front.forEach((e,i)=>{
+    group.append(poly([e.u,e.v,[e.v[0],e.v[1],0],[e.u[0],e.u[1],0]],{fill:fills[i],stroke:'#3e4f49','stroke-width':0.7}));
+    // Draw glowing oven port window(s) on the wider front face
+    const segLen=Math.hypot(e.v[0]-e.u[0],e.v[1]-e.u[1]);
+    if(segLen>=Math.min(sw,sd)*0.85){
+      const lerpPt=(a,b,t,z)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,z];
+      const tiers=stacked?[[0.16,0.44],[0.54,0.82]]:[[0.22,0.72]];
+      for(const [z0,z1] of tiers){
+        group.append(poly([
+          lerpPt(e.u,e.v,0.16,height*z1),lerpPt(e.u,e.v,0.84,height*z1),
+          lerpPt(e.u,e.v,0.84,height*z0),lerpPt(e.u,e.v,0.16,height*z0)
+        ],{fill:'#273640',stroke:'#d4a23c','stroke-width':0.7}));
+        group.append(poly([
+          lerpPt(e.u,e.v,0.22,height*(z1-0.06)),lerpPt(e.u,e.v,0.78,height*(z1-0.06)),
+          lerpPt(e.u,e.v,0.78,height*(z0+0.06)),lerpPt(e.u,e.v,0.22,height*(z0+0.06))
+        ],{fill:stacked?'#e39a3b':'#d98b34','fill-opacity':'0.55'}));
+      }
+    }
+  });
+  group.append(poly(top,{fill:fills[2],stroke:'#3e4f49','stroke-width':0.7}));
+  // Exhaust hood & status beacon on roof
+  const hood=isoRect(cx-sw*0.26,cy-sd*0.26,sw*0.52,sd*0.52,height+height*0.1);
+  isoFrontEdges(hood).forEach((e,i)=>{
+    group.append(poly([e.u,e.v,[e.v[0],e.v[1],height],[e.u[0],e.u[1],height]],{fill:i===0?'#596970':'#73858d',stroke:'#36454b','stroke-width':0.5}));
+  });
+  group.append(poly(hood,{fill:'#9cb0b8',stroke:'#36454b','stroke-width':0.5}));
+  const [bx,by]=p(x0+sw*0.8,y0+sd*0.2,height);
+  group.append(factoryShape('circle',{cx:bx,cy:by-3,r:2.2,fill:'#f2a638',stroke:'#3d4b46','stroke-width':0.6}));
+  if(labelText){
+    const [lx,ly]=p(cx,cy,height+height*0.1);
+    group.append(isoLabel(lx,ly-4,labelText,'iso-junction-label'));
+  }
+  return group;
+}
+function isoElevator(cx,cy,sw,sd,height,labelText){
+  // Parametric EQP-005 (elevator dock shaft with carrier platform).
+  const group=factoryShape('g',{class:'iso-equipment iso-eqp005'});
+  const x0=cx-sw/2,y0=cy-sd/2,x1=cx+sw/2,y1=cy+sd/2;
+  const p=(x,y,z)=>projectFactory(x,y,z);
+  const poly=(pts,attrs)=>factoryShape('polygon',{points:pts.map(pt=>p(...pt).join(',')).join(' '),...attrs});
+  const platZ=height*0.18;
+  const plat=isoRect(x0+sw*0.08,y0+sd*0.08,sw*0.84,sd*0.84,platZ);
+  group.append(poly(plat,{fill:'#b999d6',stroke:'#5d4575','stroke-width':0.7}));
+  const corners=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+  const segs=[];
+  for(let i=0;i<4;i++){
+    const [u,v]=corners[i],[nu,nv]=corners[(i+1)%4];
+    segs.push([[u,v,0],[u,v,height]],[[u,v,height],[nu,nv,height]],[[u,v,height*0.5],[nu,nv,height*0.5]]);
+  }
+  const d=segs.map(([a,b])=>`M${p(...a).join(' ')}L${p(...b).join(' ')}`).join('');
+  group.append(
+    factoryShape('path',{d,fill:'none',stroke:'#4c606a','stroke-width':2.1,'stroke-linecap':'round'}),
+    factoryShape('path',{d,fill:'none',stroke:'#cfdbe0','stroke-width':1,'stroke-linecap':'round'}),
+  );
+  if(labelText){
+    const [lx,ly]=p(cx,cy,height);
+    group.append(isoLabel(lx,ly-4,labelText,'iso-junction-label'));
+  }
+  return group;
+}
+function renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,labelText,faceYaw,titleText,physH){
+  const [px,py]=projectFactory(cx,cy);
+  const spriteKind=({ 'EQP-006':'charging', 'EQP-007':'charging', 'EQP-001':'machine', 'EQP-008':'electrical' })[modelId];
+  let el;
+  if(spriteKind){
+    el=factoryShape('g',{class:'iso-equipment'+(spriteKind==='charging'?' iso-charger':'')});
+    const isUph=modelId==='EQP-007';
+    el.append(isoPolygon(isoRect(cx-sw/2,cy-sd/2,sw,sd,0),{
+      fill:isUph?'#ddecf7':spriteKind==='charging'?'#eee2f5':'#dce8df',
+      stroke:isUph?'#4b7ea6':spriteKind==='charging'?'#8e74ad':'#7a9488','stroke-width':1
+    }));
+    const image=factoryShape('image',{'data-equipment-model':spriteKind});
+    updateFactoryModel(image,spriteKind,px,py,faceYaw,modelScale*(spriteKind==='charging'?1.12:1));
+    el.append(image);
+    if(labelText)el.append(isoLabel(px,py-40*modelScale,labelText,'iso-junction-label'));
+  }else if(modelId==='EQP-002'){
+    el=isoOven(cx,cy,sw,sd,(physH||2.6)*30*modelScale,false,labelText);
+  }else if(modelId==='EQP-003'){
+    el=isoOven(cx,cy,sw,sd,(physH||3.3)*30*modelScale,true,labelText);
+  }else if(modelId==='EQP-005'){
+    el=isoElevator(cx,cy,sw,sd,(physH||3.4)*30*modelScale,labelText);
+  }else{
+    el=isoEqp004(cx,cy,sw,sd,(physH||2.45)*30*modelScale,labelText);
+  }
+  if(titleText)el.prepend(factoryShape('title',{},titleText));
+  return {depth:py,el};
+}
 function stationHasNearbyEquipment(graph,node){
   const [ux,uy]=stationFrontVector(graph,node);
   const fx=node.x+ux*1200,fy=node.y+uy*1200;
@@ -552,52 +679,38 @@ function buildFactoryIso(graph){
       isoStations.append(station);
 
       // Place charging station / custom-configured station equipment, or fallback front equipment if no .agvlayout box covers this Tag.
-      const hasCustom=Boolean(node.model_id||node.equipment_side);
+      const customLayoutMatch=node.model_id&&(!node.equipment_side||node.equipment_side==='front')&&stationHasNearbyEquipment(graph,node);
+      const hasCustom=Boolean(node.model_id||node.equipment_side)&&!customLayoutMatch;
       if(node.category==='charging'||hasCustom||(['transfer','machine'].includes(node.category)&&!stationHasNearbyEquipment(graph,node))){
         const placed=stationEquipmentPlacement(graph,node);
         const [eqSx,eqSy]=scenePoint(graph,placed.x,placed.y);
-        const [eqX,eqY]=projectFactory(eqSx,eqSy);
         const modelId=node.model_id||((node.code||'').toUpperCase()==='PS1'||node.category==='charging'?'EQP-006':'EQP-004');
-        const spriteKind=({ 'EQP-006':'charging', 'EQP-001':'machine', 'EQP-008':'electrical' })[modelId];
-        const sideLabel=({front:'正前方',right:'AGV 右側',left:'AGV 左側'})[placed.side]||'正前方';
-        if(spriteKind){
-          const faceTurns=Math.round(Math.atan2(placed.py,-placed.px)/(Math.PI/2));
-          const faceYaw=((faceTurns+4)%4)*(Math.PI/2)+isoAngleRad();
-          const eqGroup=factoryShape('g',{class:'iso-equipment'+(spriteKind==='charging'?' iso-charger':'')});
-          eqGroup.append(factoryShape('title',{},(node.code||'設備')+'（'+modelId+' · 位於 Tag '+node.id+' '+sideLabel+'）'));
-          const padW=placed.w*t.scale,padH=placed.h*t.scale;
-          eqGroup.append(isoPolygon(isoRect(eqSx-padW/2,eqSy-padH/2,padW,padH,0),{fill:spriteKind==='charging'?'#eee2f5':'#dce8df',stroke:spriteKind==='charging'?'#8e74ad':'#7a9488','stroke-width':1}));
-          const image=factoryShape('image',{'data-equipment-model':spriteKind});
-          updateFactoryModel(image,spriteKind,eqX,eqY,faceYaw,modelScale*(spriteKind==='charging'?1.1:1));
-          eqGroup.append(image,isoLabel(eqX,eqY-38*modelScale,node.category==='charging'?'充電站':(node.code||modelId),'iso-junction-label'));
-          drawQueue.push({depth:eqY,el:eqGroup});
-        }else{
-          const eqGroup=isoEqp004(eqSx,eqSy,placed.w*t.scale,placed.h*t.scale,2.4*30*modelScale,node.code||'');
-          eqGroup.prepend(factoryShape('title',{},(node.code||node.label||'設備')+'（EQP-004 · 位於 Tag '+node.id+' '+sideLabel+'）'));
-          drawQueue.push({depth:eqY,el:eqGroup});
-        }
+        const sideLabel=({front:'AGV 車頭',rear:'AGV 車尾',left:'AGV 左側',right:'AGV 右側',center:'TAG 正上方'})[placed.side]||'AGV 車頭';
+        const faceTurns=placed.side==='center'
+          ? Math.round(Math.atan2(-placed.uy,placed.ux)/(Math.PI/2))
+          : Math.round(Math.atan2(placed.py,-placed.px)/(Math.PI/2));
+        const faceYaw=((faceTurns+4)%4)*(Math.PI/2)+isoAngleRad();
+        const label=node.category==='charging'?'充電站':(node.code||modelId);
+        const title=(node.code||node.label||'設備')+'（'+modelId+' · 位於 Tag '+node.id+' '+sideLabel+'）';
+        drawQueue.push(renderIsoEquipmentModel(modelId,eqSx,eqSy,placed.w*t.scale,placed.h*t.scale,modelScale,label,faceYaw,title));
       }
     }
-    // Render ALL .agvlayout equipment at their exact mm coordinates & sizes: PS1 -> EQP-006, all others -> resized EQP-004.
+    // Render ALL .agvlayout equipment at their exact mm coordinates & sizes (honoring any station Tag's custom model_id!).
+    const stationOverrides=projectedNodes.filter(n=>n.kind==='station'&&n.model_id&&(!n.equipment_side||n.equipment_side==='front'));
     for(const eq of graph.equipment||[]){
       const [cx,cy]=scenePoint(graph,eq.x+eq.w/2,eq.y+eq.h/2);
-      const [px,py]=projectFactory(cx,cy);
       const sw=eq.w*t.scale,sd=eq.h*t.scale;
       const code=(eq.code||eq.name||'').trim();
-      if(code.toUpperCase()==='PS1'){
-        const eqGroup=factoryShape('g',{class:'iso-equipment'});
-        eqGroup.append(factoryShape('title',{},'PS1（EQP-006 · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）'));
-        eqGroup.append(isoPolygon(isoRect(cx-sw/2,cy-sd/2,sw,sd,0),{fill:'#eee2f5',stroke:'#8e74ad','stroke-width':1}));
-        const image=factoryShape('image',{'data-equipment-model':'charging'});
-        updateFactoryModel(image,'charging',px,py,isoAngleRad(),modelScale*1.15);
-        eqGroup.append(image,isoLabel(px,py-42*modelScale,'PS1','iso-junction-label'));
-        drawQueue.push({depth:py,el:eqGroup});
-      }else{
-        const physH=Math.min(eq.w,eq.h)<1000?1.45:2.45;
-        const eqGroup=isoEqp004(cx,cy,sw,sd,physH*30*modelScale,code);
-        eqGroup.prepend(factoryShape('title',{},(code||'設備')+'（EQP-004 · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）'));
-        drawQueue.push({depth:py,el:eqGroup});
-      }
+      const matchedStation=stationOverrides.find(n=>{
+        if(n.code&&code&&n.code.toLowerCase()===code.toLowerCase())return true;
+        const [ux,uy]=stationFrontVector(graph,n);
+        const fx=n.x+ux*1200,fy=n.y+uy*1200;
+        return fx>=eq.x-1200&&fx<=eq.x+eq.w+1200&&fy>=eq.y-1200&&fy<=eq.y+eq.h+1200;
+      });
+      const modelId=matchedStation?.model_id||(code.toUpperCase()==='PS1'?'EQP-006':'EQP-004');
+      const physH=modelId==='EQP-003'?3.2:modelId==='EQP-005'?3.4:Math.min(eq.w,eq.h)<1000?1.45:2.45;
+      const title=(code||'設備')+'（'+modelId+' · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）';
+      drawQueue.push(renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,code,isoAngleRad(),title,physH));
     }
     for(const item of drawQueue.sort((a,b)=>a.depth-b.depth))isoStations.append(item.el);
     return;
@@ -713,15 +826,23 @@ function renderFactoryIso(state){
     const marker=factoryIsoCar(vehicle);
     const {group,title,battery,label,ring,body}=marker;
     let worldYaw=marker.worldYaw??0;
-    const [from,to]=(vehicle.road_edge||[]).map(id=>isoPoints.get(id));
+    const edgeIds=vehicle.road_edge||[];
+    const [from,to]=edgeIds.map(id=>isoPoints.get(id));
     if(vehicle.online&&from&&to){
-      const step=graph.units==='mm'?(Math.PI/4):(Math.PI/2);
-      const count=graph.units==='mm'?8:4;
-      const turns=Math.round(Math.atan2(to.sy-from.sy,to.sx-from.sx)/step);
-      worldYaw=((turns+count)%count)*step;
+      const edgeDeg=graph.edge_headings?.[edgeIds[0]+'->'+edgeIds[1]];
+      if(Number.isFinite(edgeDeg)){
+        worldYaw=headingDegToWorldYaw(edgeDeg);
+      }else{
+        const step=graph.units==='mm'?(Math.PI/4):(Math.PI/2);
+        const count=graph.units==='mm'?8:4;
+        const turns=Math.round(Math.atan2(to.sy-from.sy,to.sx-from.sx)/step);
+        worldYaw=((turns+count)%count)*step;
+      }
     }else if(vehicle.online&&graph.units==='mm'&&vehicle.current_node){
       const parked=isoPoints.get(vehicle.current_node);
-      if(parked&&parked.kind==='station'){
+      if(parked&&Number.isFinite(parked.heading_deg)){
+        worldYaw=headingDegToWorldYaw(parked.heading_deg);
+      }else if(parked&&parked.kind==='station'){
         const [ux,uy]=stationFrontVector(graph,parked);
         const turns=Math.round(Math.atan2(-uy,ux)/(Math.PI/4));
         worldYaw=((turns+8)%8)*(Math.PI/4);

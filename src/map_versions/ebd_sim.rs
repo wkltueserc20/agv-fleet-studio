@@ -271,19 +271,15 @@ fn synced(current: &Value, version: &Version) -> bool {
         && current["map_loaded"] == true
 }
 
-fn spawn_tag_for<'a>(version: &'a Version, vid: &str) -> Option<&'a str> {
-    version
-        .stations
-        .by_tag
-        .iter()
-        .find(|(_, station)| station.initial_vehicle.as_deref() == Some(vid))
-        .map(|(tag, _)| tag.as_str())
+fn spawn_tag_for(version: &Version, vid: &str) -> Option<String> {
+    version.effective_spawns().remove(vid)
 }
 
-fn configured_vehicles<'a>(version: &'a Version) -> Vec<(&'static str, &'a str)> {
+fn configured_vehicles(version: &Version) -> Vec<(&'static str, String)> {
+    let spawns = version.effective_spawns();
     VEHICLES
         .iter()
-        .filter_map(|(id, _)| spawn_tag_for(version, id).map(|tag| (*id, tag)))
+        .filter_map(|(id, _)| spawns.get(*id).map(|tag| (*id, tag.clone())))
         .collect()
 }
 
@@ -323,7 +319,7 @@ fn initialize_vehicle(version: &Version, vid: &str) -> Result<(), String> {
         return Err(format!("{vid} 正在 EBD 地圖中移動，請等候到站。"));
     }
     let spawn = spawn_tag_for(version, vid).ok_or_else(|| format!("請先設定 {vid} 起始 Tag。"))?;
-    let reply = reset_vehicle(version, vid, spawn, &current, uuid::Uuid::new_v4().to_string());
+    let reply = reset_vehicle(version, vid, &spawn, &current, uuid::Uuid::new_v4().to_string());
     let data: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
     let sample = &data["simulation"];
     if reply.code == 200 && synced(sample, version) && sample["current_node"] == spawn {
@@ -404,7 +400,7 @@ fn submit(
         return error(409, "該模擬車正在執行模擬移動。");
     }
     let Action::Move { target } = movement.action else {
-        return reset_vehicle(version, vid, spawn, &current, movement.request_id);
+        return reset_vehicle(version, vid, &spawn, &current, movement.request_id);
     };
     if !synced(&current, version) {
         if !allow_initial_sync {
@@ -700,6 +696,8 @@ mod tests {
                 ("1".into(), "4".into()),
                 ("4".into(), "3".into()),
             ]),
+            headings: BTreeMap::new(),
+            edge_headings: BTreeMap::new(),
         };
         let path = shortest(&graph, "1", "3").unwrap();
         assert_eq!(

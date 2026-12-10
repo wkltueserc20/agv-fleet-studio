@@ -81,6 +81,14 @@ const Shared3DCatalog = Object.freeze([
     "uph": "EQ-007"
   },
   {
+    "key": "ct0804-collision",
+    "id": "EQP-009",
+    "category": "搬運與對接",
+    "name": "CT0804 雙層輸送設備（碰撞模型）",
+    "fleet": "EQP-009",
+    "uph": "EQP-009"
+  },
+  {
     "key": "charger-fleet",
     "id": "EQP-006",
     "category": "支援設備",
@@ -118,6 +126,7 @@ const catalogNaming = new Map(Shared3DCatalog.map(row=>[row.fleet,row]));
 const catalogName = model => catalogNaming.get(model.id)?.name ?? model.name;
 const catalogId = model => catalogNaming.get(model.id)?.id ?? model.id;
 const sharedLibraryExtras = Object.freeze({
+  'ct0804-collision': ['長 665 × 寬 750 × 高 2,527 mm','CT0804 碰撞版 GLB。原檔不含動作，僅供模型庫預覽。'],
   'compact-lifting-hd': ['長 981 × 寬 856 × 高 521 mm（收合外廓）','可播放原始 GLB 的 8 個動作，僅供模型庫預覽。'],
   latent: ['長 1,200 × 寬 800 × 高 400 mm','低車身頂升平台，沿用欣興 UPH 的模型。'],
   'cabinet-oven': ['預覽寬 2,200 × 深 1,300 × 高 2,600 mm','原版櫃式烤箱，支援一個或左右並排的 PORT。'],
@@ -132,7 +141,7 @@ const libraryCatalog = Object.freeze(Object.fromEntries(Shared3DCatalog.map(row=
   const [dimensions,detail]=sharedLibraryExtras[row.key];
   return [row.key,{id:row.fleet,name:row.name,dimensions,detail,
     usage:'僅模型庫預覽 · 尚未配置到這個專案',
-    viewer:'/assets/shared-library/uph-r3.mjs'+(row.key==='compact-lifting-hd'?'?v=agv005-motion':'')+'#'+row.key,shared:true}];
+    viewer:'/assets/shared-library/uph-r3.mjs'+(row.key==='ct0804-collision'?'?v=ct0804-r5':row.key==='compact-lifting-hd'?'?v=agv005-motion':'')+'#'+row.key,shared:true}];
 })));
 let libraryKind='agv';
 const libraryLinks=new Map();

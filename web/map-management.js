@@ -31,17 +31,28 @@
           nodes.has(id) || !Array.isArray(links)) {
         throw Error("點位編號、座標或道路欄位無效，請檢查 Tag " + id + "。");
       }
-      // EBD .json CanToMoveSet lists incoming predecessor tags (CanToMoveTag -> TagNo).
-      const sources = [...new Set(links.map(link => link.CanToMoveTag).filter(src => src !== 0))];
-      nodes.set(id, {id, x, y, station, edges: []});
-      incomingByNode.set(id, sources);
+      // EBD .json CanToMoveSet lists incoming predecessor tags (CanToMoveTag -> TagNo) and SHIFT[2] (0.1 deg heading).
+      const validLinks = links.filter(link => link && link.CanToMoveTag !== 0);
+      const sources = [...new Set(validLinks.map(link => link.CanToMoveTag))];
+      const firstShift = validLinks.find(link => Array.isArray(link.SHIFT) && Number.isFinite(link.SHIFT[2]));
+      const headingDeg = firstShift ? firstShift.SHIFT[2] / 10 : null;
+      nodes.set(id, {id, x, y, station, edges: [], headingDeg, edgeHeadings: {}});
+      incomingByNode.set(id, validLinks);
     }
-    for (const [targetId, sources] of incomingByNode) {
-      for (const sourceId of sources) {
+    for (const [targetId, links] of incomingByNode) {
+      const seen = new Set();
+      for (const link of links) {
+        const sourceId = link.CanToMoveTag;
         if (!nodes.has(sourceId) || sourceId === targetId) {
           throw Error("Tag " + targetId + " 的道路指向無效點位 " + sourceId + "。");
         }
-        nodes.get(sourceId).edges.push(targetId);
+        if (!seen.has(sourceId)) {
+          seen.add(sourceId);
+          nodes.get(sourceId).edges.push(targetId);
+        }
+        if (Array.isArray(link.SHIFT) && Number.isFinite(link.SHIFT[2])) {
+          nodes.get(sourceId).edgeHeadings[sourceId + "->" + targetId] = link.SHIFT[2] / 10;
+        }
       }
     }
     return nodes;
@@ -643,7 +654,9 @@
       ? {name, source:"dispatch", base:versions.active, close:versionClose.value ? JSON.parse(versionClose.value) : null}
       : {name, source:"ebd", graph:{
           nodes:Object.fromEntries([...draft.nodes.values()].map(node => [node.id, [node.x, node.y]])),
-          directions:[...draft.nodes.values()].flatMap(node => node.edges.map(target => [String(node.id), String(target)]))
+          directions:[...draft.nodes.values()].flatMap(node => node.edges.map(target => [String(node.id), String(target)])),
+          headings:Object.fromEntries([...draft.nodes.values()].filter(n => Number.isFinite(n.headingDeg)).map(n => [String(n.id), n.headingDeg])),
+          edge_headings:Object.assign({}, ...[...draft.nodes.values()].map(n => n.edgeHeadings || {}))
         }, equipment:(draft.equipment || []).slice(0, 200).map(item => ({
           code:String(item.code || ""), name:String(item.name || ""),
           x:item.x, y:item.y, w:item.w, h:item.h
@@ -708,15 +721,20 @@
   const purposeSelect = get("mapping-purpose");
   const codeInput = get("mapping-code");
   const nameInput = get("mapping-label");
-  const vehicleSelect = get("mapping-vehicle");
   const modelSelect = get("mapping-model");
   const sideSelect = get("mapping-side");
+  const simSpawnSelects = [
+    ["CT-SIM-01", get("sim-spawn-01")],
+    ["CT-SIM-02", get("sim-spawn-02")],
+    ["CT-SIM-03", get("sim-spawn-03")],
+  ];
   const pickButton = get("mapping-pick");
   let mappingVersion;
   let mappingTicket = 0;
   let mappingPick = false;
   let mappingMatches = false;
   let savingMapping = false;
+  let savingSpawns = false;
 
   const versionDispatchToggle = get("version-dispatch-toggle");
   let changingDispatch = false;
@@ -745,15 +763,15 @@
   function renderStartingVehicles(width, height) {
     const markers = get("map-vehicle-markers");
     const summary = get("map-starting-vehicles");
-    const vehicles = mappingMatches ? Object.entries(mappingVersion.stations.by_tag)
-      .filter(([, entry]) => entry.initial_vehicle) : [];
+    const spawns = mappingMatches ? Object.entries(mappingVersion.sim_spawns ?? {}) : [];
     const descriptions = [];
     const elements = [];
-    for (const [tag, entry] of vehicles) {
+    for (const [vehicleId, tag] of spawns) {
       const point = draft.nodes.get(Number(tag));
       if (!point) continue;
-      const name = entry.initial_vehicle.replace(/^CT-SIM-/, "AGV");
-      descriptions.push(name + " · " + (entry.code ? entry.code + "／" : "") + "Tag " + tag);
+      const entry = mappingVersion.stations.by_tag[tag];
+      const name = vehicleId.replace(/^CT-SIM-/, "AGV");
+      descriptions.push(name + " · " + (entry?.code ? entry.code + "／" : "") + "Tag " + tag);
       const [x,y] = projection(point.x, point.y);
       if (x < 0 || x > width || y < 0 || y > height) continue;
       const marker = document.createElement("div");
@@ -797,7 +815,8 @@
     get("mapping-show").hidden = !mappingVersion || mappingMatches;
     get("mapping-show").disabled = savingMapping;
     get("mapping-controls").disabled = !mappingMatches || savingMapping;
-    versionSelect.disabled = versionSelect.options.length <= 1 || savingMapping;
+    get("sim-spawn-controls").disabled = !mappingVersion || savingSpawns;
+    versionSelect.disabled = versionSelect.options.length <= 1 || savingMapping || savingSpawns;
     if (mappingVersion) {
       get("mapping-context").textContent = mappingMatches
         ? "可從選單選 Tag，或按「圖上選 Tag」直接點選。紫色圈標示已設定的點位。"
@@ -823,7 +842,9 @@
   }
 
   function selectPurpose() {
-    codeInput.required = purposeSelect.value !== "waypoint";
+    const isWaypoint = purposeSelect.value === "waypoint";
+    codeInput.required = !isWaypoint;
+    codeInput.placeholder = isWaypoint ? "路徑可免填代號" : "例如 A 或 CHG1";
   }
 
   function renderMappingList() {
@@ -836,7 +857,8 @@
       const button = document.createElement("button");
       button.type = "button";
       button.disabled = !mappingMatches || savingMapping;
-      button.textContent = [entry.code, "Tag " + tag, labels[entry.purpose], entry.label, entry.initial_vehicle, entry.model_id, entry.equipment_side].filter(Boolean).join(" · ");
+      const sideNames = {front:"車頭", rear:"車尾", left:"左側", right:"右側", center:"正上方"};
+      button.textContent = [entry.code, "Tag " + tag, labels[entry.purpose], entry.label, entry.model_id, sideNames[entry.equipment_side] || entry.equipment_side].filter(Boolean).join(" · ");
       button.setAttribute("aria-pressed", String(tagSelect.value === tag));
       button.addEventListener("click", () => {
         setMappingTag(tag);
@@ -847,15 +869,38 @@
     }));
   }
 
+  function syncSimSpawnPanel() {
+    const spawns = mappingVersion?.sim_spawns ?? {};
+    const activeCount = Object.keys(spawns).length;
+    get("sim-spawn-count").textContent = mappingVersion ? activeCount + " 台" : "";
+    const tags = mappingVersion ? Object.keys(mappingVersion.graph.nodes).sort((a, b) => Number(a) - Number(b)) : [];
+    for (const [vid, select] of simSpawnSelects) {
+      select.replaceChildren(new Option("未啟用", ""));
+      for (const tag of tags) {
+        const st = mappingVersion.stations.by_tag[tag];
+        const desc = st && st.purpose !== "waypoint"
+          ? "Tag " + tag + (st.code ? " · " + st.code : "") + (st.label ? "（" + st.label + "）" : "")
+          : "Tag " + tag + "（路徑點）";
+        select.add(new Option(desc, tag));
+      }
+      select.value = spawns[vid] ?? "";
+    }
+  }
+
+  function simSpawnMessage(message, error = false) {
+    const node = get("sim-spawn-message");
+    node.textContent = message;
+    node.dataset.error = error;
+  }
+
   function setMappingTag(tag) {
     tagSelect.value = tag;
     const mapping = mappingVersion?.stations.by_tag[tag];
     const point = mappingVersion?.graph.nodes[tag];
     get("mapping-coordinate").textContent = point ? "X " + point[0] + " mm ／ Y " + point[1] + " mm" : "";
-    purposeSelect.value = mapping?.purpose ?? "transfer";
+    purposeSelect.value = mapping?.purpose ?? "waypoint";
     codeInput.value = mapping?.code ?? "";
     nameInput.value = mapping?.label ?? "";
-    vehicleSelect.value = mapping?.initial_vehicle ?? "";
     modelSelect.value = mapping?.model_id ?? "";
     sideSelect.value = mapping?.equipment_side ?? "";
     get("mapping-remove").disabled = !mapping;
@@ -880,6 +925,7 @@
         tagSelect.add(new Option("Tag " + tag, tag));
       }
       syncMapping();
+      syncSimSpawnPanel();
       setMappingTag(restoreTag);
       if (clearMessage) mappingMessage("");
     } catch (error) {
@@ -925,7 +971,7 @@
       purpose: purposeSelect.value,
       code: codeInput.value,
       label: nameInput.value,
-      initial_vehicle: vehicleSelect.value || null,
+      initial_vehicle: null,
       model_id: modelSelect.value || null,
       equipment_side: sideSelect.value || null
     };
@@ -940,6 +986,7 @@
       });
       if (mappingVersion?.id === id) {
         mappingVersion.stations = saved.stations;
+        syncSimSpawnPanel();
         setMappingTag(tag);
         mappingMessage("Tag " + tag + (remove ? " 的對照已清除。" : " 的對照已儲存。"));
       }
@@ -959,6 +1006,31 @@
   get("mapping-show").addEventListener("click", showSavedRouting);
   get("mapping-form").addEventListener("submit", event => { event.preventDefault(); saveMapping(false); });
   get("mapping-remove").addEventListener("click", () => saveMapping(true));
+  get("sim-spawn-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (savingSpawns || !mappingVersion) return;
+    const id = mappingVersion.id;
+    const spawns = Object.fromEntries(simSpawnSelects.map(([vid, select]) => [vid, select.value || null]));
+    savingSpawns = true;
+    syncMapping();
+    try {
+      const saved = await versionApi("/api/maps/sim-spawns", {version:id, spawns});
+      if (mappingVersion?.id === id) {
+        mappingVersion.sim_spawns = saved.sim_spawns;
+        mappingVersion.stations = saved.stations;
+        syncSimSpawnPanel();
+        renderMappingList();
+        draw();
+        await refreshVersions(id);
+        simSpawnMessage("模擬車起始位置已儲存。");
+      }
+    } catch (error) {
+      simSpawnMessage(error.message, true);
+    } finally {
+      savingSpawns = false;
+      syncMapping();
+    }
+  });
   stationPanel.addEventListener("toggle", () => { syncMapping(); draw(); });
   pickButton.addEventListener("click", () => {
     stationPanel.open = true;
