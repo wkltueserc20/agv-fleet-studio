@@ -229,7 +229,7 @@ function renderFleet(s){
     const selectedId=vehSelect.value||'CT-SIM-01';
     const car=cars.find(v=>v.vehicle_id===selectedId);
     const syncKey=selectedId+':'+(car?.current_node||'');
-    if(car?.online&&car.current_node&&syncKey!==lastEbdSyncKey){
+    if($('task-kind').value==='MOVE'&&car?.online&&car.current_node&&syncKey!==lastEbdSyncKey){
       lastEbdSyncKey=syncKey;
       if([...$('from').options].some(o=>o.value===car.current_node)){
         $('from').value=car.current_node;
@@ -430,12 +430,18 @@ $('task-form').onsubmit=async e=>{
     if(ebd){
       const graph=snapshot.rcs.roads.graph;
       const vid=$('requested-vehicle').value||'CT-SIM-01';
+      const isTransport=$('task-kind').value==='WORKFLOW';
+      if(isTransport&&$('from').value===$('to').value){message('請選擇不同的取料站與放料站。',true);return;}
       const v=role==='rcs'
-        ? await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'move',request_id:requestId,target:$('to').value})
-        : await api('/api/maps/move',{version:graph.version_id,vehicle_id:vid,request_id:requestId,from:$('from').value,to:$('to').value});
+        ? await api('/api/maps/simulation',isTransport
+            ? {version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'transport',request_id:requestId,from:$('from').value,to:$('to').value}
+            : {version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'move',request_id:requestId,target:$('to').value})
+        : await api('/api/maps/move',{version:graph.version_id,vehicle_id:vid,request_id:requestId,kind:isTransport?'TRANSPORT':'MOVE',from:$('from').value,to:$('to').value});
       const routeText=v.simulation?.path?.join(' → ')||'';
-      message('已派發 '+vid+' 前往 '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':''));
-      $('last-created').hidden=false;$('last-created').textContent='EBD 模擬移動（'+vid+'）：'+(v.simulation?.id||requestId);
+      message(isTransport
+        ? '已派發 '+vid+' 搬運：'+(names[$('from').value]||$('from').value)+' → '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':'')
+        : '已派發 '+vid+' 前往 '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':''));
+      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'EBD 模擬搬運（':'EBD 模擬移動（')+vid+'）：'+(v.simulation?.id||requestId);
       $('order-tracking').hidden=true;
       setComposer(false);
       requestId=null;
@@ -479,10 +485,9 @@ $('observe-vehicle').onchange=()=>observe($('observe-vehicle').value);poll();
 function updateTaskKind(){
   const ebd=isEbdMap();
   const workflowOpt=$('task-kind').querySelector('option[value="WORKFLOW"]');
-  if(workflowOpt){workflowOpt.disabled=ebd;workflowOpt.hidden=ebd;}
-  if(ebd)$('task-kind').value='MOVE';
+  if(workflowOpt){workflowOpt.disabled=false;workflowOpt.hidden=false;}
   const move=$('task-kind').value==='MOVE';
-  $('submit').textContent=ebd?'派車移動（EBD） →':move?'建立移動任務 →':'建立搬運作業 →';
+  $('submit').textContent=ebd?(move?'派車移動（EBD） →':'派車搬運（EBD） →'):move?'建立移動任務 →':'建立搬運作業 →';
   for(const id of ['from','to']){
     for(const option of $(id).options){
       option.disabled=!ebd&&!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);
@@ -493,10 +498,10 @@ function updateTaskKind(){
   $('requested-vehicle').disabled=false;
   $('demo-batch').hidden=ebd;
   if($('ebd-reset'))$('ebd-reset').hidden=!(ebd&&role==='rcs');
-  document.querySelector('label[for=from]').textContent=ebd?'目前起點（EBD 站點）':move?'移動起點':'取料站點';
-  document.querySelector('label[for=to]').textContent=ebd?'目的地站點（EBD）':move?'移動終點':'送達站點';
+  document.querySelector('label[for=from]').textContent=ebd?(move?'目前起點（EBD 站點）':'取料站點（EBD）'):move?'移動起點':'取料站點';
+  document.querySelector('label[for=to]').textContent=ebd?(move?'目的地站點（EBD）':'放料站點（EBD）'):move?'移動終點':'送達站點';
   $('task-kind-help').textContent=ebd
-    ?'EBD 模擬模式：可選擇已配置起始點的 AGV 沿匯入路網執行點到點移動（支援 2D 與 3D 檢視）。切回預設地圖可恢復三車搬運。'
+    ?(move?'EBD 點到點移動：派車由目前位置沿路網前往目的地站點。':'EBD 取放料搬運：派車先空車前往取料站取料，再載料送至放料站。')
     :move?'只移動，不取料或放料。車不在起點時會先前往起點，再移到終點；仍須等候道路與點位許可。'
     :'WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。';
 };

@@ -52,6 +52,7 @@
         <p id="version-blocker"></p>
         <div class="version-actions">
           <button type="button" id="version-activate" disabled>啟用選取版本</button>
+          <button type="button" id="version-rename" disabled>重新命名</button>
           <button type="button" id="version-delete" disabled>刪除選取版本</button>
           <button type="button" id="version-dispatch-toggle" disabled>讀取派車狀態</button>
           <a href="/#fleet-overview" id="version-dispatch-link">前往即時調度 →</a>
@@ -128,14 +129,6 @@
             <label for="mapping-model">設備 3D 模型（選填）</label>
             <select id="mapping-model">
               <option value="">自動判斷</option>
-              <option value="EQP-001">EQP-001 · 護罩式機台</option>
-              <option value="EQP-002">EQP-002 · 櫃式烤箱</option>
-              <option value="EQP-003">EQP-003 · 上下層 PORT 烤箱</option>
-              <option value="EQP-004">EQP-004 · 護罩式轉框機</option>
-              <option value="EQP-005">EQP-005 · 電梯對接設備</option>
-              <option value="EQP-006">EQP-006 · 充電站（AGV 開發版）</option>
-              <option value="EQP-007">EQP-007 · 充電站（欣興 UPH 版）</option>
-              <option value="EQP-008">EQP-008 · 機電設備</option>
             </select>
             <label for="mapping-side">設備相對方位（依 AGV 車頭方向，選填）</label>
             <select id="mapping-side">
@@ -153,21 +146,28 @@
           </fieldset>
         </form>
         <p id="mapping-message" role="status"></p>
+        <input id="mapping-filter" type="search" placeholder="搜尋 Tag、站點代號、名稱或模型…" aria-label="篩選站點對照清單">
         <ul id="mapping-list" aria-label="已儲存的站點對照"></ul>
       </details>
       <details class="map-panel mapping-panel" id="sim-spawn-panel">
-        <summary><strong>模擬設定（僅測試用：AGV 起始位置）</strong> <span id="sim-spawn-count"></span></summary>
-        <p class="sub">僅供本機模擬測試指定虛擬車的起始 Tag；正式上線由實車回報位置，不會使用此設定。</p>
+        <summary><strong>模擬設定（僅測試用：起始位置與 3D 車型）</strong> <span id="sim-spawn-count"></span></summary>
+        <p class="sub">僅供本機模擬測試指定虛擬車的起始 Tag 與 3D 車型；正式上線由實車回報位置，不會使用此設定。</p>
         <form id="sim-spawn-form">
           <fieldset id="sim-spawn-controls" disabled>
             <label for="sim-spawn-01">CT-SIM-01 起始 Tag</label>
             <select id="sim-spawn-01"><option value="">未啟用</option></select>
+            <label for="sim-model-01">CT-SIM-01 3D 車型</label>
+            <select id="sim-model-01"><option value="">預設（AGV-001）</option></select>
             <label for="sim-spawn-02">CT-SIM-02 起始 Tag</label>
             <select id="sim-spawn-02"><option value="">未啟用</option></select>
+            <label for="sim-model-02">CT-SIM-02 3D 車型</label>
+            <select id="sim-model-02"><option value="">預設（AGV-003）</option></select>
             <label for="sim-spawn-03">CT-SIM-03 起始 Tag</label>
             <select id="sim-spawn-03"><option value="">未啟用</option></select>
+            <label for="sim-model-03">CT-SIM-03 3D 車型</label>
+            <select id="sim-model-03"><option value="">預設（AGV-001）</option></select>
             <div class="version-actions">
-              <button type="submit" id="sim-spawn-save">儲存模擬起始位置</button>
+              <button type="submit" id="sim-spawn-save">儲存模擬設定</button>
             </div>
           </fieldset>
         </form>

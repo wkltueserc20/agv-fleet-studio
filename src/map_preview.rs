@@ -74,7 +74,11 @@ fn page() -> Response {
             .replace("<!-- MAP-ATTRIBUTES -->", "")
             .replace(
                 "<!-- MAP-SCRIPT -->",
-                include_str!("../web/map-management.js"),
+                &format!(
+                    "{}\n{}",
+                    SHARED_3D_CATALOG_SCRIPT,
+                    include_str!("../web/map-management.js")
+                ),
             )
             .into_bytes(),
     }

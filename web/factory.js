@@ -1,6 +1,10 @@
 let mapZoom=1,mapFitWidth=0,mapFitHeight=0;
 let factoryView='2d';
 let isoAngleDeg=0;
+let isoPitch=1;
+let isoOrbitMode=false;
+let isoDraggingOrbit=false;
+let isoDragRaf=0;
 // A host cookie shares this display preference across the workbench's local ports.
 const factoryViewCookie='agv_fleet_factory_view';
 function savedFactoryView(){
@@ -44,23 +48,51 @@ const isoRotateBox=document.createElement('div');
 isoRotateBox.className='factory-zoom';
 isoRotateBox.id='iso-rotate-controls';
 isoRotateBox.hidden=true;
-const isoRotLeft=document.createElement('button');
-isoRotLeft.type='button';isoRotLeft.textContent='↺';isoRotLeft.title='向左旋轉 3D 視角 45°';isoRotLeft.setAttribute('aria-label','向左旋轉 3D 視角 45 度');
+const isoOrbitBtn=document.createElement('button');
+isoOrbitBtn.type='button';isoOrbitBtn.id='iso-orbit-toggle';isoOrbitBtn.textContent='手拉旋轉';isoOrbitBtn.title='切換左鍵拖曳模式：開啟後左鍵拖曳即可任意旋轉與俯仰 3D 視角（平常也隨時可用滑鼠右鍵或 Shift+左鍵拖曳旋轉）';isoOrbitBtn.setAttribute('aria-pressed','false');
 const isoAngleLabel=document.createElement('button');
-isoAngleLabel.type='button';isoAngleLabel.id='iso-angle-label';isoAngleLabel.textContent='0°';isoAngleLabel.title='點擊回正 0° 視角';isoAngleLabel.setAttribute('aria-label','重設 3D 視角角度');
-const isoRotRight=document.createElement('button');
-isoRotRight.type='button';isoRotRight.textContent='↻';isoRotRight.title='向右旋轉 3D 視角 45°';isoRotRight.setAttribute('aria-label','向右旋轉 3D 視角 45 度');
-function rotateFactoryIso(delta){
-  isoAngleDeg=delta===null?0:(isoAngleDeg+delta+360)%360;
-  isoAngleLabel.textContent=isoAngleDeg+'°';
+isoAngleLabel.type='button';isoAngleLabel.id='iso-angle-label';isoAngleLabel.textContent='0°';isoAngleLabel.title='點擊回正 0° 與預設俯角';isoAngleLabel.setAttribute('aria-label','重設 3D 視角角度');
+function applyIsoCamera(){
+  isoAngleLabel.textContent=Math.round(isoAngleDeg)+'°';
   isoGraphKey='';
   if(snapshot)renderFactoryIso(snapshot);
 }
-isoRotLeft.onclick=()=>rotateFactoryIso(-45);
-isoRotRight.onclick=()=>rotateFactoryIso(45);
-isoAngleLabel.onclick=()=>rotateFactoryIso(null);
-isoRotateBox.append(isoRotLeft,isoAngleLabel,isoRotRight);
-if(role!=='agv')viewSwitch.after(isoRotateBox);
+function scheduleIsoCamera(){
+  isoAngleLabel.textContent=Math.round(isoAngleDeg)+'°';
+  if(isoDragRaf)return;
+  isoDragRaf=requestAnimationFrame(()=>{
+    isoDragRaf=0;
+    isoGraphKey='';
+    if(snapshot)renderFactoryIso(snapshot);
+  });
+}
+function resetFactoryIsoCamera(){
+  isoAngleDeg=0;isoPitch=1;
+  applyIsoCamera();
+}
+isoOrbitBtn.onclick=()=>{
+  isoOrbitMode=!isoOrbitMode;
+  isoOrbitBtn.setAttribute('aria-pressed',String(isoOrbitMode));
+  isoOrbitBtn.style.background=isoOrbitMode?'#266549':'';
+  isoOrbitBtn.style.color=isoOrbitMode?'#fff':'';
+  factoryViewport.style.cursor=factoryView==='3d'&&isoOrbitMode?'grab':'';
+};
+isoAngleLabel.onclick=resetFactoryIsoCamera;
+isoRotateBox.append(isoOrbitBtn,isoAngleLabel);
+const isoLabelToggle=document.createElement('button');
+isoLabelToggle.type='button';isoLabelToggle.id='map-labels-toggle';isoLabelToggle.textContent='隱藏標籤';isoLabelToggle.title='切換顯示或隱藏點位與設備標籤';isoLabelToggle.setAttribute('aria-pressed','false');
+let hideMapLabels=false;
+isoLabelToggle.onclick=()=>{
+  hideMapLabels=!hideMapLabels;
+  isoLabelToggle.setAttribute('aria-pressed',String(hideMapLabels));
+  isoLabelToggle.textContent=hideMapLabels?'顯示標籤':'隱藏標籤';
+  $('factory-map').classList.toggle('hide-map-labels',hideMapLabels);
+  isoMap.classList.toggle('hide-map-labels',hideMapLabels);
+};
+if(role!=='agv'){
+  viewSwitch.after(isoRotateBox);
+  isoRotateBox.after(isoLabelToggle);
+}
 
 function activeFactoryMap(){return $(factoryView==='3d'?'factory-iso':'factory-map');}
 function setFactoryView(view){
@@ -249,10 +281,62 @@ $('map-focus').onchange=()=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')expandFactory(false);});
 let mapDrag=null;
-$('map-viewport').addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0||e.target.closest('[data-iso-vehicle]'))return;const v=$('map-viewport');mapDrag={x:e.clientX,y:e.clientY,left:v.scrollLeft,top:v.scrollTop};v.setPointerCapture(e.pointerId);v.classList.add('dragging');e.preventDefault();});
-$('map-viewport').addEventListener('pointermove',e=>{if(!mapDrag)return;const v=$('map-viewport');v.scrollLeft=mapDrag.left-(e.clientX-mapDrag.x);v.scrollTop=mapDrag.top-(e.clientY-mapDrag.y);});
-function endMapDrag(){mapDrag=null;$('map-viewport').classList.remove('dragging');}
+$('map-viewport').addEventListener('contextmenu',e=>{
+  if(factoryView==='3d')e.preventDefault();
+});
+$('map-viewport').addEventListener('pointerdown',e=>{
+  if(e.target.closest('[data-iso-vehicle]'))return;
+  const v=$('map-viewport');
+  const wantOrbit=factoryView==='3d'&&(e.button===2||(e.button===0&&(isoOrbitMode||e.shiftKey)));
+  if(wantOrbit){
+    isoDraggingOrbit=true;
+    mapDrag={mode:'orbit',x:e.clientX,y:e.clientY,angle:isoAngleDeg,pitch:isoPitch};
+    v.setPointerCapture(e.pointerId);
+    v.classList.add('dragging');
+    e.preventDefault();
+    return;
+  }
+  if(e.pointerType!=='mouse'||e.button!==0)return;
+  mapDrag={mode:'pan',x:e.clientX,y:e.clientY,left:v.scrollLeft,top:v.scrollTop};
+  v.setPointerCapture(e.pointerId);
+  v.classList.add('dragging');
+  e.preventDefault();
+});
+$('map-viewport').addEventListener('pointermove',e=>{
+  if(!mapDrag)return;
+  const v=$('map-viewport');
+  if(mapDrag.mode==='orbit'){
+    const dx=e.clientX-mapDrag.x,dy=e.clientY-mapDrag.y;
+    isoAngleDeg=((mapDrag.angle+dx*0.45)%360+360)%360;
+    isoPitch=Math.max(0.55,Math.min(1.65,mapDrag.pitch+dy*0.004));
+    scheduleIsoCamera();
+    return;
+  }
+  v.scrollLeft=mapDrag.left-(e.clientX-mapDrag.x);
+  v.scrollTop=mapDrag.top-(e.clientY-mapDrag.y);
+});
+function endMapDrag(){
+  const wasOrbit=mapDrag?.mode==='orbit';
+  mapDrag=null;
+  isoDraggingOrbit=false;
+  $('map-viewport').classList.remove('dragging');
+  if(wasOrbit)applyIsoCamera();
+}
 $('map-viewport').addEventListener('pointerup',endMapDrag);$('map-viewport').addEventListener('pointercancel',endMapDrag);
+$('map-viewport').addEventListener('wheel',e=>{
+  if(e.ctrlKey||!e.shiftKey){
+    e.preventDefault();
+    const v=$('map-viewport'),map=activeFactoryMap();
+    const rect=v.getBoundingClientRect();
+    const cx=e.clientX-rect.left+v.scrollLeft,cy=e.clientY-rect.top+v.scrollTop;
+    const rx=map.offsetWidth?cx/map.offsetWidth:0.5,ry=map.offsetHeight?cy/map.offsetHeight:0.5;
+    const factor=e.deltaY<0?1.15:1/1.15;
+    mapZoom=Math.max(0.6,Math.min(4,mapZoom*factor));
+    sizeFactoryMap();
+    v.scrollLeft=map.offsetWidth*rx-(e.clientX-rect.left);
+    v.scrollTop=map.offsetHeight*ry-(e.clientY-rect.top);
+  }
+},{passive:false});
 new ResizeObserver(()=>{if(mapZoom===1)sizeFactoryMap(true);}).observe($('map-viewport'));
 requestAnimationFrame(()=>sizeFactoryMap(true));
 function showFactoryMapVersion(graph){
@@ -304,20 +388,27 @@ function buildFactoryStations(graph){
       pad.dataset.node=n.id;pad.dataset.category=n.category;
       pad.style.left=sx+'%';pad.style.top=sy+'%';
       pad.title='AGV 停靠點 · '+(n.code?n.code+' · ':'')+displayName+' · Tag '+n.id+' · '+(categories[n.category]||'站點');
-      const code=document.createElement('b');code.textContent=n.code||'T'+n.id;
-      const tag=document.createElement('small');tag.textContent='Tag '+n.id;
-      pad.append(code,tag);
+      const code=document.createElement('b');
+      const shortCode=(n.code||'').replace(/^TAG_/i,'T');
+      code.textContent=shortCode||('T'+n.id);
+      pad.append(code);
       map.append(pad);
-      if(['transfer','machine','charging'].includes(n.category)){
+      const hasLayoutFront=(!n.equipment_side||n.equipment_side==='front')&&stationHasNearbyEquipment(graph,n);
+      const needSynthetic2d=n.category==='charging'
+        ||(Boolean(n.equipment_side)&&!hasLayoutFront)
+        ||(['transfer','machine'].includes(n.category)&&!hasLayoutFront);
+      if(needSynthetic2d){
         const placed=stationEquipmentPlacement(graph,n);
-        if(!placed.matched){
+        const autoFallback=!n.model_id&&!n.equipment_side&&n.category!=='charging';
+        if(!placed.matched&&!(autoFallback&&placementCollidesWithRoad(graph,placed,n.id))){
           const [left,top]=scenePoint(graph,placed.x-placed.w/2,placed.y+placed.h/2);
           const eqBox=document.createElement('div');
           eqBox.className='ebd-equipment-2d type-'+cssCat;
           eqBox.style.left=left+'%';eqBox.style.top=top+'%';
           eqBox.style.width=(placed.w*t.scale)+'%';eqBox.style.height=(placed.h*t.scale)+'%';
           eqBox.textContent=n.category==='charging'?'充電站':(n.code||n.label||'設備');
-          eqBox.title=(n.code||displayName)+(n.category==='charging'?' 充電站（位於 Tag '+n.id+' AGV 右側）':' 設備（位於 Tag '+n.id+' 正前方）');
+          const sideLabel=({front:'AGV 車頭',rear:'AGV 車尾',left:'AGV 左側',right:'AGV 右側',center:'TAG 正上方'})[placed.side]||'AGV 車頭';
+          eqBox.title=(n.code||displayName)+'（位於 Tag '+n.id+' '+sideLabel+'）';
           map.append(eqBox);
         }
       }
@@ -420,7 +511,10 @@ function rotateScene(x,y){
 function isoAngleRad(){return isoAngleDeg*Math.PI/180;}
 function projectFactory(x,y,height=0){
   const [rx,ry]=rotateScene(x,y);
-  return [535+5*rx-4.1*ry,95+2.32*rx+2.18*ry-height];
+  const syBase=2.32*rx+2.18*ry;
+  const syCenter=225;
+  const zScale=Math.max(0.35,1.35-0.35*isoPitch);
+  return [535+5*rx-4.1*ry,95+syCenter+(syBase-syCenter)*isoPitch-height*zScale];
 }
 function isoPolygon(points,attributes){
   return factoryShape('polygon',{points:points.map(point=>projectFactory(...point).join(',')).join(' '),...attributes});
@@ -574,6 +668,75 @@ function isoElevator(cx,cy,sw,sd,height,labelText){
   }
   return group;
 }
+let sharedLibraryModulePromise=null;
+const sharedLibraryViewerCache=new Map();
+const sharedLibrarySpriteCache=new Map();
+function getSharedLibrarySprite(key,angleDeg){
+  const norm=((Math.round(angleDeg/15)*15)%360+360)%360;
+  const cacheKey=key+'@'+norm;
+  if(sharedLibrarySpriteCache.has(cacheKey))return Promise.resolve(sharedLibrarySpriteCache.get(cacheKey));
+  if(isoDraggingOrbit){
+    // While actively orbiting, reuse the nearest already-cached sprite angle to stay 60fps;
+    // pointerup triggers a final crisp render at the exact angle.
+    let best=null,bestDiff=999;
+    for(const [k,val] of sharedLibrarySpriteCache){
+      if(!k.startsWith(key+'@'))continue;
+      const a=Number(k.slice(key.length+1));
+      const diff=Math.min(Math.abs(a-norm),360-Math.abs(a-norm));
+      if(diff<bestDiff){bestDiff=diff;best=val;}
+    }
+    if(best)return Promise.resolve(best);
+  }
+  if(!sharedLibraryModulePromise){
+    sharedLibraryModulePromise=import('/assets/shared-library/uph-r3.mjs').catch(()=>null);
+  }
+  return sharedLibraryModulePromise.then(mod=>{
+    if(!mod||typeof mod.createViewer!=='function')return null;
+    let viewer=sharedLibraryViewerCache.get(key);
+    if(!viewer){
+      try{viewer=mod.createViewer(key);}catch{return null;}
+      sharedLibraryViewerCache.set(key,viewer);
+    }
+    const off=document.createElement('canvas');
+    viewer.drawPreview(off,{angle:norm,zoom:1.0,pose:'stowed'});
+    // Strip the preview-only #e0eae3/#bdcdc2 floor diamond and tight-crop to the 3D model.
+    const ctx=off.getContext('2d');
+    const w=off.width,h=off.height;
+    const img=ctx.getImageData(0,0,w,h);
+    const d=img.data;
+    let minX=w,minY=h,maxX=0,maxY=0;
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        const i=(y*w+x)*4;
+        if(d[i+3]===0)continue;
+        const r=d[i],g=d[i+1],b=d[i+2];
+        const isPad=(Math.abs(r-224)<=14&&Math.abs(g-234)<=14&&Math.abs(b-227)<=14)
+          ||(Math.abs(r-189)<=14&&Math.abs(g-205)<=14&&Math.abs(b-194)<=14);
+        if(isPad){d[i+3]=0;continue;}
+        if(x<minX)minX=x;
+        if(x>maxX)maxX=x;
+        if(y<minY)minY=y;
+        if(y>maxY)maxY=y;
+      }
+    }
+    let href,aspect=1;
+    if(maxX>minX&&maxY>minY){
+      ctx.putImageData(img,0,0);
+      const cw=maxX-minX+1,ch=maxY-minY+1;
+      const crop=document.createElement('canvas');
+      crop.width=cw;crop.height=ch;
+      crop.getContext('2d').drawImage(off,minX,minY,cw,ch,0,0,cw,ch);
+      href=crop.toDataURL('image/png');
+      aspect=cw/ch;
+    }else{
+      href=off.toDataURL('image/png');
+      aspect=w/h;
+    }
+    const result={href,aspect};
+    sharedLibrarySpriteCache.set(cacheKey,result);
+    return result;
+  }).catch(()=>null);
+}
 function renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,labelText,faceYaw,titleText,physH){
   const [px,py]=projectFactory(cx,cy);
   const spriteKind=({ 'EQP-006':'charging', 'EQP-007':'charging', 'EQP-001':'machine', 'EQP-008':'electrical' })[modelId];
@@ -593,20 +756,67 @@ function renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,labelText,faceYa
     el=isoOven(cx,cy,sw,sd,(physH||2.6)*30*modelScale,false,labelText);
   }else if(modelId==='EQP-003'){
     el=isoOven(cx,cy,sw,sd,(physH||3.3)*30*modelScale,true,labelText);
+  }else if(modelId==='EQP-004'||!modelId){
+    el=isoEqp004(cx,cy,sw,sd,(physH||2.45)*30*modelScale,labelText);
   }else if(modelId==='EQP-005'){
     el=isoElevator(cx,cy,sw,sd,(physH||3.4)*30*modelScale,labelText);
   }else{
-    el=isoEqp004(cx,cy,sw,sd,(physH||2.45)*30*modelScale,labelText);
+    const catalogEntry=(typeof Shared3DCatalog!=='undefined')&&Shared3DCatalog.find(m=>m.id===modelId);
+    if(catalogEntry&&catalogEntry.key){
+      el=factoryShape('g',{class:'iso-equipment iso-shared-model','data-model-id':modelId});
+      el.append(isoPolygon(isoRect(cx-sw/2,cy-sd/2,sw,sd,0),{
+        fill:'#dce8df',stroke:'#6d877a','stroke-width':1
+      }));
+      const fallback=isoEqp004(cx,cy,sw,sd,(physH||2.45)*30*modelScale,'');
+      el.append(fallback);
+      const image=factoryShape('image',{'data-equipment-model':catalogEntry.key,'data-model-source':'shared-library'});
+      const baseSpan=Math.max(18*modelScale,Math.min(72*modelScale,(sw+sd)*5.2));
+      const spriteH=Math.max(baseSpan*1.45,38*modelScale);
+      const spriteW=spriteH*0.75;
+      image.setAttribute('x',px-spriteW/2);
+      image.setAttribute('y',py-spriteH*0.86);
+      image.setAttribute('width',spriteW);
+      image.setAttribute('height',spriteH);
+      image.setAttribute('preserveAspectRatio','xMidYMax meet');
+      el.append(image);
+      if(labelText)el.append(isoLabel(px,py-spriteH*0.92,labelText,'iso-junction-label'));
+      const angleDeg=(faceYaw*180/Math.PI)+(typeof isoAngleDeg==='number'?isoAngleDeg:0);
+      getSharedLibrarySprite(catalogEntry.key,angleDeg).then(res=>{
+        if(!res||!res.href||!image.isConnected)return;
+        const w=spriteH*res.aspect;
+        image.setAttribute('x',px-w/2);
+        image.setAttribute('width',w);
+        image.setAttribute('href',res.href);
+        fallback.remove();
+      });
+    }else{
+      el=isoEqp004(cx,cy,sw,sd,(physH||2.45)*30*modelScale,labelText);
+    }
   }
   if(titleText)el.prepend(factoryShape('title',{},titleText));
   return {depth:py,el};
 }
-function stationHasNearbyEquipment(graph,node){
-  const [ux,uy]=stationFrontVector(graph,node);
-  const fx=node.x+ux*1200,fy=node.y+uy*1200;
-  return (graph.equipment||[]).some(eq=>
-    fx>=eq.x-1200&&fx<=eq.x+eq.w+1200&&fy>=eq.y-1200&&fy<=eq.y+eq.h+1200
+function placementCollidesWithRoad(graph,placed,selfId){
+  return (graph.nodes||[]).some(other=>
+    other.id!==selfId
+    &&Math.abs(other.x-placed.x)<placed.w/2+260
+    &&Math.abs(other.y-placed.y)<placed.h/2+260
   );
+}
+function equipmentBelongsToStation(graph,node,eq){
+  const code=(eq.code||eq.name||'').trim();
+  if(node.code&&code&&node.code.toLowerCase()===code.toLowerCase())return true;
+  const [ux,uy]=stationFrontVector(graph,node);
+  const ex=eq.x+eq.w/2,ey=eq.y+eq.h/2;
+  const dx=ex-node.x,dy=ey-node.y;
+  const along=dx*ux+dy*uy;
+  const across=Math.abs(-dx*uy+dy*ux);
+  const halfAlong=(Math.abs(ux)*eq.w+Math.abs(uy)*eq.h)/2;
+  const halfAcross=(Math.abs(uy)*eq.w+Math.abs(ux)*eq.h)/2;
+  return along>200&&along<2600+halfAlong&&across<=halfAcross+140;
+}
+function stationHasNearbyEquipment(graph,node){
+  return (graph.equipment||[]).some(eq=>equipmentBelongsToStation(graph,node,eq));
 }
 function buildFactoryIso(graph){
   isoPoints.clear();isoEdges.clear();isoStops.clear();
@@ -683,6 +893,8 @@ function buildFactoryIso(graph){
       const hasCustom=Boolean(node.model_id||node.equipment_side)&&!customLayoutMatch;
       if(node.category==='charging'||hasCustom||(['transfer','machine'].includes(node.category)&&!stationHasNearbyEquipment(graph,node))){
         const placed=stationEquipmentPlacement(graph,node);
+        const autoFallback=!node.model_id&&!node.equipment_side&&node.category!=='charging';
+        if(autoFallback&&placementCollidesWithRoad(graph,placed,node.id))continue;
         const [eqSx,eqSy]=scenePoint(graph,placed.x,placed.y);
         const modelId=node.model_id||((node.code||'').toUpperCase()==='PS1'||node.category==='charging'?'EQP-006':'EQP-004');
         const sideLabel=({front:'AGV 車頭',rear:'AGV 車尾',left:'AGV 左側',right:'AGV 右側',center:'TAG 正上方'})[placed.side]||'AGV 車頭';
@@ -695,23 +907,57 @@ function buildFactoryIso(graph){
         drawQueue.push(renderIsoEquipmentModel(modelId,eqSx,eqSy,placed.w*t.scale,placed.h*t.scale,modelScale,label,faceYaw,title));
       }
     }
-    // Render ALL .agvlayout equipment at their exact mm coordinates & sizes (honoring any station Tag's custom model_id!).
-    const stationOverrides=projectedNodes.filter(n=>n.kind==='station'&&n.model_id&&(!n.equipment_side||n.equipment_side==='front'));
-    for(const eq of graph.equipment||[]){
+    // Render .agvlayout equipment at exact mm coordinates & sizes.
+    // When a station Tag specifies a custom 3D model (e.g. EQP-009 dual-port WIP) and the 2D layout
+    // draws multiple stacked ports (e.g. 1-1 & 1-2) in front of the same Tag, render ONE 3D model
+    // on the closest footprint and combine port labels (1-1/1-2) because 3D is already upper+lower tier.
+    const allStations=projectedNodes.filter(n=>n.kind==='station');
+    const stationOverrides=allStations.filter(n=>n.model_id&&(!n.equipment_side||n.equipment_side==='front'));
+    const eqList=graph.equipment||[];
+    const ownerByIdx=new Map();
+    const groupedByStation=new Map();
+    eqList.forEach((eq,idx)=>{
+      const code=(eq.code||eq.name||'').trim();
+      const codeOwner=code?allStations.find(n=>n.code&&n.code.toLowerCase()===code.toLowerCase()):null;
+      const matchedStation=codeOwner
+        ? (codeOwner.model_id&&(!codeOwner.equipment_side||codeOwner.equipment_side==='front')?codeOwner:null)
+        : stationOverrides.find(n=>equipmentBelongsToStation(graph,n,eq));
+      if(matchedStation){
+        ownerByIdx.set(idx,matchedStation);
+        const list=groupedByStation.get(matchedStation.id)||[];
+        const [ux,uy]=stationFrontVector(graph,matchedStation);
+        const dist=(eq.x+eq.w/2-matchedStation.x)*ux+(eq.y+eq.h/2-matchedStation.y)*uy;
+        list.push({idx,eq,code,dist});
+        groupedByStation.set(matchedStation.id,list);
+      }
+    });
+    const skippedEqIdx=new Set();
+    const combinedLabelByIdx=new Map();
+    for(const list of groupedByStation.values()){
+      if(list.length<=1)continue;
+      list.sort((a,b)=>a.dist-b.dist);
+      const primary=list[0];
+      const codes=list.map(item=>item.code).filter(Boolean);
+      if(codes.length>1)combinedLabelByIdx.set(primary.idx,codes.join('/'));
+      for(let i=1;i<list.length;i++)skippedEqIdx.add(list[i].idx);
+    }
+    eqList.forEach((eq,idx)=>{
+      if(skippedEqIdx.has(idx))return;
       const [cx,cy]=scenePoint(graph,eq.x+eq.w/2,eq.y+eq.h/2);
       const sw=eq.w*t.scale,sd=eq.h*t.scale;
-      const code=(eq.code||eq.name||'').trim();
-      const matchedStation=stationOverrides.find(n=>{
-        if(n.code&&code&&n.code.toLowerCase()===code.toLowerCase())return true;
-        const [ux,uy]=stationFrontVector(graph,n);
-        const fx=n.x+ux*1200,fy=n.y+uy*1200;
-        return fx>=eq.x-1200&&fx<=eq.x+eq.w+1200&&fy>=eq.y-1200&&fy<=eq.y+eq.h+1200;
-      });
-      const modelId=matchedStation?.model_id||(code.toUpperCase()==='PS1'?'EQP-006':'EQP-004');
+      const code=combinedLabelByIdx.get(idx)||(eq.code||eq.name||'').trim();
+      const matchedStation=ownerByIdx.get(idx)||null;
+      const modelId=matchedStation?.model_id||((eq.code||'').trim().toUpperCase()==='PS1'?'EQP-006':'EQP-004');
       const physH=modelId==='EQP-003'?3.2:modelId==='EQP-005'?3.4:Math.min(eq.w,eq.h)<1000?1.45:2.45;
+      let faceYaw=isoAngleRad();
+      if(matchedStation){
+        const [ux,uy]=stationFrontVector(graph,matchedStation);
+        const faceTurns=Math.round(Math.atan2(uy,-ux)/(Math.PI/2));
+        faceYaw=((faceTurns+4)%4)*(Math.PI/2)+isoAngleRad();
+      }
       const title=(code||'設備')+'（'+modelId+' · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）';
-      drawQueue.push(renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,code,isoAngleRad(),title,physH));
-    }
+      drawQueue.push(renderIsoEquipmentModel(modelId,cx,cy,sw,sd,modelScale,code,faceYaw,title,physH));
+    });
     for(const item of drawQueue.sort((a,b)=>a.depth-b.depth))isoStations.append(item.el);
     return;
   }
@@ -745,20 +991,51 @@ function buildFactoryIso(graph){
   }
 }
 
-function vehicleModelKind(vehicleId){
-  return vehicleId==='CT-SIM-02'?'roller':'agv';
+function vehicleModelId(vehicleId,graph){
+  const configured=graph?.sim_models?.[vehicleId];
+  if(configured)return configured;
+  return vehicleId==='CT-SIM-02'?'AGV-003':'AGV-001';
 }
-function factoryIsoCar(vehicle){
+function vehicleModelKind(vehicleId,graph){
+  const mid=vehicleModelId(vehicleId,graph);
+  if(mid==='AGV-001')return 'agv';
+  if(mid==='AGV-003')return 'roller';
+  return mid;
+}
+function updateIsoVehicleSprite(marker,kind,yaw,scale){
+  if(kind==='agv'||kind==='roller'){
+    updateFactoryModel(marker.body,kind,0,0,yaw,scale);
+    return;
+  }
+  const entry=(typeof Shared3DCatalog!=='undefined')&&Shared3DCatalog.find(m=>m.id===kind);
+  if(!entry?.key){
+    updateFactoryModel(marker.body,'agv',0,0,yaw,scale);
+    return;
+  }
+  const deg=((yaw*180/Math.PI)%360+360)%360;
+  const spriteH=52*scale;
+  marker.body.dataset.equipmentModel=entry.key;
+  marker.body.dataset.modelSource='shared-library';
+  getSharedLibrarySprite(entry.key,deg).then(res=>{
+    if(!res||!res.href||!marker.body.isConnected||marker.kind!==kind)return;
+    const w=spriteH*res.aspect;
+    marker.body.setAttribute('x',-w/2);
+    marker.body.setAttribute('y',-spriteH*0.85);
+    marker.body.setAttribute('width',w);
+    marker.body.setAttribute('height',spriteH);
+    marker.body.setAttribute('href',res.href);
+  });
+}
+function factoryIsoCar(vehicle,graph){
   const id=vehicle.vehicle_id;
   let marker=isoVehicles.get(id);
   if(marker)return marker;
-  const kind=vehicleModelKind(id);
+  const kind=vehicleModelKind(id,graph);
   const color=fleetConfig.find(car=>car.id===id)?.color||'#326750';
   const group=factoryShape('g',{tabindex:0,role:'button','data-iso-vehicle':id,class:'iso-vehicle',style:'--iso-car-color:'+color});
   const title=factoryShape('title');
   const body=factoryShape('image',{'data-equipment-model':kind});
-  updateFactoryModel(body,kind,0,0);
-  const height=factoryModels.catalog[kind]?.label||66;
+  const height=factoryModels.catalog[kind]?.label||62;
   const label=isoLabel(0,-height,id.replace('CT-SIM-','CT-'),'iso-car-label');
   const battery=isoLabel(0,-height+13,'','iso-car-battery');
   const ring=factoryShape('ellipse',{cx:0,cy:0,rx:24,ry:11,class:'iso-car-ring'});
@@ -768,7 +1045,8 @@ function factoryIsoCar(vehicle){
   group.addEventListener('keydown',event=>{
     if(event.key==='Enter'||event.key===' '){event.preventDefault();observe(id);}
   });
-  marker={group,title,battery,label,ring,body,kind,yaw:0,scale:1};
+  marker={group,title,battery,label,ring,body,kind,yaw:-1,scale:1};
+  updateIsoVehicleSprite(marker,kind,0,1);
   isoVehicles.set(id,marker);
   isoCars.append(group);
   return marker;
@@ -823,8 +1101,11 @@ function renderFactoryIso(state){
   for(const vehicle of vehicles){
     if(!Number.isFinite(vehicle.x)||!Number.isFinite(vehicle.y))continue;
     visible.add(vehicle.vehicle_id);
-    const marker=factoryIsoCar(vehicle);
-    const {group,title,battery,label,ring,body}=marker;
+    const marker=factoryIsoCar(vehicle,graph);
+    const {group,title,battery,label,ring}=marker;
+    const nextKind=vehicleModelKind(vehicle.vehicle_id,graph);
+    const kindChanged=nextKind!==marker.kind;
+    if(kindChanged)marker.kind=nextKind;
     let worldYaw=marker.worldYaw??0;
     const edgeIds=vehicle.road_edge||[];
     const [from,to]=edgeIds.map(id=>isoPoints.get(id));
@@ -850,8 +1131,8 @@ function renderFactoryIso(state){
     }
     const nextYaw=((worldYaw+isoAngleRad())%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
     marker.worldYaw=worldYaw;
-    if(Math.abs(nextYaw-marker.yaw)>1e-4||modelScale!==marker.scale){
-      updateFactoryModel(body,marker.kind,0,0,nextYaw,modelScale);
+    if(kindChanged||Math.abs(nextYaw-marker.yaw)>1e-4||modelScale!==marker.scale){
+      updateIsoVehicleSprite(marker,marker.kind,nextYaw,modelScale);
       marker.yaw=nextYaw;
       marker.scale=modelScale;
       ring.setAttribute('rx',24*modelScale);

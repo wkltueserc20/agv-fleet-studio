@@ -78,6 +78,7 @@ const STATION_UI: &str = include_str!("../web/stations.html");
 const STATION_SCRIPT: &str = include_str!("../web/stations.js");
 const FACTORY_SCRIPT: &str = include_str!("../web/factory.js");
 const MODEL_LIBRARY_UI: &str = include_str!("../web/model-library.html");
+const SHARED_3D_CATALOG_SCRIPT: &str = include_str!("../web/shared-3d-catalog.js");
 const MODEL_LIBRARY_SCRIPT: &str = include_str!("../web/model-library.js");
 const FACTORY_MODELS: &str = concat!(
     "const SimuLab = (() => {\n",
@@ -886,9 +887,9 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
                 .replace(
                     "<!-- APP-SCRIPT -->",
                     &format!(
-                        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-                        APP_SCRIPT, STATION_SCRIPT, FACTORY_MODELS, MODEL_LIBRARY_SCRIPT,
-                        CONSOLE_SCRIPT, FACTORY_SCRIPT, ROAD_SCRIPT, WORKFLOW_SCRIPT
+                        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                        APP_SCRIPT, STATION_SCRIPT, FACTORY_MODELS, SHARED_3D_CATALOG_SCRIPT,
+                        MODEL_LIBRARY_SCRIPT, CONSOLE_SCRIPT, FACTORY_SCRIPT, ROAD_SCRIPT, WORKFLOW_SCRIPT
                     ),
                 )
                 .replace("__ROLE__", role)

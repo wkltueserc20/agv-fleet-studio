@@ -170,6 +170,8 @@ pub(crate) struct Version {
     equipment: Vec<EquipmentBox>,
     #[serde(default)]
     sim_spawns: BTreeMap<String, String>,
+    #[serde(default)]
+    sim_models: BTreeMap<String, String>,
 }
 
 impl Version {
@@ -283,7 +285,7 @@ impl Maps {
                 })
                 .collect::<Vec<_>>();
             return json!({"version_id":version.id,"version_name":version.name,"revision":version.stations.revision,
-                "nodes":nodes,"edges":edges,"edge_headings":graph.edge_headings,"equipment":version.equipment,"units":"mm","policy":"single AGV simulation"});
+                "nodes":nodes,"edges":edges,"edge_headings":graph.edge_headings,"equipment":version.equipment,"sim_models":version.sim_models,"units":"mm","policy":"single AGV simulation"});
         }
         let mut graph = navigation::graph();
         graph["version_id"] = json!(self.active);
@@ -544,6 +546,7 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 stations: StationMappings::default(),
                 equipment,
                 sim_spawns: BTreeMap::new(),
+                sim_models: BTreeMap::new(),
             });
             save(&mut s);
             if s.storage_error.is_some() {
@@ -560,9 +563,10 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 return error(404, "找不到指定的 EBD 地圖版本。");
             };
             ok(
-                json!({"id": id, "name": version.name, "graph": version.graph, "stations": version.stations, "equipment": version.equipment, "sim_spawns": version.effective_spawns()}),
+                json!({"id": id, "name": version.name, "graph": version.graph, "stations": version.stations, "equipment": version.equipment, "sim_spawns": version.effective_spawns(), "sim_models": version.sim_models}),
             )
         }
+        ("POST", "/api/maps/versions/rename") => rename_version(&mut s, r),
         ("POST", "/api/maps/versions/delete") => delete_version(&mut s, r),
         ("POST", "/api/maps/stations") => update_station(&mut s, r),
         ("POST", "/api/maps/sim-spawns") => update_sim_spawns(&mut s, r),
@@ -667,24 +671,15 @@ impl StationMappings {
         {
             return Err("找不到指定的模擬車。");
         }
-        if mapping
-            .model_id
-            .as_deref()
-            .is_some_and(|id| {
-                !matches!(
-                    id,
-                    "EQP-001"
-                        | "EQP-002"
-                        | "EQP-003"
-                        | "EQP-004"
-                        | "EQP-005"
-                        | "EQP-006"
-                        | "EQP-007"
-                        | "EQP-008"
-                )
-            })
-        {
-            return Err("不支援的設備 3D 模型編號。");
+        if mapping.model_id.as_deref().is_some_and(|id| {
+            !id.starts_with("EQP-")
+                || id.len() <= 4
+                || id.len() > 32
+                || !id
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
+        }) {
+            return Err("不支援的設備 3D 模型編號（須以 EQP- 開頭）。");
         }
         if mapping
             .equipment_side
@@ -730,6 +725,8 @@ enum StationChange {
 struct SimSpawnsUpdate {
     version: u64,
     spawns: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    models: Option<BTreeMap<String, Option<String>>>,
 }
 
 fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
@@ -774,17 +771,42 @@ fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
         }
         next_spawns.insert(vid, tag);
     }
+    let mut next_models = state.maps.versions[index].sim_models.clone();
+    if let Some(models) = update.models {
+        next_models.clear();
+        for (vid, model_opt) in models {
+            if vehicle_port(&vid).is_none() {
+                return error(400, "找不到指定的模擬車。");
+            }
+            let Some(mid) = model_opt.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if !mid.starts_with("AGV-")
+                || mid.len() <= 4
+                || mid.len() > 32
+                || !mid
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
+            {
+                return error(400, "不支援的 AGV 3D 車型編號（須以 AGV- 開頭）。");
+            }
+            next_models.insert(vid, mid);
+        }
+    }
     let prev_spawns = state.maps.versions[index].sim_spawns.clone();
+    let prev_models = state.maps.versions[index].sim_models.clone();
     let prev_stations = state.maps.versions[index].stations.clone();
     // Migrate legacy initial_vehicle fields out of station mappings when saving via sim_spawns.
     for station in state.maps.versions[index].stations.by_tag.values_mut() {
         station.initial_vehicle = None;
     }
     state.maps.versions[index].sim_spawns = next_spawns;
+    state.maps.versions[index].sim_models = next_models;
     state.maps.versions[index].stations.revision += 1;
     if editing_active {
         if let Err(reason) = state.maps.versions[index].eligibility(&Graph::baseline()) {
             state.maps.versions[index].sim_spawns = prev_spawns;
+            state.maps.versions[index].sim_models = prev_models;
             state.maps.versions[index].stations = prev_stations;
             return error(409, reason);
         }
@@ -792,16 +814,62 @@ fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
     save(state);
     if state.storage_error.is_some() {
         state.maps.versions[index].sim_spawns = prev_spawns;
+        state.maps.versions[index].sim_models = prev_models;
         state.maps.versions[index].stations = prev_stations;
-        return error(503, "模擬起始位置儲存失敗，已保留原資料。");
+        return error(503, "模擬設定儲存失敗，已保留原資料。");
     }
     if editing_active {
         let _ = ebd_sim::initialize(&state.maps.versions[index]);
     }
     ok(json!({
         "sim_spawns": state.maps.versions[index].effective_spawns(),
+        "sim_models": &state.maps.versions[index].sim_models,
         "stations": &state.maps.versions[index].stations
     }))
+}
+
+#[derive(Deserialize)]
+struct RenameVersion {
+    id: u64,
+    name: String,
+}
+
+fn rename_version(state: &mut RcsState, request: &Request) -> Response {
+    let target: RenameVersion = match parse(request) {
+        Ok(v) => v,
+        Err(reply) => return reply,
+    };
+    if state.storage_error.is_some() {
+        return error(503, "RCS 儲存異常，請先排除。");
+    }
+    if target.id == 0 {
+        return error(409, "無法重新命名預設模擬地圖。");
+    }
+    let name = target.name.trim();
+    if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return error(400, "請輸入 1 至 60 個字元的版本名稱。");
+    }
+    let Some(pos) = state.maps.versions.iter().position(|v| v.id == target.id) else {
+        return error(404, "找不到指定的地圖版本。");
+    };
+    let old_name = state.maps.versions[pos].name.clone();
+    if old_name == name {
+        return ok(json!({"id": target.id, "name": name}));
+    }
+    let events = state.events.clone();
+    state.maps.versions[pos].name = name.to_owned();
+    log_event(
+        state,
+        "SYSTEM",
+        &format!("地圖版本 {} 已更名為「{}」（原：{}）", target.id, name, old_name),
+    );
+    save(state);
+    if state.storage_error.is_some() {
+        state.maps.versions[pos].name = old_name;
+        state.events = events;
+        return error(503, "重新命名儲存失敗，已保留原名稱。");
+    }
+    ok(json!({"id": target.id, "name": name}))
 }
 
 #[derive(Deserialize)]
@@ -950,6 +1018,7 @@ mod tests {
                     stations: StationMappings::default(),
                     equipment: vec![],
                     sim_spawns: BTreeMap::new(),
+                    sim_models: BTreeMap::new(),
                 }],
             },
             ..RcsState::default()

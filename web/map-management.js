@@ -425,6 +425,61 @@
       }
       if (get("layer-tags").checked || selected || mappingTag === node.id) labels.push({id: String(node.id), x, y, selected});
     }
+    // Live AGV heading arrow + equipment side preview for the selected Tag in Station Mapping.
+    if (mappingTag && draft.nodes.has(mappingTag)) {
+      const node = draft.nodes.get(mappingTag);
+      const [nx, ny] = position(node);
+      const savedHeading = mappingVersion?.graph?.headings?.[String(mappingTag)];
+      const hDeg = Number.isFinite(node.headingDeg) ? node.headingDeg : Number.isFinite(savedHeading) ? savedHeading : null;
+      let ux = 0, uy = 1;
+      if (Number.isFinite(hDeg)) {
+        const rad = hDeg * Math.PI / 180;
+        ux = Math.cos(rad); uy = Math.sin(rad);
+      }
+      // Draw AGV heading arrow (mm -> canvas: +Y is up, canvas Y is down)
+      const [hx, hy] = projection(node.x + ux * 1100, node.y + uy * 1100);
+      const ang = Math.atan2(hy - ny, hx - nx);
+      ctx.save();
+      ctx.strokeStyle = "#197a54";
+      ctx.fillStyle = "#197a54";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(hx - 10 * Math.cos(ang - 0.45), hy - 10 * Math.sin(ang - 0.45));
+      ctx.lineTo(hx - 10 * Math.cos(ang + 0.45), hy - 10 * Math.sin(ang + 0.45));
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = "700 10px system-ui";
+      ctx.fillText("車頭" + (Number.isFinite(hDeg) ? " " + Math.round(hDeg) + "°" : ""), hx + 5, hy - 4);
+      // Draw equipment placement preview box when purpose !== waypoint
+      if (purposeSelect.value !== "waypoint") {
+        const side = sideSelect.value || (purposeSelect.value === "charging" ? "right" : "front");
+        const isCharger = modelSelect.value === "EQP-006" || modelSelect.value === "EQP-007" || (!modelSelect.value && purposeSelect.value === "charging");
+        let px = node.x, py = node.y, w = isCharger ? 600 : 1400, h = isCharger ? 600 : 1600;
+        if (side === "front") { px += ux * (isCharger ? 1100 : 1550); py += uy * (isCharger ? 1100 : 1550); }
+        else if (side === "rear") { px -= ux * (isCharger ? 1100 : 1550); py -= uy * (isCharger ? 1100 : 1550); }
+        else if (side === "right") { px += uy * (isCharger ? 950 : 1400); py -= ux * (isCharger ? 950 : 1400); }
+        else if (side === "left") { px -= uy * (isCharger ? 950 : 1400); py += ux * (isCharger ? 950 : 1400); }
+        const [bx1, by1] = projection(px - w / 2, py + h / 2);
+        const [bx2, by2] = projection(px + w / 2, py - h / 2);
+        ctx.fillStyle = "rgba(123, 63, 160, 0.16)";
+        ctx.strokeStyle = "#7b3fa0";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 3]);
+        ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
+        ctx.strokeRect(bx1, by1, bx2 - bx1, by2 - by1);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#5a2b78";
+        ctx.font = "700 10px system-ui";
+        const sideText = ({front:"車頭設備", rear:"車尾設備", left:"左側設備", right:"右側設備", center:"正上方設備"})[side] || "設備預覽";
+        ctx.fillText((modelSelect.value || sideText), bx1 + 4, by1 + 12);
+      }
+      ctx.restore();
+    }
     const occupied = [];
     labels.sort((a, b) => Number(b.selected) - Number(a.selected));
     for (const {id, x, y, selected} of labels) {
@@ -551,6 +606,7 @@
     get("version-save").disabled = changingVersion || (dispatch ? !versions : !draft);
     get("version-activate").disabled = changingVersion || !comparison || comparison.active === comparison.id
       || Boolean(comparison.eligibility || comparison.operation_blocker);
+    get("version-rename").disabled = changingVersion || !comparison || comparison.id === 0;
     get("version-delete").disabled = changingVersion || !comparison || comparison.id === 0
       || comparison.active === comparison.id;
   }
@@ -697,6 +753,27 @@
       versionControls();
     }
   });
+  get("version-rename").addEventListener("click", async () => {
+    if (changingVersion || !comparison || comparison.id === 0) return;
+    const {id, name} = comparison;
+    const nextName = prompt("輸入版本 " + id + " 的新名稱（1 至 60 字元）：", name);
+    if (nextName === null) return;
+    const trimmed = nextName.trim();
+    if (!trimmed || trimmed === name) return;
+    changingVersion = true;
+    versionControls();
+    try {
+      await versionApi("/api/maps/versions/rename", {id, name: trimmed});
+      await refreshVersions(id);
+      versionMessage("已將版本 " + id + " 更名為「" + trimmed + "」。");
+    } catch (error) {
+      await refreshVersions(id);
+      versionMessage(error.message, true);
+    } finally {
+      changingVersion = false;
+      versionControls();
+    }
+  });
   get("version-delete").addEventListener("click", async () => {
     if (changingVersion || !comparison || comparison.id === 0 || comparison.active === comparison.id) return;
     const {id, name} = comparison;
@@ -723,11 +800,37 @@
   const nameInput = get("mapping-label");
   const modelSelect = get("mapping-model");
   const sideSelect = get("mapping-side");
+  function populateEquipmentModels() {
+    const items = (typeof Shared3DCatalog !== "undefined" ? Shared3DCatalog : [])
+      .filter(row => row.id && row.id.startsWith("EQP-"))
+      .slice()
+      .sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
+    modelSelect.replaceChildren(new Option("自動判斷", ""));
+    for (const row of items) {
+      modelSelect.add(new Option(row.id + " · " + row.name, row.id));
+    }
+  }
+  populateEquipmentModels();
   const simSpawnSelects = [
-    ["CT-SIM-01", get("sim-spawn-01")],
-    ["CT-SIM-02", get("sim-spawn-02")],
-    ["CT-SIM-03", get("sim-spawn-03")],
+    ["CT-SIM-01", get("sim-spawn-01"), get("sim-model-01"), "AGV-001"],
+    ["CT-SIM-02", get("sim-spawn-02"), get("sim-model-02"), "AGV-003"],
+    ["CT-SIM-03", get("sim-spawn-03"), get("sim-model-03"), "AGV-001"],
   ];
+  const mappingFilterInput = get("mapping-filter");
+  function populateAgvModels() {
+    const items = (typeof Shared3DCatalog !== "undefined" ? Shared3DCatalog : [])
+      .filter(row => row.id && row.id.startsWith("AGV-"))
+      .slice()
+      .sort((a, b) => a.id.localeCompare(b.id, undefined, {numeric: true}));
+    for (const [, , modelSel, defId] of simSpawnSelects) {
+      if (!modelSel) continue;
+      modelSel.replaceChildren(new Option("預設（" + defId + "）", ""));
+      for (const row of items) {
+        modelSel.add(new Option(row.id + " · " + row.name, row.id));
+      }
+    }
+  }
+  populateAgvModels();
   const pickButton = get("mapping-pick");
   let mappingVersion;
   let mappingTicket = 0;
@@ -849,15 +952,20 @@
 
   function renderMappingList() {
     const list = get("mapping-list");
-    const entries = Object.entries(mappingVersion?.stations.by_tag ?? {}).sort(([a], [b]) => Number(a) - Number(b));
-    get("mapping-count").textContent = mappingVersion ? entries.length + " 筆" : "";
+    const allEntries = Object.entries(mappingVersion?.stations.by_tag ?? {}).sort(([a], [b]) => Number(a) - Number(b));
+    const query = (mappingFilterInput?.value || "").trim().toLowerCase();
     const labels = Object.fromEntries([...purposeSelect.options].map(item => [item.value, item.textContent]));
+    const sideNames = {front:"車頭", rear:"車尾", left:"左側", right:"右側", center:"正上方"};
+    const entries = query ? allEntries.filter(([tag, entry]) => {
+      const hay = [tag, entry.code, entry.label, entry.model_id, labels[entry.purpose], sideNames[entry.equipment_side]].filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(query);
+    }) : allEntries;
+    get("mapping-count").textContent = mappingVersion ? (query ? entries.length + "/" + allEntries.length + " 筆" : allEntries.length + " 筆") : "";
     list.replaceChildren(...entries.map(([tag, entry]) => {
       const row = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.disabled = !mappingMatches || savingMapping;
-      const sideNames = {front:"車頭", rear:"車尾", left:"左側", right:"右側", center:"正上方"};
       button.textContent = [entry.code, "Tag " + tag, labels[entry.purpose], entry.label, entry.model_id, sideNames[entry.equipment_side] || entry.equipment_side].filter(Boolean).join(" · ");
       button.setAttribute("aria-pressed", String(tagSelect.value === tag));
       button.addEventListener("click", () => {
@@ -871,10 +979,11 @@
 
   function syncSimSpawnPanel() {
     const spawns = mappingVersion?.sim_spawns ?? {};
+    const models = mappingVersion?.sim_models ?? {};
     const activeCount = Object.keys(spawns).length;
     get("sim-spawn-count").textContent = mappingVersion ? activeCount + " 台" : "";
     const tags = mappingVersion ? Object.keys(mappingVersion.graph.nodes).sort((a, b) => Number(a) - Number(b)) : [];
-    for (const [vid, select] of simSpawnSelects) {
+    for (const [vid, select, modelSel] of simSpawnSelects) {
       select.replaceChildren(new Option("未啟用", ""));
       for (const tag of tags) {
         const st = mappingVersion.stations.by_tag[tag];
@@ -884,6 +993,7 @@
         select.add(new Option(desc, tag));
       }
       select.value = spawns[vid] ?? "";
+      if (modelSel) modelSel.value = models[vid] ?? "";
     }
   }
 
@@ -901,7 +1011,11 @@
     purposeSelect.value = mapping?.purpose ?? "waypoint";
     codeInput.value = mapping?.code ?? "";
     nameInput.value = mapping?.label ?? "";
-    modelSelect.value = mapping?.model_id ?? "";
+    const modelId = mapping?.model_id ?? "";
+    if (modelId && ![...modelSelect.options].some(opt => opt.value === modelId)) {
+      modelSelect.add(new Option(modelId + "（自訂模型）", modelId));
+    }
+    modelSelect.value = modelId;
     sideSelect.value = mapping?.equipment_side ?? "";
     get("mapping-remove").disabled = !mapping;
     selectPurpose();
@@ -951,6 +1065,20 @@
     }
     try {
       const nodes = readTags(tags);
+      // Restore persisted SHIFT[2] headings & edge headings from the saved graph.
+      if (graph.headings && typeof graph.headings === "object") {
+        for (const [id, deg] of Object.entries(graph.headings)) {
+          const n = nodes.get(Number(id));
+          if (n && Number.isFinite(deg)) n.headingDeg = deg;
+        }
+      }
+      if (graph.edge_headings && typeof graph.edge_headings === "object") {
+        for (const [key, deg] of Object.entries(graph.edge_headings)) {
+          const fromId = Number(key.split("->")[0]);
+          const n = nodes.get(fromId);
+          if (n && Number.isFinite(deg)) n.edgeHeadings[key] = deg;
+        }
+      }
       const savedEquipment = Array.isArray(mappingVersion.equipment) ? mappingVersion.equipment : [];
       const xs = [...tags.map(tag => tag.Tag_X), ...savedEquipment.flatMap(e => [e.x, e.x + e.w])];
       const ys = [...tags.map(tag => tag.Tag_Y), ...savedEquipment.flatMap(e => [e.y, e.y + e.h])];
@@ -1002,7 +1130,10 @@
 
   versionSelect.addEventListener("change", () => loadStations(versionSelect.value));
   tagSelect.addEventListener("change", () => setMappingTag(tagSelect.value));
-  purposeSelect.addEventListener("change", selectPurpose);
+  purposeSelect.addEventListener("change", () => { selectPurpose(); draw(); });
+  modelSelect.addEventListener("change", draw);
+  sideSelect.addEventListener("change", draw);
+  if (mappingFilterInput) mappingFilterInput.addEventListener("input", renderMappingList);
   get("mapping-show").addEventListener("click", showSavedRouting);
   get("mapping-form").addEventListener("submit", event => { event.preventDefault(); saveMapping(false); });
   get("mapping-remove").addEventListener("click", () => saveMapping(true));
@@ -1011,18 +1142,20 @@
     if (savingSpawns || !mappingVersion) return;
     const id = mappingVersion.id;
     const spawns = Object.fromEntries(simSpawnSelects.map(([vid, select]) => [vid, select.value || null]));
+    const models = Object.fromEntries(simSpawnSelects.map(([vid, , modelSel]) => [vid, modelSel?.value || null]));
     savingSpawns = true;
     syncMapping();
     try {
-      const saved = await versionApi("/api/maps/sim-spawns", {version:id, spawns});
+      const saved = await versionApi("/api/maps/sim-spawns", {version:id, spawns, models});
       if (mappingVersion?.id === id) {
         mappingVersion.sim_spawns = saved.sim_spawns;
+        mappingVersion.sim_models = saved.sim_models ?? {};
         mappingVersion.stations = saved.stations;
         syncSimSpawnPanel();
         renderMappingList();
         draw();
         await refreshVersions(id);
-        simSpawnMessage("模擬車起始位置已儲存。");
+        simSpawnMessage("模擬起始位置與 3D 車型已儲存。");
       }
     } catch (error) {
       simSpawnMessage(error.message, true);

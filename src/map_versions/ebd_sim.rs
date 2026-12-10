@@ -22,6 +22,7 @@ struct RequestMove {
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Action {
     Move { target: String },
+    Transport { from: String, to: String },
     Reset,
 }
 
@@ -34,6 +35,8 @@ struct Command {
     path: Vec<Point>,
     reset: bool,
     map: Option<Graph>,
+    #[serde(default)]
+    pickup_index: Option<usize>,
 }
 
 struct Run {
@@ -94,10 +97,35 @@ impl Run {
         } else {
             "MOVING"
         };
+        let (loaded, phase) = match self.command.pickup_index {
+            Some(pi) if !self.command.reset => {
+                if complete {
+                    (false, "放料完成（EBD 搬運）")
+                } else if current >= pi {
+                    (true, "載料送往終點（EBD 搬運）")
+                } else {
+                    (false, "前往取料站（EBD 搬運）")
+                }
+            }
+            _ => (
+                false,
+                match status {
+                    "MOVING" => "行駛中（EBD 模擬）",
+                    "ARRIVED" => "已到站（EBD 模擬）",
+                    _ => "待命中（EBD 模擬）",
+                },
+            ),
+        };
+        let pickup_node = self
+            .command
+            .pickup_index
+            .and_then(|idx| path.get(idx))
+            .map(|p| &p.0);
         json!({
             "id":self.command.id,"version":self.command.version,"revision":self.command.revision,
             "vehicle_id":vehicle_id(),"status":status,"map_loaded":self.loaded.is_some(),"x":x,"y":y,"current_node":if complete {Some(&a.0)} else {None},
             "edge":edge,"path":path.iter().map(|point| &point.0).collect::<Vec<_>>(),
+            "loaded":loaded,"phase":phase,"pickup_node":pickup_node,
             "distance_mm":total,"progress":if total == 0.0 {100.0} else {100.0 * covered / total},
             "started_at":self.started_at,"sample_at":now(),
             "arrived_at":if status == "ARRIVED" {Some(self.started_at + (total / SPEED_MM_PER_SECOND * 1000.0).ceil() as u64)} else {None}
@@ -355,6 +383,7 @@ fn reset_vehicle(version: &Version, vid: &str, spawn: &str, current: &Value, id:
             path: vec![(spawn.to_owned(), x, y)],
             reset: true,
             map: Some(version.graph.clone()),
+            pickup_index: None,
         },
     )
 }
@@ -389,6 +418,13 @@ fn submit(
                             .is_none_or(|start| path.first().is_some_and(|tag| tag == start))
                 }) && current["status"] != "READY"
             }
+            Action::Transport { from, to } => {
+                current["pickup_node"].as_str() == Some(from.as_str())
+                    && current["path"]
+                        .as_array()
+                        .is_some_and(|path| path.last().is_some_and(|tag| tag == to))
+                    && current["status"] != "READY"
+            }
         };
         return if synced(&current, version) && same_action {
             ok(json!({"simulation":current}))
@@ -399,9 +435,9 @@ fn submit(
     if current["status"] == "MOVING" {
         return error(409, "該模擬車正在執行模擬移動。");
     }
-    let Action::Move { target } = movement.action else {
+    if matches!(movement.action, Action::Reset) {
         return reset_vehicle(version, vid, &spawn, &current, movement.request_id);
-    };
+    }
     if !synced(&current, version) {
         if !allow_initial_sync {
             return error(
@@ -420,12 +456,27 @@ fn submit(
     let Some(start) = current["current_node"].as_str() else {
         return error(409, "車端尚未確認停靠 Tag。");
     };
-    if required_origin.is_some_and(|origin| origin != start) {
-        return error(409, "起點與車輛目前停靠點不一致。");
-    }
-    if !version.graph.nodes.contains_key(&target) || start == target {
-        return error(400, "請選擇與車輛目前位置不同的有效 Tag。");
-    }
+    let (leg_from, target, is_transport) = match movement.action {
+        Action::Move { target } => {
+            if required_origin.is_some_and(|origin| origin != start) {
+                return error(409, "起點與車輛目前停靠點不一致。");
+            }
+            if !version.graph.nodes.contains_key(&target) || start == target {
+                return error(400, "請選擇與車輛目前位置不同的有效 Tag。");
+            }
+            (None, target, false)
+        }
+        Action::Transport { from, to } => {
+            if !version.graph.nodes.contains_key(&from)
+                || !version.graph.nodes.contains_key(&to)
+                || from == to
+            {
+                return error(400, "請選擇不同的有效取料站與放料站 Tag。");
+            }
+            (Some(from), to, true)
+        }
+        Action::Reset => unreachable!(),
+    };
     let mut blocked = BTreeSet::new();
     for (other_id, _) in configured_vehicles(version) {
         if other_id == vid {
@@ -440,29 +491,58 @@ fn submit(
         if other["status"] == "MOVING" {
             if let Some(other_path) = other["path"].as_array() {
                 for node in other_path.iter().filter_map(Value::as_str) {
-                    if node == target {
+                    if node == target || leg_from.as_deref() == Some(node) {
                         return error(
                             409,
-                            &format!("目的地 Tag {target} 與 {other_id} 正在行駛的路線衝突。"),
+                            &format!("任務站點與 {other_id} 正在行駛的路線衝突。"),
                         );
                     }
                     blocked.insert(node.to_owned());
                 }
             }
         } else if let Some(occupied) = other["current_node"].as_str() {
-            if occupied == target {
-                return error(409, &format!("目的地 Tag {target} 目前已被 {other_id} 占用。"));
+            if occupied == target || leg_from.as_deref() == Some(occupied) {
+                return error(409, &format!("任務站點 Tag {occupied} 目前已被 {other_id} 占用。"));
             }
             blocked.insert(occupied.to_owned());
         }
     }
-    let Some(path) = shortest_avoiding(&version.graph, start, &target, &blocked) else {
-        return if shortest_avoiding(&version.graph, start, &target, &BTreeSet::new()).is_some() {
-            error(409, "可行路徑目前被其他模擬車占用或保留，請稍候再派車。")
+    let (path, pickup_index) = if let Some(pickup) = leg_from {
+        let leg1 = if start == pickup {
+            let (x, y) = version.graph.nodes[start];
+            vec![(start.to_owned(), x, y)]
         } else {
-            error(409, "依此版本的道路方向，無法抵達指定 Tag。")
+            let Some(p1) = shortest_avoiding(&version.graph, start, &pickup, &blocked) else {
+                return if shortest_avoiding(&version.graph, start, &pickup, &BTreeSet::new()).is_some() {
+                    error(409, "前往取料站的路徑目前被其他模擬車占用，請稍候再派車。")
+                } else {
+                    error(409, "依此版本的道路方向，無法從目前位置前往取料站。")
+                };
+            };
+            p1
         };
+        let Some(leg2) = shortest_avoiding(&version.graph, &pickup, &target, &blocked) else {
+            return if shortest_avoiding(&version.graph, &pickup, &target, &BTreeSet::new()).is_some() {
+                error(409, "前往放料站的路徑目前被其他模擬車占用，請稍候再派車。")
+            } else {
+                error(409, "依此版本的道路方向，無法從取料站前往放料站。")
+            };
+        };
+        let pi = leg1.len() - 1;
+        let mut combined = leg1;
+        combined.extend(leg2.into_iter().skip(1));
+        (combined, Some(pi))
+    } else {
+        let Some(p) = shortest_avoiding(&version.graph, start, &target, &blocked) else {
+            return if shortest_avoiding(&version.graph, start, &target, &BTreeSet::new()).is_some() {
+                error(409, "可行路徑目前被其他模擬車占用或保留，請稍候再派車。")
+            } else {
+                error(409, "依此版本的道路方向，無法抵達指定 Tag。")
+            };
+        };
+        (p, None)
     };
+    let _ = is_transport;
     send_to(
         vid,
         Command {
@@ -473,6 +553,7 @@ fn submit(
             path,
             reset: false,
             map: None,
+            pickup_index,
         },
     )
 }
@@ -508,7 +589,13 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
     if !active && !bench {
         return error(409, "請先在 RCS 啟用這個 EBD 地圖版本。");
     }
-    if active && matches!(movement.action, Action::Move { .. }) && !state.auto_dispatch {
+    if active
+        && matches!(
+            movement.action,
+            Action::Move { .. } | Action::Transport { .. }
+        )
+        && !state.auto_dispatch
+    {
         return error(409, "新任務派發已暫停。");
     }
     if matches!(movement.action, Action::Reset)
@@ -539,6 +626,8 @@ struct ExternalMove {
     to: String,
     #[serde(default)]
     vehicle_id: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 fn resolve_tag<'a>(version: &'a Version, key: &str) -> Option<&'a str> {
@@ -591,6 +680,18 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             .map(|(id, _)| id.to_owned())
             .unwrap_or_else(|| VEHICLE.to_owned())
     };
+    let is_transport = input.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("TRANSPORT"));
+    let (action, req_origin) = if is_transport {
+        (
+            Action::Transport {
+                from: from.into(),
+                to: to.into(),
+            },
+            None,
+        )
+    } else {
+        (Action::Move { target: to.into() }, Some(from))
+    };
     submit(
         version,
         &vid,
@@ -599,9 +700,9 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             revision: version.stations.revision,
             request_id: input.request_id,
             vehicle_id: Some(vid.clone()),
-            action: Action::Move { target: to.into() },
+            action,
         },
-        Some(from),
+        req_origin,
         false,
     )
 }
@@ -627,24 +728,26 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                 let path = value["path"].as_array();
                 let from_tag = path.and_then(|p| p.first()).and_then(Value::as_str);
                 let to_tag = path.and_then(|p| p.last()).and_then(Value::as_str);
+                let is_transport = value["pickup_node"].is_string();
+                let loaded = value["loaded"].as_bool().unwrap_or(false);
                 let active = if moving {
                     Some(json!({
                         "task_id": value["id"],
-                        "kind": "MOVE",
-                        "from": from_tag.unwrap_or(""),
+                        "kind": if is_transport { "TRANSPORT" } else { "MOVE" },
+                        "from": value["pickup_node"].as_str().or(from_tag).unwrap_or(""),
                         "to": to_tag.unwrap_or(""),
                     }))
                 } else {
                     None
                 };
-                let phase = match status_str {
+                let phase = value["phase"].as_str().unwrap_or(match status_str {
                     "MOVING" => "行駛中（EBD 模擬）",
                     "ARRIVED" => "已到站（EBD 模擬）",
                     _ => "待命中（EBD 模擬）",
-                };
+                });
                 let dispatch_eligible = !moving && state.auto_dispatch;
                 let dispatch_reason = if moving {
-                    Some("正在執行 EBD 模擬移動")
+                    Some(if is_transport { "正在執行 EBD 搬運任務" } else { "正在執行 EBD 模擬移動" })
                 } else if !state.auto_dispatch {
                     Some("新任務派發已暫停")
                 } else {
@@ -659,7 +762,7 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                     "current_node":value["current_node"],"station":value["current_node"],
                     "x":value["x"],"y":value["y"],"road_edge":value["edge"],
                     "route_path":value["path"],"sample_at":value["sample_at"],"status":status_str,
-                    "progress":progress,"phase":phase,"active":active,
+                    "loaded":loaded,"progress":progress,"phase":phase,"active":active,
                     "battery":battery,"battery_percent":battery_percent,
                     "dispatch_eligible":dispatch_eligible,"dispatch_reason":dispatch_reason,
                     "pending_callbacks":0,"paused":false
@@ -719,6 +822,7 @@ mod tests {
             path: vec![("1".into(), 0.0, 0.0), ("2010".into(), 2400.0, 0.0)],
             reset: false,
             map: None,
+            pickup_index: None,
         };
         let mut run = Run::new(command, None);
         assert_eq!(run.sample()["status"], "MOVING");
