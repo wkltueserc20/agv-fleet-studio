@@ -638,9 +638,14 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
     }
     let mut length = 0usize;
     let mut lengths = 0;
+    let host_header = headers.get("host").map(String::as_str);
     for l in head.lines().skip(1) {
         if let Some((k, v)) = l.split_once(':') {
-            if k.eq_ignore_ascii_case("origin") && !deployment::allowed_origin(v.trim())
+            let origin = v.trim();
+            let same_host = host_header.is_some_and(|h| {
+                origin == format!("http://{h}") || origin == format!("https://{h}")
+            });
+            if k.eq_ignore_ascii_case("origin") && !same_host && !deployment::allowed_origin(origin)
             {
                 return Err("Only configured simulator origins may make requests".into());
             }
@@ -799,7 +804,14 @@ fn proxy_raw(port: u16, path: &str, default_type: &'static str) -> Response {
 
 fn rcs_state_json(state: &Shared<RcsState>) -> Value {
     let s = state.lock().unwrap();
-    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":s.roads.view(s.maps.graph()),"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
+    let mut roads = s.roads.view(s.maps.graph());
+    if s.maps.ebd_id().is_some() {
+        let ebd_res = map_versions::ebd_sim::reservations(&s);
+        if !ebd_res.is_empty() {
+            roads["reservations"] = json!(ebd_res);
+        }
+    }
+    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
 }
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
@@ -1007,7 +1019,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         }
         ("POST", "/api/maps/move") => map_versions::ebd_sim::external_move(s, r),
         ("GET" | "POST", "/api/maps/simulation") => map_versions::ebd_sim::rcs(s, r),
-        (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations" | "/api/maps/sim-spawns") => map_versions::handle(s, r),
+        (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/rename" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations" | "/api/maps/sim-spawns") => map_versions::handle(s, r),
         ("POST", "/api/sim/reconnect") => fleet_health::confirm(s,r),
         ("POST", "/api/job-lock") => workflow::vehicle_lock(s,r,false),
         ("POST", "/api/job-unlock") => workflow::vehicle_lock(s,r,true),
@@ -1450,7 +1462,7 @@ fn dispatch_loop(s: Shared<RcsState>) {
             state.maps.active_ebd_clone()
         };
         if let Some(version) = ebd_sync {
-            map_versions::ebd_sim::auto_sync_idle(&version);
+            map_versions::ebd_sim::tick_ebd(&s, &version);
             continue;
         }
         let starts={

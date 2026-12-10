@@ -113,7 +113,7 @@ function renderFleet(s){
       ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'+(ebd?'（EBD 模擬）':'')
       : '等待 RCS 回應';
     for (const button of document.querySelectorAll('[data-fleet-track]')) {
-      button.disabled=ebd||!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
+      button.disabled=!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
     }
   }
   fleetConfig.forEach(cfg=>{
@@ -441,8 +441,9 @@ $('task-form').onsubmit=async e=>{
       message(isTransport
         ? '已派發 '+vid+' 搬運：'+(names[$('from').value]||$('from').value)+' → '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':'')
         : '已派發 '+vid+' 前往 '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':''));
-      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'EBD 模擬搬運（':'EBD 模擬移動（')+vid+'）：'+(v.simulation?.id||requestId);
-      $('order-tracking').hidden=true;
+      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'EBD 模擬搬運（':'EBD 模擬移動（')+vid+'）：'+(v.task_id||v.simulation?.id||requestId);
+      $('order-tracking').hidden=!v.task_id;
+      if(v.task_id)trackTask(v.task_id);
       setComposer(false);
       requestId=null;
     }else{

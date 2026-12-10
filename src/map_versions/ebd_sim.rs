@@ -37,6 +37,8 @@ struct Command {
     map: Option<Graph>,
     #[serde(default)]
     pickup_index: Option<usize>,
+    #[serde(default)]
+    charging_tags: Option<BTreeSet<String>>,
 }
 
 struct Run {
@@ -45,16 +47,26 @@ struct Run {
     started_at: u64,
     cumulative: Vec<f64>,
     loaded: Option<Graph>,
+    start_battery: f64,
+    charging_tags: BTreeSet<String>,
 }
 
 static MOTION: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
+const BATTERY_DRAIN_PER_MM: f64 = 0.0004;
+const BATTERY_CHARGE_PER_SEC: f64 = 2.5;
+const DEFAULT_EBD_BATTERY: f64 = 85.0;
 
 fn distance(a: &Point, b: &Point) -> f64 {
     (b.1 - a.1).hypot(b.2 - a.2)
 }
 
 impl Run {
-    fn new(command: Command, loaded: Option<Graph>) -> Self {
+    fn new(
+        command: Command,
+        loaded: Option<Graph>,
+        start_battery: f64,
+        charging_tags: BTreeSet<String>,
+    ) -> Self {
         let mut cumulative = vec![0.0];
         for part in command.path.windows(2) {
             cumulative.push(cumulative.last().unwrap() + distance(&part[0], &part[1]));
@@ -65,7 +77,29 @@ impl Run {
             started_at: now(),
             cumulative,
             loaded,
+            start_battery,
+            charging_tags,
         }
+    }
+
+    fn current_battery(&self) -> (f64, bool) {
+        let total = *self.cumulative.last().unwrap();
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let covered = (elapsed * SPEED_MM_PER_SECOND).min(total);
+        let drained = covered * BATTERY_DRAIN_PER_MM;
+        let base = (self.start_battery - drained).clamp(0.0, 100.0);
+        let complete = covered >= total;
+        if complete {
+            if let Some(last) = self.command.path.last() {
+                if self.charging_tags.contains(&last.0) {
+                    let travel_secs = total / SPEED_MM_PER_SECOND;
+                    let charge_secs = (elapsed - travel_secs).max(0.0);
+                    let charged = (base + charge_secs * BATTERY_CHARGE_PER_SEC).clamp(0.0, 100.0);
+                    return (charged, charged < 99.9);
+                }
+            }
+        }
+        (base, false)
     }
 
     fn sample(&self) -> Value {
@@ -97,6 +131,8 @@ impl Run {
         } else {
             "MOVING"
         };
+        let (battery_percent, charging) = self.current_battery();
+        let battery = battery_percent.round() as u64;
         let (loaded, phase) = match self.command.pickup_index {
             Some(pi) if !self.command.reset => {
                 if complete {
@@ -109,10 +145,14 @@ impl Run {
             }
             _ => (
                 false,
-                match status {
-                    "MOVING" => "行駛中（EBD 模擬）",
-                    "ARRIVED" => "已到站（EBD 模擬）",
-                    _ => "待命中（EBD 模擬）",
+                if charging {
+                    "充電中（EBD 模擬）"
+                } else {
+                    match status {
+                        "MOVING" => "行駛中（EBD 模擬）",
+                        "ARRIVED" => "已到站（EBD 模擬）",
+                        _ => "待命中（EBD 模擬）",
+                    }
                 },
             ),
         };
@@ -121,11 +161,18 @@ impl Run {
             .pickup_index
             .and_then(|idx| path.get(idx))
             .map(|p| &p.0);
+        let remaining_path: Vec<&String> = if complete {
+            vec![&a.0]
+        } else {
+            path[current..].iter().map(|point| &point.0).collect()
+        };
         json!({
             "id":self.command.id,"version":self.command.version,"revision":self.command.revision,
             "vehicle_id":vehicle_id(),"status":status,"map_loaded":self.loaded.is_some(),"x":x,"y":y,"current_node":if complete {Some(&a.0)} else {None},
             "edge":edge,"path":path.iter().map(|point| &point.0).collect::<Vec<_>>(),
+            "remaining_path":remaining_path,
             "loaded":loaded,"phase":phase,"pickup_node":pickup_node,
+            "battery":battery,"battery_percent":(battery_percent * 10.0).round() / 10.0,"charging":charging,
             "distance_mm":total,"progress":if total == 0.0 {100.0} else {100.0 * covered / total},
             "started_at":self.started_at,"sample_at":now(),
             "arrived_at":if status == "ARRIVED" {Some(self.started_at + (total / SPEED_MM_PER_SECOND * 1000.0).ceil() as u64)} else {None}
@@ -209,7 +256,20 @@ pub(crate) fn vehicle(request: &Request) -> Response {
     {
         return error(409, "派送路徑與 AGV01 已載入的 EBD 地圖不符。");
     }
-    let run = Run::new(command, loaded);
+    let start_battery = if command.reset {
+        DEFAULT_EBD_BATTERY
+    } else {
+        motion
+            .as_ref()
+            .map(|run| run.current_battery().0)
+            .unwrap_or(DEFAULT_EBD_BATTERY)
+    };
+    let charging_tags = command
+        .charging_tags
+        .clone()
+        .or_else(|| motion.as_ref().map(|run| run.charging_tags.clone()))
+        .unwrap_or_default();
+    let run = Run::new(command, loaded, start_battery, charging_tags);
     let sample = run.sample();
     *motion = Some(run);
     ok(json!({"simulation":sample}))
@@ -371,6 +431,16 @@ pub(super) fn initialize(version: &Version) -> Result<(), String> {
     Ok(())
 }
 
+fn charging_tags_of(version: &Version) -> BTreeSet<String> {
+    version
+        .stations
+        .by_tag
+        .iter()
+        .filter(|(_, s)| s.purpose == StationPurpose::Charging)
+        .map(|(tag, _)| tag.clone())
+        .collect()
+}
+
 fn reset_vehicle(version: &Version, vid: &str, spawn: &str, current: &Value, id: String) -> Response {
     let (x, y) = version.graph.nodes[spawn];
     send_to(
@@ -384,6 +454,7 @@ fn reset_vehicle(version: &Version, vid: &str, spawn: &str, current: &Value, id:
             reset: true,
             map: Some(version.graph.clone()),
             pickup_index: None,
+            charging_tags: Some(charging_tags_of(version)),
         },
     )
 }
@@ -489,12 +560,16 @@ fn submit(
             continue;
         }
         if other["status"] == "MOVING" {
-            if let Some(other_path) = other["path"].as_array() {
+            // Progressive segment release: only block nodes the other AGV has NOT passed yet.
+            let active_nodes = other["remaining_path"]
+                .as_array()
+                .or_else(|| other["path"].as_array());
+            if let Some(other_path) = active_nodes {
                 for node in other_path.iter().filter_map(Value::as_str) {
                     if node == target || leg_from.as_deref() == Some(node) {
                         return error(
                             409,
-                            &format!("任務站點與 {other_id} 正在行駛的路線衝突。"),
+                            &format!("任務站點與 {other_id} 尚未通過的路段衝突。"),
                         );
                     }
                     blocked.insert(node.to_owned());
@@ -554,8 +629,238 @@ fn submit(
             reset: false,
             map: None,
             pickup_index,
+            charging_tags: Some(charging_tags_of(version)),
         },
     )
+}
+
+fn record_ebd_task(
+    state: &mut RcsState,
+    vid: &str,
+    request_id: &str,
+    kind: &str,
+    from: &str,
+    to: &str,
+    charge_move: bool,
+    phase: &str,
+) -> String {
+    if let Some(existing) = state.tasks.iter().find(|t| t.request_id == request_id) {
+        return existing.id.clone();
+    }
+    let t = now();
+    let short = request_id.get(..8).unwrap_or(request_id);
+    let task_id = format!("EBD-{short}");
+    state.tasks.push(Task {
+        id: task_id.clone(),
+        kind: kind.to_owned(),
+        parent_task: None,
+        job_id: None,
+        allow_loaded: false,
+        charge_move,
+        request_id: request_id.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        status: "RUNNING".into(),
+        progress: 0,
+        phase: phase.to_owned(),
+        created_at: t,
+        updated_at: t,
+        note: format!("EBD 模擬派車（{vid}）"),
+        dispatch_issue: None,
+        execution_fault: None,
+        last_seq: 1,
+        assigned_vehicle: Some(vid.to_owned()),
+        requested_vehicle: Some(vid.to_owned()),
+        wait_reason: None,
+        wait_since: None,
+        timing: TaskTiming {
+            dispatched_at: Some(t),
+            accepted_at: Some(t),
+            first_progress_at: Some(t),
+            ..TaskTiming::default()
+        },
+        routes: Vec::new(),
+    });
+    log_event(
+        state,
+        "TASK",
+        &format!(
+            "EBD 派發 {}（{}）：{} → {}（{}）",
+            if charge_move { "自動回充" } else if kind == "TRANSPORT" { "搬運" } else { "移動" },
+            vid,
+            from,
+            to,
+            task_id
+        ),
+    );
+    save(state);
+    task_id
+}
+
+pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
+    auto_sync_idle(version);
+    let configured = configured_vehicles(version);
+    let mut snapshots: Vec<(String, Value)> = Vec::new();
+    for (vid, _) in &configured {
+        if let Ok(sample) = vehicle_state_for(vid) {
+            if synced(&sample, version) {
+                snapshots.push(((*vid).to_owned(), sample));
+            }
+        }
+    }
+    let mut auto_charge_plan: Option<(String, String, String, u64)> = None;
+    let mut ecs_handshakes: Vec<(String, String, String, String, String)> = Vec::new();
+    {
+        let mut state = shared.lock().unwrap();
+        let mut dirty = false;
+        for (vid, sample) in &snapshots {
+            let sim_id = sample["id"].as_str().unwrap_or("");
+            let status_str = sample["status"].as_str().unwrap_or("");
+            let progress = sample["progress"].as_f64().unwrap_or(0.0).round() as u32;
+            let phase = sample["phase"].as_str().unwrap_or("執行中（EBD 模擬）");
+            let loaded = sample["loaded"].as_bool().unwrap_or(false);
+            let pickup_node = sample["pickup_node"].as_str().map(str::to_owned);
+            if let Some(task) = state
+                .tasks
+                .iter_mut()
+                .find(|t| t.request_id == sim_id && t.status == "RUNNING")
+            {
+                let tid = task.id.clone();
+                let is_transport = task.kind == "TRANSPORT";
+                let from_tag = task.from.clone();
+                let to_tag = task.to.clone();
+                if is_transport && loaded && task.last_seq < 2 {
+                    task.last_seq = 2;
+                    let station_code = version
+                        .stations
+                        .by_tag
+                        .get(pickup_node.as_deref().unwrap_or(&from_tag))
+                        .map(|s| if s.code.is_empty() { format!("Tag {}", from_tag) } else { s.code.clone() })
+                        .unwrap_or_else(|| format!("Tag {}", from_tag));
+                    ecs_handshakes.push((format!("{sim_id}-PICK"), tid.clone(), vid.clone(), station_code, "PICK".into()));
+                }
+                if status_str == "ARRIVED" {
+                    let t = now();
+                    task.status = "COMPLETED".into();
+                    task.progress = 100;
+                    task.phase = phase.to_owned();
+                    task.updated_at = t;
+                    task.timing.completed_at = Some(t);
+                    if is_transport {
+                        let station_code = version
+                            .stations
+                            .by_tag
+                            .get(&to_tag)
+                            .map(|s| if s.code.is_empty() { format!("Tag {}", to_tag) } else { s.code.clone() })
+                            .unwrap_or_else(|| format!("Tag {}", to_tag));
+                        ecs_handshakes.push((format!("{sim_id}-DROP"), tid.clone(), vid.clone(), station_code, "DROP".into()));
+                    }
+                    log_event(
+                        &mut state,
+                        "TASK",
+                        &format!("EBD 任務完成：{vid} 已抵達 Tag {to_tag}（{tid}）"),
+                    );
+                    dirty = true;
+                } else if task.progress != progress || task.phase != phase {
+                    task.progress = progress;
+                    task.phase = phase.to_owned();
+                    task.updated_at = now();
+                }
+            }
+        }
+        if dirty {
+            save(&mut state);
+        }
+        // Check automatic low-battery recharge to a free charging Tag (e.g. Tag 23).
+        if state.auto_dispatch && state.storage_error.is_none() {
+            let policy = state.charging.policy;
+            let chg_tags = charging_tags_of(version);
+            if !chg_tags.is_empty() {
+                let mut occupied_or_targeted = BTreeSet::new();
+                for (_, sample) in &snapshots {
+                    if let Some(n) = sample["current_node"].as_str() {
+                        occupied_or_targeted.insert(n.to_owned());
+                    }
+                    if sample["status"] == "MOVING" {
+                        if let Some(last) = sample["path"].as_array().and_then(|p| p.last()).and_then(Value::as_str) {
+                            occupied_or_targeted.insert(last.to_owned());
+                        }
+                    }
+                }
+                for (vid, sample) in &snapshots {
+                    if sample["status"] == "MOVING" {
+                        continue;
+                    }
+                    let Some(cur) = sample["current_node"].as_str() else { continue };
+                    if chg_tags.contains(cur) {
+                        continue;
+                    }
+                    let bat = sample["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
+                    if bat < policy.general_below as f64 {
+                        if let Some(free_chg) = chg_tags.iter().find(|tag| !occupied_or_targeted.contains(*tag)) {
+                            auto_charge_plan = Some((vid.clone(), cur.to_owned(), free_chg.clone(), bat.round() as u64));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (command_id, job_id, vehicle_id, station, action) in ecs_handshakes {
+        let _ = http(
+            workflow::ECS,
+            "POST",
+            "/api/ebd-handshake",
+            json!({"command_id": command_id, "job_id": job_id, "vehicle_id": vehicle_id, "station": station, "action": action}),
+        );
+    }
+    if let Some((vid, from, chg_tag, bat)) = auto_charge_plan {
+        let req_id = uuid::Uuid::new_v4().to_string();
+        let reply = submit(
+            version,
+            &vid,
+            RequestMove {
+                version: version.id,
+                revision: version.stations.revision,
+                request_id: req_id.clone(),
+                vehicle_id: Some(vid.clone()),
+                action: Action::Move { target: chg_tag.clone() },
+            },
+            None,
+            false,
+        );
+        if reply.code == 200 {
+            let mut state = shared.lock().unwrap();
+            log_event(
+                &mut state,
+                "SYSTEM",
+                &format!("{vid} 電量 {bat}% 低於回充門檻，自動前往充電站 Tag {chg_tag}"),
+            );
+            record_ebd_task(&mut state, &vid, &req_id, "MOVE", &from, &chg_tag, true, "自動前往充電站");
+        }
+    }
+}
+
+pub(crate) fn reservations(state: &RcsState) -> Vec<Value> {
+    let Some(version) = state.maps.active_ebd() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (vid, _) in configured_vehicles(version) {
+        if let Ok(sample) = vehicle_state_for(vid) {
+            if synced(&sample, version) && sample["status"] == "MOVING" {
+                let path = sample["remaining_path"]
+                    .as_array()
+                    .or_else(|| sample["path"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if path.len() >= 2 {
+                    out.push(json!({"vehicle_id": vid, "path": path}));
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
@@ -615,7 +920,50 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         .filter(|id| !id.is_empty())
         .unwrap_or(VEHICLE)
         .to_owned();
-    submit(version, &vid, movement, None, bench)
+    let req_id_copy = movement.request_id.clone();
+    let task_meta = match &movement.action {
+        Action::Move { target } => Some(("MOVE", None, target.clone())),
+        Action::Transport { from, to } => Some(("TRANSPORT", Some(from.clone()), to.clone())),
+        Action::Reset => None,
+    };
+    let version_clone = version.clone();
+    let forced_below = state.charging.policy.forced_below;
+    drop(state);
+    if let Some((_, _, ref tgt)) = task_meta {
+        let chg_tags = charging_tags_of(&version_clone);
+        if !chg_tags.contains(tgt) {
+            if let Ok(cur) = vehicle_state_for(&vid) {
+                let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
+                if bat < forced_below as f64 {
+                    return error(409, &format!("{vid} 電量低於強制回充門檻（{forced_below}%），請先前往充電站回充。"));
+                }
+            }
+        }
+    }
+    let reply = submit(&version_clone, &vid, movement, None, bench);
+    if reply.code == 200 {
+        if let Some((kind, from_opt, to_tag)) = task_meta {
+            let mut body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+            let from_tag = from_opt.unwrap_or_else(|| {
+                body["simulation"]["path"]
+                    .as_array()
+                    .and_then(|p| p.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            });
+            let phase = body["simulation"]["phase"]
+                .as_str()
+                .unwrap_or("執行中（EBD 模擬）")
+                .to_owned();
+            let chg = charging_tags_of(&version_clone).contains(&to_tag) && kind == "MOVE";
+            let mut state = shared.lock().unwrap();
+            let tid = record_ebd_task(&mut state, &vid, &req_id_copy, kind, &from_tag, &to_tag, chg, &phase);
+            body["task_id"] = json!(tid);
+            return ok(body);
+        }
+    }
+    reply
 }
 
 #[derive(Deserialize)]
@@ -681,30 +1029,58 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             .unwrap_or_else(|| VEHICLE.to_owned())
     };
     let is_transport = input.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("TRANSPORT"));
+    let from_owned = from.to_owned();
+    let to_owned = to.to_owned();
+    let req_id_copy = input.request_id.clone();
+    let version_clone = version.clone();
+    let forced_below = state.charging.policy.forced_below;
+    drop(state);
+    if !charging_tags_of(&version_clone).contains(&to_owned) {
+        if let Ok(cur) = vehicle_state_for(&vid) {
+            let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
+            if bat < forced_below as f64 {
+                return error(409, &format!("{vid} 電量低於強制回充門檻（{forced_below}%），請先前往充電站回充。"));
+            }
+        }
+    }
     let (action, req_origin) = if is_transport {
         (
             Action::Transport {
-                from: from.into(),
-                to: to.into(),
+                from: from_owned.clone(),
+                to: to_owned.clone(),
             },
             None,
         )
     } else {
-        (Action::Move { target: to.into() }, Some(from))
+        (Action::Move { target: to_owned.clone() }, Some(from_owned.as_str()))
     };
-    submit(
-        version,
+    let reply = submit(
+        &version_clone,
         &vid,
         RequestMove {
-            version: version.id,
-            revision: version.stations.revision,
+            version: version_clone.id,
+            revision: version_clone.stations.revision,
             request_id: input.request_id,
             vehicle_id: Some(vid.clone()),
             action,
         },
         req_origin,
         false,
-    )
+    );
+    if reply.code == 200 {
+        let mut body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+        let phase = body["simulation"]["phase"]
+            .as_str()
+            .unwrap_or("執行中（EBD 模擬）")
+            .to_owned();
+        let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
+        let chg = charging_tags_of(&version_clone).contains(&to_owned) && !is_transport;
+        let mut state = shared.lock().unwrap();
+        let tid = record_ebd_task(&mut state, &vid, &req_id_copy, kind, &from_owned, &to_owned, chg, &phase);
+        body["task_id"] = json!(tid);
+        return ok(body);
+    }
+    reply
 }
 
 pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
@@ -757,12 +1133,20 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                     .as_f64()
                     .map(|p| (p * 10.0).round() / 10.0)
                     .unwrap_or(0.0);
+                let battery_percent = value["battery_percent"]
+                    .as_f64()
+                    .unwrap_or(battery_percent);
+                let battery = value["battery"]
+                    .as_u64()
+                    .unwrap_or(battery_percent.round() as u64);
+                let charging = value["charging"].as_bool().unwrap_or(false);
                 json!({
                     "vehicle_id":vid,"online":true,"mode":"EBD_SIMULATION","map_version":version.id,"coordinate_units":"mm",
                     "current_node":value["current_node"],"station":value["current_node"],
                     "x":value["x"],"y":value["y"],"road_edge":value["edge"],
-                    "route_path":value["path"],"sample_at":value["sample_at"],"status":status_str,
-                    "loaded":loaded,"progress":progress,"phase":phase,"active":active,
+                    "route_path":value["remaining_path"].as_array().map(|_| &value["remaining_path"]).unwrap_or(&value["path"]),
+                    "sample_at":value["sample_at"],"status":status_str,
+                    "loaded":loaded,"charging":charging,"progress":progress,"phase":phase,"active":active,
                     "battery":battery,"battery_percent":battery_percent,
                     "dispatch_eligible":dispatch_eligible,"dispatch_reason":dispatch_reason,
                     "pending_callbacks":0,"paused":false
@@ -823,8 +1207,9 @@ mod tests {
             reset: false,
             map: None,
             pickup_index: None,
+            charging_tags: None,
         };
-        let mut run = Run::new(command, None);
+        let mut run = Run::new(command, None, DEFAULT_EBD_BATTERY, BTreeSet::new());
         assert_eq!(run.sample()["status"], "MOVING");
         run.started -= Duration::from_secs(5);
         let status = run.sample();

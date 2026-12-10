@@ -480,6 +480,22 @@ fn equipment_handler(r: &Request) -> Response {
         save_equipment(&mut s);
         return if s.storage_error.is_none(){ok(json!({"ok":true,"simulation":true}))}else{error(503,"信號保存失敗")};
     }
+    if r.method=="POST" && r.path=="/api/ebd-handshake" {
+        #[derive(Deserialize)]struct EbdOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String}
+        let v:EbdOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
+        if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效 EBD 設備交接資料");}
+        if let Some(op)=s.interactions.iter().find(|op|op.command_id==v.command_id){
+            return ok(json!({"interaction":op,"duplicate":true}));
+        }
+        if !s.devices.iter().any(|d|d.id==v.station){
+            s.devices.push(Device{id:v.station.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+        }
+        let t=now();
+        let op=Interaction{command_id:v.command_id,job_id:v.job_id,vehicle_id:v.vehicle_id,station:v.station,action:v.action.clone(),status:"COMPLETED".into(),requested_at:t,allowed_at:Some(t),completed_at:Some(t),phase:if v.action=="PICK"{"EBD 模擬取料交接完成".into()}else{"EBD 模擬放料交接完成".into()},canceled_at:None,timeout_policy:s.policy.clone(),allow_deadline_at:None,completion_deadline_at:None,alarm:None};
+        s.interactions.push(op.clone());
+        save_equipment(&mut s);
+        return if s.storage_error.is_none(){ok(json!({"interaction":op,"duplicate":false}))}else{error(503,"EBD 設備交接保存失敗")};
+    }
     if r.method=="POST" && r.path=="/api/interactions" {
         #[derive(Deserialize)]struct Command{command_id:String,job_id:String,vehicle_id:String,station:String,action:String}
         let v:Command=match parse(r){Ok(v)=>v,Err(e)=>return e};
