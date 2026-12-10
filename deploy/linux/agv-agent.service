@@ -1,0 +1,20 @@
+[Unit]
+Description=AGV Fleet Studio - Onboard AGV Agent (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agv
+WorkingDirectory=/opt/rust-rcs-lab
+Environment="VEHICLE_ID=CT-SIM-01"
+Environment="RCS_DATA_DIR=/var/lib/agv-agent"
+Environment="RCS_DEPLOYMENT_FILE=/etc/agv/deployment.json"
+ExecStart=/opt/rust-rcs-lab/deploy/linux/start-agv.sh
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
