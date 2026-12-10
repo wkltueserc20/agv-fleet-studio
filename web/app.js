@@ -52,7 +52,7 @@ function fleetReadings(vehicle,essential=false) {
   ];
   const diagnostics=[
     ['累計路程（示意單位）',vehicle.online && Number.isFinite(vehicle.distance_traveled) ? vehicle.distance_traveled.toFixed(2) : '—'],
-    ['座標 X／Y（模擬）',hasPosition ? vehicle.x.toFixed(1)+' / '+vehicle.y.toFixed(1) : '—'],
+    [vehicle.coordinate_units==='mm'?'座標 X／Y（mm）':'座標 X／Y（模擬）',hasPosition ? vehicle.x.toFixed(1)+' / '+vehicle.y.toFixed(1) : '—'],
     ['最後有效車況',sample ? sample.slice(11,23) : '—',sample],
     ['主動心跳',heartbeatLabel],
     ['最後收到心跳',heartbeat ? heartbeat.slice(11,23) : '—',heartbeat]
@@ -93,24 +93,36 @@ function fleetTaskContext(vehicle, tasks) {
     ? '作業移動子任務到站' : vehicle.phase;
   return {task,jobId,parent,subtask,historical,phase};
 }
+function isEbdMap(s=snapshot){return s?.rcs?.roads?.graph?.units==='mm';}
+let lastEbdSyncKey='';
 function renderFleet(s){
-  const cars=s.vehicles||[],tasks=s.rcs?.tasks||[];
-  const count=cars.filter(v=>v.online).length;const running=cars.filter(v=>v.online&&v.active).length;
-  $('fleet-summary').textContent=`${count}/${role==='agv'?1:3} 台連線 · ${running} 台執行中`;
-  light('agv-light',count===(role==='agv'?1:3),`AGV ${count}/${role==='agv'?1:3} 台連線`);
+  const cars=s.vehicles||[],tasks=s.rcs?.tasks||[],graph=s.rcs?.roads?.graph,ebd=graph?.units==='mm';
+  const ebdIds=ebd?new Set(cars.map(v=>v.vehicle_id)):null;
+  const activeConfigs=fleetConfig.filter(cfg=>role==='agv'?cfg.id===ownVehicle:!ebd||(ebdIds.size?ebdIds.has(cfg.id):cfg.id==='CT-SIM-01'));
+  const totalCars=activeConfigs.length;
+  const count=cars.filter(v=>v.online&&activeConfigs.some(cfg=>cfg.id===v.vehicle_id)).length;
+  const running=cars.filter(v=>v.online&&v.active&&activeConfigs.some(cfg=>cfg.id===v.vehicle_id)).length;
+  $('fleet-summary').textContent=`${count}/${totalCars} 台連線 · ${running} 台執行中`+(ebd?'（EBD 模擬）':'');
+  light('agv-light',count===totalCars,`AGV ${count}/${totalCars} 台連線`);
   const focus=document.activeElement;
   const focusedCar=fleetCards.contains(focus)?focus.closest('[data-vehicle]')?.dataset.vehicle:null;
   const focusedAction=focusedCar?focus.dataset.fleetAction:null;
   const nextCards=document.createDocumentFragment();
   if (role==='rcs') {
     $('fleet-dispatch-summary').textContent=s.rcs
-      ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'
+      ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'+(ebd?'（EBD 模擬）':'')
       : '等待 RCS 回應';
     for (const button of document.querySelectorAll('[data-fleet-track]')) {
-      button.disabled=!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
+      button.disabled=ebd||!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
     }
   }
-  fleetConfig.filter(cfg=>role!=='agv'||cfg.id===ownVehicle).forEach((cfg,index)=>{
+  fleetConfig.forEach(cfg=>{
+    if(!activeConfigs.includes(cfg)){
+      const stale=$('car-'+cfg.id);if(stale)stale.hidden=true;
+      const staleRoute=$('route-'+cfg.id);if(staleRoute)staleRoute.setAttribute('d','');
+    }
+  });
+  activeConfigs.forEach((cfg,index)=>{
     const v=cars.find(v=>v.vehicle_id===cfg.id)||{vehicle_id:cfg.id,online:false};
     const card=document.createElement('article');card.className='fleet-card'+(observed===cfg.id?' selected':'');card.dataset.vehicle=cfg.id;
     const head=document.createElement('div');head.className='fleet-card-head';
@@ -120,12 +132,12 @@ function renderFleet(s){
     const context=role==='agv'?null:fleetTaskContext(v,tasks);
     const phase=document.createElement('p');
     phase.textContent=v.execution_fault ? v.execution_fault.phase : v.online
-      ? (v.paused?'已暫停 · ':'')+(context?.historical?'最近紀錄 · ':'')+(context?.phase||v.phase)
+      ? (v.paused?'已暫停 · ':'')+(context?.historical?'最近紀錄 · ':'')+(context?.phase||v.phase||'待命')
       : '車端未連線，RCS 不會派單';
     const task=document.createElement('div');
     task.className='sub';
     task.textContent=v.active
-      ? `${taskKindLabel(v.active.kind,context?.jobId,v.active.charge_move)} · ${v.active.task_id} ｜ ${names[v.active.from]} → ${names[v.active.to]}`
+      ? `${taskKindLabel(v.active.kind,context?.jobId,v.active.charge_move)} · ${v.active.task_id} ｜ ${names[v.active.from]||v.active.from} → ${names[v.active.to]||v.active.to}`
       : '目前沒有執行中的車端任務';
     const progress=document.createElement('div');progress.className='bar';const fill=document.createElement('div');fill.style.width=(v.progress||0)+'%';fill.style.background=cfg.color;progress.append(fill);
     const link=document.createElement('a');link.href=workbenchUrls[cfg.port];link.dataset.fleetAction='vehicle';link.textContent='開啟此車操作頁 ↗';
@@ -197,10 +209,40 @@ function renderFleet(s){
     }
     nextCards.append(card);
     let marker=$('car-'+cfg.id);if(!marker){marker=document.createElement('div');marker.id='car-'+cfg.id;marker.className='car fleet-car';marker.textContent='CT-0'+(index+1);marker.style.background=cfg.color;$('fleet-markers').append(marker);}
-    marker.hidden=!v.online;marker.style.left=`clamp(27px,${v.x||0}%,calc(100% - 27px))`;marker.style.top=`clamp(20px,${v.y||0}%,calc(100% - 20px))`;marker.style.transform='translate(-50%,-50%)';marker.classList.toggle('loaded',v.phase==='搬運至目的地'||v.phase==='放料中（模擬）');marker.classList.toggle('observed',observed===cfg.id);
+    const [mx,my]=(v.online&&Number.isFinite(v.x)&&Number.isFinite(v.y))?scenePoint(graph,v.x,v.y):[0,0];
+    marker.hidden=!v.online;marker.style.left=`clamp(27px,${mx}%,calc(100% - 27px))`;marker.style.top=`clamp(20px,${my}%,calc(100% - 20px))`;marker.style.transform='translate(-50%,-50%)';marker.classList.toggle('loaded',v.phase==='搬運至目的地'||v.phase==='放料中（模擬）');marker.classList.toggle('observed',observed===cfg.id);
     let route=$('route-'+cfg.id);if(!route){route=document.createElementNS('http://www.w3.org/2000/svg','path');route.id='route-'+cfg.id;route.classList.add('route','fleet-route');route.style.stroke=cfg.color;$('fleet-svg').append(route);}
-    if(v.active){const a=coordinates[v.active.from],b=coordinates[v.active.to];route.setAttribute('d',`M${a[0]} ${a[1]} L${b[0]} ${b[1]}`);}else route.setAttribute('d','');
+    if(v.active){
+      const pathNodes=v.route_path?.length>=2&&graph?v.route_path.map(id=>{const n=graph.nodes.find(x=>x.id===id);return n?scenePoint(graph,n.x,n.y):null;}).filter(Boolean):null;
+      if(pathNodes&&pathNodes.length>=2){route.setAttribute('d',pathNodes.map((p,i)=>`${i?'L':'M'}${p[0]} ${p[1]}`).join(' '));}
+      else{const a=coordinates[v.active.from],b=coordinates[v.active.to];route.setAttribute('d',a&&b?`M${a[0]} ${a[1]} L${b[0]} ${b[1]}`:'');}
+    }else route.setAttribute('d','');
   });
+  if(ebd){
+    const vehSelect=$('requested-vehicle');
+    const availableIds=activeConfigs.map(c=>c.id);
+    for(const opt of vehSelect.options){
+      const ok=availableIds.includes(opt.value);
+      opt.disabled=!ok;opt.hidden=!ok;
+    }
+    if(!availableIds.includes(vehSelect.value))vehSelect.value=availableIds[0]||'CT-SIM-01';
+    const selectedId=vehSelect.value||'CT-SIM-01';
+    const car=cars.find(v=>v.vehicle_id===selectedId);
+    const syncKey=selectedId+':'+(car?.current_node||'');
+    if(car?.online&&car.current_node&&syncKey!==lastEbdSyncKey){
+      lastEbdSyncKey=syncKey;
+      if([...$('from').options].some(o=>o.value===car.current_node)){
+        $('from').value=car.current_node;
+        if($('to').value===car.current_node){
+          const other=[...$('to').options].find(o=>o.value!==car.current_node);
+          if(other)$('to').value=other.value;
+        }
+      }
+    }
+  }else{
+    lastEbdSyncKey='';
+    for(const opt of $('requested-vehicle').options){opt.disabled=false;opt.hidden=false;}
+  }
   fleetCards.replaceChildren(nextCards);
   if (focusedAction) {
     (fleetCards.querySelector(`[data-vehicle="${focusedCar}"] [data-fleet-action="${focusedAction}"]`)
@@ -356,7 +398,7 @@ function render(s){
   light('rcs-light',!!r,role==='agv'?'本車獨立操作頁':r?'RCS 已連線':'RCS 未連線');const warnings=[];
   if(s.rcs_error)warnings.push('RCS 未連線：'+s.rcs_error);if(r?.storage_error)warnings.push('任務儲存異常：'+r.storage_error);
   (s.vehicles||[]).forEach(v=>{if(!v.online)warnings.push(v.vehicle_id+' 離線：'+v.error);if(v.callback_error)warnings.push(v.vehicle_id+' 回報待補送：'+v.callback_error);});
-  $('global-error').hidden=!warnings.length;$('global-error').textContent=warnings.join('；');renderFleet(s);renderStations(s);renderConsole(s);renderRoads(s);renderFactoryIso(s);
+  $('global-error').hidden=!warnings.length;$('global-error').textContent=warnings.join('；');renderRoads(s);renderFleet(s);renderStations(s);renderConsole(s);renderFactoryIso(s);
   if(r){$('dispatch-mode').textContent=r.auto_dispatch?'自動派車已開啟':'自動派車已暫停';$('dispatch-toggle').textContent=r.auto_dispatch?'暫停新任務派發':'開啟自動派車';}
   const tasks=r?.tasks||[];$('tasks').replaceChildren();
   [...tasks].reverse().slice(0,50).forEach(t=>{
@@ -371,11 +413,62 @@ function render(s){
   $('events').replaceChildren();(r?.events||[]).slice(0,50).forEach(e=>{const row=document.createElement('div');row.className='event';const text=document.createElement('b');text.textContent=e.message;const meta=document.createElement('small');meta.textContent=labTime(e.at)+' · '+e.task_id+(e.vehicle_id?' · '+e.vehicle_id:'');row.append(text,meta);$('events').append(row);});
   if(!r?.events?.length){const row=document.createElement('div');row.className='empty';row.textContent='等待第一張任務與車端回報。';$('events').append(row);}
 }
-async function pollOnce(){try{render(await api('/api/snapshot'));}catch(e){$('global-error').hidden=false;$('global-error').textContent='本頁服務連線失敗：'+e.message;renderFactoryIso(null);}}
-async function poll(){await pollOnce();setTimeout(poll,850);}
-function busyControls(value){busy=value;$('submit').disabled=value;$('demo-batch').disabled=value;}
-$('task-form').onsubmit=async e=>{e.preventDefault();if(busy)return;if($('from').value===$('to').value){message('請選擇不同的起點與終點。',true);return;}busyControls(true);if(!requestId)requestId=crypto.randomUUID();try{const workflow=$('task-kind').value==='WORKFLOW';const v=await api(workflow?'/api/jobs':'/api/tasks',{request_id:requestId,kind:workflow?undefined:'MOVE',from:$('from').value,to:$('to').value,requested_vehicle:$('requested-vehicle').value||null});const item=workflow?v.job:v.task;message((v.duplicate?'找到同一張：':workflow?'WCS 已建立整張作業：':'RCS 已建立移動任務：')+item.id);$('last-created').hidden=false;$('order-tracking').hidden=false;$('last-created').textContent='最近建立：'+item.id;if(workflow){setComposer(false);trackWorkflow(item.id);}else trackTask(item.id);requestId=null;}catch(e){message(e.message+'；可再次送出，同一請求不會重複建立。',true);}finally{busyControls(false);await pollOnce();}};
-for(const id of ['from','to','requested-vehicle'])$(id).onchange=()=>{requestId=null;};
+async function pollOnce(){try{render(await api('/api/snapshot'));}catch(e){$('global-error').hidden=false;$('global-error').textContent='本頁服務連線失敗：'+e.message;showFactoryMapVersion(null);renderFactoryIso(null);}}
+async function poll(){
+  await pollOnce();
+  const fast=snapshot?.vehicles?.some(v=>v.mode==='EBD_SIMULATION'&&v.status==='MOVING');
+  setTimeout(poll,fast?250:850);
+}
+function busyControls(value){busy=value;$('submit').disabled=value;$('demo-batch').disabled=value;const r=$('ebd-reset');if(r)r.disabled=value;}
+$('task-form').onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  const ebd=isEbdMap();
+  if(!ebd&&$('from').value===$('to').value){message('請選擇不同的起點與終點。',true);return;}
+  if(ebd&&!$('to').value){message('請選擇目的地站點。',true);return;}
+  busyControls(true);if(!requestId)requestId=crypto.randomUUID();
+  try{
+    if(ebd){
+      const graph=snapshot.rcs.roads.graph;
+      const vid=$('requested-vehicle').value||'CT-SIM-01';
+      const v=role==='rcs'
+        ? await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'move',request_id:requestId,target:$('to').value})
+        : await api('/api/maps/move',{version:graph.version_id,vehicle_id:vid,request_id:requestId,from:$('from').value,to:$('to').value});
+      const routeText=v.simulation?.path?.join(' → ')||'';
+      message('已派發 '+vid+' 前往 '+(names[$('to').value]||$('to').value)+(routeText?'（'+routeText+'）':''));
+      $('last-created').hidden=false;$('last-created').textContent='EBD 模擬移動（'+vid+'）：'+(v.simulation?.id||requestId);
+      $('order-tracking').hidden=true;
+      setComposer(false);
+      requestId=null;
+    }else{
+      const workflow=$('task-kind').value==='WORKFLOW';
+      const v=await api(workflow?'/api/jobs':'/api/tasks',{request_id:requestId,kind:workflow?undefined:'MOVE',from:$('from').value,to:$('to').value,requested_vehicle:$('requested-vehicle').value||null});
+      const item=workflow?v.job:v.task;
+      message((v.duplicate?'找到同一張：':workflow?'WCS 已建立整張作業：':'RCS 已建立移動任務：')+item.id);
+      $('last-created').hidden=false;$('order-tracking').hidden=false;$('last-created').textContent='最近建立：'+item.id;
+      if(workflow){setComposer(false);trackWorkflow(item.id);}else trackTask(item.id);
+      requestId=null;
+    }
+  }catch(e){message(e.message+(ebd?'':'；可再次送出，同一請求不會重複建立。'),true);}
+  finally{busyControls(false);await pollOnce();}
+};
+const ebdResetBtn=$('ebd-reset');
+if(ebdResetBtn){
+  ebdResetBtn.onclick=async()=>{
+    if(busy||!isEbdMap())return;
+    const graph=snapshot.rcs.roads.graph;
+    const vid=$('requested-vehicle').value||'CT-SIM-01';
+    busyControls(true);
+    try{
+      await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'reset',request_id:crypto.randomUUID()});
+      message(vid+' 已回到模擬起點。');
+    }catch(e){message(e.message,true);}
+    finally{busyControls(false);await pollOnce();}
+  };
+}
+for(const id of ['from','to','requested-vehicle'])$(id).onchange=()=>{
+  requestId=null;
+  if(id==='requested-vehicle'&&isEbdMap()){lastEbdSyncKey='';if(snapshot)renderFleet(snapshot);}
+};
 $('demo-batch').onclick=async()=>{if(busy)return;busyControls(true);let count=0;try{for(const [from,to] of [['A','B'],['B','WIP'],['C','A'],['HOME','C']]){await api('/api/tasks',{request_id:crypto.randomUUID(),from,to});count++;}message('已建立 4 張測試任務。最多三車併行；點位被占用或預留時會等待，請查看點位區。');}catch(e){message('已建立 '+count+' 張；後續失敗：'+e.message,true);}finally{busyControls(false);await pollOnce();}};
 $('dispatch-toggle').onclick=async()=>{try{await api('/api/dispatch',{enabled:!snapshot?.rcs?.auto_dispatch});message('派車設定已更新。');}catch(e){message(e.message,true);}await pollOnce();};
 $('pause-toggle').onclick=async()=>{const own=snapshot?.vehicles?.find(v=>v.vehicle_id===ownVehicle);try{await api('/api/control',{paused:!own?.paused});message(ownVehicle+' 的暫停設定已更新。');}catch(e){message(e.message,true);}await pollOnce();};
@@ -383,7 +476,30 @@ $('vehicle-cancel').onclick=async()=>{const id=snapshot?.vehicles?.find(v=>v.veh
 if(role==='agv') [...$('observe-vehicle').options].forEach(o=>{if(o.value!==ownVehicle)o.remove();});
 $('observe-vehicle').onchange=()=>observe($('observe-vehicle').value);poll();
 
-function updateTaskKind(){const move=$('task-kind').value==='MOVE';$('submit').textContent=move?'建立移動任務 →':'建立搬運作業 →';for(const id of ['from','to']){for(const option of $(id).options){option.disabled=!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);option.hidden=option.disabled;}if($(id).selectedOptions[0]?.disabled)$(id).value=id==='from'?'A':'B';}document.querySelector('label[for=from]').textContent=move?'移動起點':'取料站點';document.querySelector('label[for=to]').textContent=move?'移動終點':'送達站點';$('task-kind-help').textContent=move?'只移動，不取料或放料。車不在起點時會先前往起點，再移到終點；仍須等候道路與點位許可。':'WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。';};
+function updateTaskKind(){
+  const ebd=isEbdMap();
+  const workflowOpt=$('task-kind').querySelector('option[value="WORKFLOW"]');
+  if(workflowOpt){workflowOpt.disabled=ebd;workflowOpt.hidden=ebd;}
+  if(ebd)$('task-kind').value='MOVE';
+  const move=$('task-kind').value==='MOVE';
+  $('submit').textContent=ebd?'派車移動（EBD） →':move?'建立移動任務 →':'建立搬運作業 →';
+  for(const id of ['from','to']){
+    for(const option of $(id).options){
+      option.disabled=!ebd&&!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);
+      option.hidden=option.disabled;
+    }
+    if($(id).selectedOptions[0]?.disabled)$(id).value=ebd?($(id).options[0]?.value||''):(id==='from'?'A':'B');
+  }
+  $('requested-vehicle').disabled=false;
+  $('demo-batch').hidden=ebd;
+  if($('ebd-reset'))$('ebd-reset').hidden=!(ebd&&role==='rcs');
+  document.querySelector('label[for=from]').textContent=ebd?'目前起點（EBD 站點）':move?'移動起點':'取料站點';
+  document.querySelector('label[for=to]').textContent=ebd?'目的地站點（EBD）':move?'移動終點':'送達站點';
+  $('task-kind-help').textContent=ebd
+    ?'EBD 模擬模式：可選擇已配置起始點的 AGV 沿匯入路網執行點到點移動（支援 2D 與 3D 檢視）。切回預設地圖可恢復三車搬運。'
+    :move?'只移動，不取料或放料。車不在起點時會先前往起點，再移到終點；仍須等候道路與點位許可。'
+    :'WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。';
+};
 
 $('task-kind').onchange=updateTaskKind;updateTaskKind();
 

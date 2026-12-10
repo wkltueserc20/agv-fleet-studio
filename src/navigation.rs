@@ -90,7 +90,17 @@ pub fn length(a: &str, b: &str) -> f64 {
     let b = xy(b).unwrap();
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
+#[cfg(test)]
 pub fn shortest(start: &str, end: &str, blocked: &[String]) -> Option<Vec<String>> {
+    shortest_with(start, end, blocked, legal)
+}
+
+fn shortest_with(
+    start: &str,
+    end: &str,
+    blocked: &[String],
+    permits: impl Fn(&str, &str) -> bool,
+) -> Option<Vec<String>> {
     let nodes: Vec<&str> = NODES.iter().chain(JUNCTIONS.iter()).map(|n| n.0).collect();
     let (Some(si), Some(ei)) = (
         nodes.iter().position(|n| *n == start),
@@ -115,7 +125,7 @@ pub fn shortest(start: &str, end: &str, blocked: &[String]) -> Option<Vec<String
         used[u] = true;
         for v in 0..nodes.len() {
             if !used[v]
-                && legal(nodes[u], nodes[v])
+                && permits(nodes[u], nodes[v])
                 && (v == ei || v == si || !blocked.iter().any(|n| n == nodes[v]))
             {
                 let cost = d[u] + length(nodes[u], nodes[v]);
@@ -203,8 +213,8 @@ impl RoadState {
             })
             .collect()
     }
-    pub fn view(&self) -> Value {
-        json!({"graph":graph(),"reservations":self.leases,"reserved_edges":self.leases.iter().flat_map(|l|l.edges()).collect::<Vec<_>>()})
+    pub fn view(&self, graph: Value) -> Value {
+        json!({"graph":graph,"reservations":self.leases,"reserved_edges":self.leases.iter().flat_map(|l|l.edges()).collect::<Vec<_>>()})
     }
 }
 
@@ -340,7 +350,12 @@ pub fn route_for_vehicle(s: &RcsState, start: &str, target: &str, vehicle_id: &s
         .flatten()
         .map(str::to_owned)
         .collect();
-    shortest(start, target, &blocked)
+    shortest_with(start, target, &blocked, |a, b| {
+        s.maps.directions().map_or_else(
+            || legal(a, b),
+            |directions| legal(a, b) && directions.contains(&(a.into(), b.into())),
+        )
+    })
 }
 
 pub fn reserve(

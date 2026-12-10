@@ -81,7 +81,7 @@ export async function createEq001Viewer(){
     const anchorX=width/2,anchorY=preview?205:97;
     const frame=render({
       width,height,resolution:preview?2:3,originX:anchorX,originY:anchorY,
-      scale:preview?63:30,centerY:0,yaw,pose:'stowed',platform:false,
+      scale:preview?63:30,centerY:0,yaw:-yaw,pose:'stowed',platform:false,
     });
     // Copy immediately while the WebGL frame is still available.
     const canvas=document.createElement('canvas');

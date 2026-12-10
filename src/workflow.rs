@@ -66,6 +66,7 @@ pub fn vehicle_lock(s: &Shared<RcsState>, r: &Request, release: bool) -> Respons
     };
     let fleet = fleet_states();
     let mut state = s.lock().unwrap();
+    if !release && state.maps.ebd_id().is_some() {return error(409,"EBD 單車模式暫停 WCS 車輛鎖定。");}
     if state.storage_error.is_some() { return error(503, "RCS 儲存異常"); }
     if release {
         let Some(lock) = state.job_locks.iter().find(|l| l.job_id == job).cloned() else {
@@ -420,6 +421,7 @@ fn jobs_handler(r: &Request) -> Response {
         let s=shared.lock().unwrap();return ok(json!({"role":"wcs","jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
     }
     if r.method=="POST" && r.path=="/api/jobs" {
+        if operating_ebd().is_some() {return error(409,"EBD 單車模式支援點到點模擬，搬運作業目前暫停接單。");}
         #[derive(Deserialize)] struct NewJob {request_id:String,from:String,to:String,#[serde(default)]requested_vehicle:Option<String>}
         let n:NewJob=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if n.request_id.is_empty()||n.request_id.len()>100||n.from==n.to||!equipment_station(&n.from)||!equipment_station(&n.to)

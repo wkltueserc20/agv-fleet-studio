@@ -25,6 +25,7 @@
 
 
 <!-- CURRENT-ARCHITECTURE -->
+<section class="panel notes-section" id="notes-map-management"><div class="panel-head"><div><h2>RCS 地圖版本與派車啟用</h2><p>保存、比較及切換 RCS 使用的路網。</p></div><span class="notes-state partial">本機模擬</span></div><div class="panel-body"><p><a href="http://127.0.0.1:8211/map-management">開啟地圖管理</a>。版本保存點位座標和通行方向，並列出與派車版本的差異。從目前派車路網可建立道路封閉版本，原版本保留供切回。</p><p>啟用前需先暫停新派車，確認車全數在線停妥，且沒有未結任務、路權、作業或充電保留。相容的原模擬路網可切換；EBD 單車版本須有 AGV01 起始點與取放料站，並由 AGV01 確認收到路網。啟用後 RCS 與外部介接入口讀取同一版本。EBD 草稿可匯入、試算及設定站點與 Tag 的對照。可指定取放料、充電、待命、避讓、空閒停車和三台模擬車的起始點。設定按地圖版本保存，需核對現場 Tag；EBD 模式使用 <code>POST /api/maps/move</code> 執行單車點到點模擬。切回原地圖可使用原 WCS／ECS 搬運流程；真車與設備仍待整合。</p></div></section>
 <section class="panel notes-section" id="notes-done"><div class="panel-head"><div><h2>目前已完成的功能</h2><p>2026-11-03 同步盤點：以下為本機模擬功能，與下方尚未實作的待辦分開。</p></div><span class="notes-state implemented">已實作並測試</span></div><div class="table-wrap"><table class="notes-table"><thead><tr><th>功能</th><th>目前可做什麼</th><th>使用入口／限制</th></tr></thead><tbody>
 <tr><th>整張作業取消</th><td>WCS 協調 RCS／ECS 停止並核對結果；不直接釋放未確認資源。</td><td>外部介接入口／WCS 可提出取消。</td></tr>
 <tr><th>取消後人工結案</th><td>記錄處理人、貨物處理與模擬復歸位置，核對後解除原作業保留。</td><td>內部 WCS；結束舊作業，不接續原流程。</td></tr>

@@ -141,11 +141,18 @@ const factoryModels=(()=>{
     for(const y of [-42,34])box(g,xf,65,y,11,7,7,5,cyan);
     tower(g,xf,-11,34,200,208.3);
   }
+  function rollerFallback(g,xf){
+    // AGV-003 (Roller R1) fallback envelope 104.6 x 104.6 x 182.4 cm before GLB finishes loading.
+    drawPrism(g,xf,rrPlan(-52,-52,52,52,7),6,36,steel,{lw:.8});
+    box(g,xf,-48,-48,42,96,96,120,ivory,{py:consoleFace});
+    box(g,xf,-42,-36,68,84,72,22,dark);
+    tower(g,xf,-36,36,162,182);
+  }
   const catalog={
     agv:{id:'EQ-001',name:'貨叉式 AGV',dimensions:'長 1.476 m × 寬 1.076 m × 高 2.085 m',
       draw:agv,label:66,detail:'貨叉伸出與頂升載框為展示姿態。示意伸叉每節 0.59 m，示意升降 1.20 m。'},
     roller:{id:'EQ-002',name:'滾筒式 AGV',dimensions:'長 1.046 m × 寬 1.046 m × 高 1.824 m（模型外廓）',
-      viewer:'/assets/eq002/viewer.mjs',usage:'模型庫展示',
+      draw:rollerFallback,label:62,viewer:'/assets/eq002/viewer.mjs',usage:'模型庫展示與 CT-SIM-02',
       detail:'AGV Roller R1。本機預覽可操作移動、門板、滾輪、載具與警示燈。'},
     ovenAgv:{id:'EQ-003',name:'烤箱取放料 AGV',dimensions:'長 1.385 m × 寬 1.076 m × 高 2.272 m（模型外廓）',
       viewer:'/assets/eq003/viewer.mjs',usage:'模型庫展示與雙烤箱模擬',
@@ -162,7 +169,7 @@ const factoryModels=(()=>{
       detail:'共用模型主庫 R2；此為 36 槽鋁框，不更換既有模擬載具。'},
   };
   const cache=new Map();
-  let agvViewer=null,agvLoading=null;
+  let agvViewer=null,agvLoading=null,rollerViewer=null,rollerLoading=null;
   function loadAgv(){
     if(!agvLoading){
       agvLoading=import('/assets/eq001/viewer.mjs')
@@ -172,8 +179,18 @@ const factoryModels=(()=>{
     }
     return agvLoading;
   }
+  function loadRoller(){
+    if(!rollerLoading){
+      rollerLoading=import('/assets/eq002/viewer.mjs')
+        .then(module=>module.createViewer())
+        .then(viewer=>{rollerViewer=viewer;return true;})
+        .catch(error=>{console.warn('EQ-002 GLB:',error);return false;});
+    }
+    return rollerLoading;
+  }
   function sprite(kind,yaw=0,preview=false){
     if(kind==='agv'&&agvViewer)return agvViewer.sprite(yaw,preview);
+    if(kind==='roller'&&rollerViewer)return rollerViewer.sprite(yaw,preview);
     const key=[kind,yaw,preview].join(':');
     if(cache.has(key))return cache.get(key);
     const width=preview?320:150,height=preview?250:126;
@@ -215,5 +232,5 @@ const factoryModels=(()=>{
     const offset=extended?[-Math.cos(rotation)*35,-Math.sin(rotation)*35]:[0,0];
     catalog[kind].draw(g,new Xf(...offset,0,rotation),{pose});
   }
-  return {catalog,sprite,drawPreview,loadAgv};
+  return {catalog,sprite,drawPreview,loadAgv,loadRoller};
 })();

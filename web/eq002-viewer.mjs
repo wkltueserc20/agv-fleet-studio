@@ -172,5 +172,37 @@ export async function createViewer(){
     ctx.drawImage(frame,0,0);
   }
 
-  return {drawPreview,command,update,isAnimating,get status(){return status;}};
+  const sprites=new Map();
+  function sprite(yaw=0,preview=false){
+    const key=[yaw,preview].join(':');
+    if(sprites.has(key))return sprites.get(key);
+    const width=preview?320:150,height=preview?250:126;
+    const anchorX=width/2,anchorY=preview?205:97;
+    const scale=preview?63:30;
+    const prevFloor=floor.visible;
+    floor.visible=preview;
+    camera.position.set(4.5,3.65,4.5);
+    camera.lookAt(0,0,0);
+    camera.left=-anchorX/scale;
+    camera.right=(width-anchorX)/scale;
+    camera.top=anchorY/scale;
+    camera.bottom=(anchorY-height)/scale;
+    camera.updateProjectionMatrix();
+    stage.rotation.y=-yaw;
+    renderer.setPixelRatio(preview?2:3);
+    renderer.setSize(width,height,false);
+    renderer.render(scene,camera);
+    const canvas=document.createElement('canvas');
+    canvas.width=renderer.domElement.width;
+    canvas.height=renderer.domElement.height;
+    canvas.getContext('2d').drawImage(renderer.domElement,0,0);
+    floor.visible=prevFloor;
+    camera.position.set(4.5,4.2,4.5);
+    camera.lookAt(0,.78,0);
+    const image={href:canvas.toDataURL('image/png'),width,height,anchorX,anchorY,source:'glb'};
+    sprites.set(key,image);
+    return image;
+  }
+
+  return {drawPreview,sprite,command,update,isAnimating,get status(){return status;}};
 }

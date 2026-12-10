@@ -11,6 +11,8 @@ mod heartbeat;
 mod readiness;
 mod vehicle_fault;
 mod navigation;
+mod map_preview;
+mod map_versions;
 mod traffic;
 mod yielding;
 mod workflow;
@@ -206,6 +208,8 @@ struct Event {
 #[derive(Serialize, Deserialize)]
 struct RcsState {
     #[serde(default)]
+    maps: map_versions::Maps,
+    #[serde(default)]
     charging: charging::Charging,
     #[serde(default)]
     job_cancellations: Vec<workflow::JobCancellation>,
@@ -228,6 +232,7 @@ struct RcsState {
 impl Default for RcsState {
     fn default() -> Self {
         Self {
+            maps: map_versions::Maps::default(),
             charging: charging::Charging::default(),
             job_cancellations: vec![],
             job_recoveries: vec![],
@@ -285,6 +290,7 @@ fn load() -> Result<RcsState, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => RcsState::default(),
         Err(e) => return Err(e.to_string()),
     };
+    s.maps.validate_active()?;
     for observation in &mut s.traffic.observations {
         observation["online"] = json!(false);
     }
@@ -469,7 +475,7 @@ fn record_trace(
     if !req.path.starts_with("/api/")
         || matches!(
             req.path.as_str(),
-            "/api/snapshot" | "/api/traces" | "/api/catalog" | "/api/dashboard" | "/api/workflow"
+            "/api/snapshot" | "/api/maps/simulation" | "/api/maps/operating" | "/api/traces" | "/api/catalog" | "/api/dashboard" | "/api/workflow"
         )
     {
         return;
@@ -659,7 +665,12 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
             }
         }
     }
-    if lengths > 1 || length > 32768 {
+    let max_len = if matches!(path.as_str(), "/api/maps/versions" | "/api/sim/ebd") {
+        1_048_576
+    } else {
+        32768
+    };
+    if lengths > 1 || length > max_len {
         return Err("Invalid payload size".into());
     }
     let source = head
@@ -740,33 +751,78 @@ fn proxy(port: u16, r: &Request) -> Response {
     }
 }
 
+fn proxy_raw(port: u16, path: &str, default_type: &'static str) -> Response {
+    let addr = deployment::connect(port);
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+        return error(502, "無法連線到 RCS 讀取 3D 模型資產。");
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    if write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\nConnection: close\r\n\r\n",
+        ROLE.get().map(String::as_str).unwrap_or("central")
+    )
+    .is_err()
+    {
+        return error(502, "無法向 RCS 請求 3D 模型資產。");
+    }
+    let mut bytes = Vec::new();
+    if std::io::Read::by_ref(&mut s)
+        .take(8_000_000)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return error(502, "讀取 RCS 3D 模型資產失敗。");
+    }
+    let Some(i) = bytes.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return error(502, "RCS 3D 模型回應格式無效。");
+    };
+    let head = String::from_utf8_lossy(&bytes[..i]);
+    let code = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(500);
+    let content_type = if code == 200 {
+        default_type
+    } else {
+        "application/json; charset=utf-8"
+    };
+    Response {
+        code,
+        content_type,
+        body: bytes[i + 4..].to_vec(),
+    }
+}
+
 fn rcs_state_json(state: &Shared<RcsState>) -> Value {
     let s = state.lock().unwrap();
-    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":s.roads.view(),"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
+    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":s.roads.view(s.maps.graph()),"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
 }
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
+    if role == "rcs" && r.method == "GET" {
+        if let Some(response) = map_preview::get(&r.path) {
+            return Some(response);
+        }
+    }
     if r.method == "GET" {
-        if role == "rcs" {
-            if r.path == "/assets/shared-library/uph-r3.mjs" {
-                let db = db_path();
-                if let Some(root) = db.parent() {
-                    if let Ok(body) = std::fs::read(root.join("shared-models").join("r3").join("uph-library-previews.mjs")) {
-                        return Some(Response { code: 200, body, content_type: "text/javascript; charset=utf-8" });
-                    }
-                }
-                return Some(error(404, "Private shared model previews are not installed."));
+        let shared_asset = match r.path.as_str() {
+            "/assets/shared-library/uph-r3.mjs" => Some((("r3", "uph-library-previews.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq010/viewer.mjs" => Some((("eq010", "viewer.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq010/frame-mesh.mjs" => Some((("eq010", "frame-mesh.mjs"), "text/javascript; charset=utf-8")),
+            "/assets/eq010/Aluminum_Frame_36_Dark_Gray.glb" => Some((("eq010", "Aluminum_Frame_36_Dark_Gray.glb"), "model/gltf-binary")),
+            _ => None,
+        };
+        if let Some(((folder, name), mime)) = shared_asset {
+            if role == "central" {
+                return Some(proxy_raw(RCS, &r.path, mime));
             }
-            let local = match r.path.as_str() {
-                "/assets/eq010/viewer.mjs" => Some(("viewer.mjs", "text/javascript; charset=utf-8")),
-                "/assets/eq010/frame-mesh.mjs" => Some(("frame-mesh.mjs", "text/javascript; charset=utf-8")),
-                "/assets/eq010/Aluminum_Frame_36_Dark_Gray.glb" => Some(("Aluminum_Frame_36_Dark_Gray.glb", "model/gltf-binary")),
-                _ => None,
-            };
-            if let Some((name, mime)) = local {
+            if role == "rcs" {
                 let db = db_path();
                 if let Some(root) = db.parent() {
-                    if let Ok(body) = std::fs::read(root.join("shared-models").join("eq010").join(name)) {
+                    if let Ok(body) = std::fs::read(root.join("shared-models").join(folder).join(name)) {
                         return Some(Response { code: 200, body, content_type: mime });
                     }
                 }
@@ -805,7 +861,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         }
     }
     if r.method == "GET" && r.path == "/api/map" {
-        return Some(ok(navigation::graph()));
+        return Some(ok(state.map_or_else(navigation::graph, |s| s.lock().unwrap().maps.graph())));
     }
     if r.method == "GET" && r.path == "/api/catalog" {
         return Some(ok(catalog::catalog()));
@@ -868,7 +924,10 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         }
         let rcs = rcs_state_json(state.expect("RCS snapshot requires local state"));
         // UI refreshes read the observations maintained by the dispatch loop.
-        let vehicles = fleet_health::view(&state.unwrap().lock().unwrap());
+        let vehicles = {
+            let state = state.unwrap().lock().unwrap();
+            map_versions::ebd_sim::fleet(&state).unwrap_or_else(|| fleet_health::view(&state))
+        };
         let current_id = if role == "agv" {
             vehicle_id()
         } else {
@@ -920,11 +979,20 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
     if let Some(r) = common("rcs", r, Some(s)) {
         return r;
     }
+    if r.method == "POST" && matches!(r.path.as_str(),
+        "/api/sim/reconnect" | "/api/entry" | "/api/roads/recover" | "/api/sim/park" | "/api/sim/blocking-demo")
+        && s.lock().unwrap().maps.ebd_id().is_some()
+    {
+        return error(409, "此操作適用於原模擬地圖。EBD 單車請使用即時調度頁的操作。");
+    }
     match (r.method.as_str(), r.path.as_str()) {
         ("GET", "/api/state") => {
             ok(rcs_state_json(s))
         }
         ("GET", "/api/vehicles") => {
+            if let Some(fleet) = map_versions::ebd_sim::fleet(&s.lock().unwrap()) {
+                return ok(json!({"vehicles":fleet}));
+            }
             let mut fleet=fleet_states();
             let state=s.lock().unwrap();
             for car in &mut fleet {
@@ -936,6 +1004,9 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             }
             ok(json!({"vehicles":fleet}))
         }
+        ("POST", "/api/maps/move") => map_versions::ebd_sim::external_move(s, r),
+        ("GET" | "POST", "/api/maps/simulation") => map_versions::ebd_sim::rcs(s, r),
+        (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations") => map_versions::handle(s, r),
         ("POST", "/api/sim/reconnect") => fleet_health::confirm(s,r),
         ("POST", "/api/job-lock") => workflow::vehicle_lock(s,r,false),
         ("POST", "/api/job-unlock") => workflow::vehicle_lock(s,r,true),
@@ -970,6 +1041,9 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 return error(400, "請填有效請求編號，並選擇不同的起點與終點。");
             }
             let mut s = s.lock().unwrap();
+            if s.maps.ebd_id().is_some() {
+                return error(409, "EBD 單車模擬請使用 /api/maps/move 下點到點任務。");
+            }
             if n.allow_loaded && n.job_id.is_none() {
                 return error(403,"僅限 WCS 已鎖定原車的載貨子任務");
             }
@@ -1169,6 +1243,7 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
         return r;
     }
     match (r.method.as_str(), r.path.as_str()) {
+        ("GET" | "POST", "/api/sim/ebd") => map_versions::ebd_sim::vehicle(r),
         ("GET", "/api/state") => ok(vehicle_json(&s.lock().unwrap())),
         ("POST", "/api/sim/fault") => vehicle_fault::simulate(s, r),
         ("POST", "/api/sim/readiness") => readiness::simulate(s,r),
@@ -1329,7 +1404,18 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
         _ => error(404, "找不到 API"),
     }
 }
+fn operating_ebd() -> Option<u64> {
+    let status = http(RCS, "GET", "/api/maps/operating", Value::Null).ok()?;
+    (status["ebd"] == true).then(|| status["active"].as_u64()).flatten()
+}
+
 fn integration_handler(r: &Request) -> Response {
+    if r.method == "GET" && matches!(r.path.as_str(), "/api/map" | "/api/maps/operating" | "/api/maps/active-stations"
+        | "/api/maps/simulation" | "/api/maps/ebd-preview")
+        || r.method == "POST" && r.path == "/api/maps/move"
+    {
+        return proxy(RCS, r);
+    }
     if let Some(result)=protocol::integration(r) {return result;}
     if let Some(r) = common("central", r, None) {
         return r;
@@ -1355,11 +1441,20 @@ fn dispatch_loop(s: Shared<RcsState>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(500));
         let fleet = fleet_states();
-        let check_general={charging::needs_demand_check(&s.lock().unwrap(),&fleet)};
+        let check_general={let state=s.lock().unwrap(); state.maps.ebd_id().is_none() && charging::needs_demand_check(&state,&fleet)};
         let general=check_general&&charging::demand_clear();
+        let ebd_sync = {
+            let mut state = s.lock().unwrap();
+            fleet_health::observe(&mut state, &fleet);
+            state.maps.active_ebd_clone()
+        };
+        if let Some(version) = ebd_sync {
+            map_versions::ebd_sim::auto_sync_idle(&version);
+            continue;
+        }
         let starts={
             let mut state = s.lock().unwrap();
-            fleet_health::observe(&mut state,&fleet);
+            if state.maps.ebd_id().is_some() { continue; }
             navigation::release_arrived(&mut state);
             yielding::cancel_orphaned(&mut state);
             let completed: Vec<String> = state
@@ -1406,7 +1501,7 @@ fn dispatch_loop(s: Shared<RcsState>) {
         loop {
             let assignment = {
                 let mut state = s.lock().unwrap();
-                if !state.auto_dispatch || state.storage_error.is_some() {
+                if !state.auto_dispatch || state.storage_error.is_some() || state.maps.ebd_id().is_some() {
                     break;
                 }
                 available.retain(|v| {
@@ -1636,7 +1731,7 @@ fn serve(
                 Err(e) => error(400, e),
             };
             if r.content_type.starts_with("text/html")
-                && request.as_ref().is_ok_and(|req| matches!(req.path.as_str(), "/" | "/v1" | "/v1-review" | "/customer-api"))
+                && request.as_ref().is_ok_and(|req| matches!(req.path.as_str(), "/" | "/v1" | "/v1-review" | "/customer-api" | "/map-management"))
             {
                 r.body = deployment::page(&String::from_utf8_lossy(&r.body)).into_bytes();
             }

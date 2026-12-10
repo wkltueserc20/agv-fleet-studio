@@ -1,5 +1,6 @@
 let mapZoom=1,mapFitWidth=0,mapFitHeight=0;
 let factoryView='2d';
+let isoAngleDeg=0;
 // A host cookie shares this display preference across the workbench's local ports.
 const factoryViewCookie='agv_fleet_factory_view';
 function savedFactoryView(){
@@ -39,6 +40,28 @@ for(const view of ['2d','3d']){
 }
 if(role!=='agv')factoryToolbar.prepend(viewSwitch);
 
+const isoRotateBox=document.createElement('div');
+isoRotateBox.className='factory-zoom';
+isoRotateBox.id='iso-rotate-controls';
+isoRotateBox.hidden=true;
+const isoRotLeft=document.createElement('button');
+isoRotLeft.type='button';isoRotLeft.textContent='↺';isoRotLeft.title='向左旋轉 3D 視角 45°';isoRotLeft.setAttribute('aria-label','向左旋轉 3D 視角 45 度');
+const isoAngleLabel=document.createElement('button');
+isoAngleLabel.type='button';isoAngleLabel.id='iso-angle-label';isoAngleLabel.textContent='0°';isoAngleLabel.title='點擊回正 0° 視角';isoAngleLabel.setAttribute('aria-label','重設 3D 視角角度');
+const isoRotRight=document.createElement('button');
+isoRotRight.type='button';isoRotRight.textContent='↻';isoRotRight.title='向右旋轉 3D 視角 45°';isoRotRight.setAttribute('aria-label','向右旋轉 3D 視角 45 度');
+function rotateFactoryIso(delta){
+  isoAngleDeg=delta===null?0:(isoAngleDeg+delta+360)%360;
+  isoAngleLabel.textContent=isoAngleDeg+'°';
+  isoGraphKey='';
+  if(snapshot)renderFactoryIso(snapshot);
+}
+isoRotLeft.onclick=()=>rotateFactoryIso(-45);
+isoRotRight.onclick=()=>rotateFactoryIso(45);
+isoAngleLabel.onclick=()=>rotateFactoryIso(null);
+isoRotateBox.append(isoRotLeft,isoAngleLabel,isoRotRight);
+if(role!=='agv')viewSwitch.after(isoRotateBox);
+
 function activeFactoryMap(){return $(factoryView==='3d'?'factory-iso':'factory-map');}
 function setFactoryView(view){
   if(!view||view===factoryView)return;
@@ -47,6 +70,7 @@ function setFactoryView(view){
   $('factory-iso').hidden=view==='2d';
   isoNotice.hidden=view==='2d';
   isoModels.hidden=view==='2d';
+  isoRotateBox.hidden=view==='2d';
   for(const [key,button] of viewButtons)button.setAttribute('aria-pressed',String(key===view));
   $('map-focus').value='all';
   sizeFactoryMap(true);
@@ -55,9 +79,19 @@ function setFactoryView(view){
     renderFactoryIso(snapshot);
     factoryModels.loadAgv().then(loaded=>{
       if(!loaded)return;
-      for(const marker of isoVehicles.values())updateFactoryModel(marker.body,'agv',0,0,marker.yaw);
+      const scale=currentIsoModelScale();
+      for(const marker of isoVehicles.values()){
+        if(marker.kind==='agv')updateFactoryModel(marker.body,'agv',0,0,marker.yaw,scale);
+      }
       const thumbnail=isoModels.querySelector('[data-equipment-model="agv"]');
       if(thumbnail)thumbnail.src=factoryModels.sprite('agv',0,true).href;
+    });
+    factoryModels.loadRoller().then(loaded=>{
+      if(!loaded)return;
+      const scale=currentIsoModelScale();
+      for(const marker of isoVehicles.values()){
+        if(marker.kind==='roller')updateFactoryModel(marker.body,'roller',0,0,marker.yaw,scale);
+      }
     });
   }
 }
@@ -74,9 +108,97 @@ function expandFactory(open){document.body.classList.toggle('map-expanded',open)
 $('map-expand').onclick=()=>expandFactory(!document.body.classList.contains('map-expanded'));
 $('map-order').hidden=role==='agv';$('map-order').onclick=()=>{expandFactory(false);if(window.matchMedia('(max-width:760px)').matches)setComposer(true);else{$('from').focus();$('order-panel').scrollIntoView({block:'nearest'});}};
 $('map-zoom-in').onclick=()=>zoomFactory(1.25);$('map-zoom-out').onclick=()=>zoomFactory(.8);$('map-fit').onclick=()=>{$('map-focus').value='all';sizeFactoryMap(true);};
+let sceneGraphRef=null,sceneTransform=null;
+function getSceneTransform(graph){
+  if(!graph||graph.units!=='mm')return null;
+  if(sceneGraphRef===graph&&sceneTransform)return sceneTransform;
+  const xs=graph.nodes.map(n=>n.x).filter(Number.isFinite);
+  const ys=graph.nodes.map(n=>n.y).filter(Number.isFinite);
+  for(const eq of graph.equipment||[]){
+    if(Number.isFinite(eq.x)&&Number.isFinite(eq.w)){xs.push(eq.x,eq.x+eq.w);}
+    if(Number.isFinite(eq.y)&&Number.isFinite(eq.h)){ys.push(eq.y,eq.y+eq.h);}
+  }
+  if(!xs.length||!ys.length)return null;
+  const padMm=1800;
+  const minX=Math.min(...xs)-padMm,maxX=Math.max(...xs)+padMm;
+  const minY=Math.min(...ys)-padMm,maxY=Math.max(...ys)+padMm;
+  const span=Math.max(maxX-minX,maxY-minY,1);
+  const scale=86/span;
+  // SimuLab sprite camera (0.30 px/cm = 30 px/m); isometric scene is ~5.08 px per scene unit.
+  const pxPerMeter=1000*scale*5.08;
+  const modelScale=Math.max(0.28,Math.min(0.95,pxPerMeter/30));
+  sceneGraphRef=graph;
+  sceneTransform={cx:(minX+maxX)/2,cy:(minY+maxY)/2,scale,modelScale};
+  return sceneTransform;
+}
+function currentIsoModelScale(graph=snapshot?.rcs?.roads?.graph){
+  return getSceneTransform(graph)?.modelScale??1;
+}
+function scenePoint(graph,x,y){
+  const t=getSceneTransform(graph);
+  if(!t)return [x,y];
+  return [50+(x-t.cx)*t.scale,50-(y-t.cy)*t.scale];
+}
+function stationFrontVector(graph,node){
+  const byId=new Map(graph.nodes.map(n=>[n.id,n]));
+  const neighbors=[];
+  for(const e of graph.edges||[]){
+    if(e.to===node.id&&byId.has(e.from))neighbors.push({n:byId.get(e.from),incoming:true});
+    else if(e.from===node.id&&e.bidirectional&&byId.has(e.to))neighbors.push({n:byId.get(e.to),incoming:true});
+    else if(e.from===node.id&&byId.has(e.to))neighbors.push({n:byId.get(e.to),incoming:false});
+  }
+  if(!neighbors.length)return [0,1];
+  const dist=item=>Math.hypot(node.x-item.n.x,node.y-item.n.y);
+  const pool=neighbors.filter(item=>item.n.kind==='junction'&&item.incoming);
+  const chosen=(pool.length?pool:neighbors.filter(item=>item.n.kind==='junction').length?neighbors.filter(item=>item.n.kind==='junction'):neighbors)
+    .sort((a,b)=>dist(a)-dist(b))[0].n;
+  const dx=node.x-chosen.x,dy=node.y-chosen.y,len=Math.hypot(dx,dy);
+  if(len<1)return [0,1];
+  return [dx/len,dy/len];
+}
+function stationEquipmentPlacement(graph,node){
+  const [ux,uy]=stationFrontVector(graph,node);
+  const side=node.equipment_side||(node.category==='charging'?'right':'front');
+  const isCharger=node.model_id==='EQP-006'||(!node.model_id&&node.category==='charging');
+  if(side==='right'||side==='left'){
+    const px=side==='right'?uy:-uy,py=side==='right'?-ux:ux;
+    const offsetMm=isCharger?950:1400;
+    const horizontal=Math.abs(px)>=Math.abs(py);
+    const w=isCharger?(horizontal?550:650):(horizontal?1200:1800);
+    const h=isCharger?(horizontal?650:550):(horizontal?1800:1200);
+    return {x:node.x+px*offsetMm,y:node.y+py*offsetMm,w,h,ux,uy,px,py,side,matched:null};
+  }
+  const equipment=graph.equipment||[];
+  const byCode=node.code?equipment.find(eq=>eq.code&&eq.code.toLowerCase()===node.code.toLowerCase()):null;
+  if(byCode&&!node.equipment_side){
+    return {x:byCode.x+byCode.w/2,y:byCode.y+byCode.h/2,w:byCode.w,h:byCode.h,ux,uy,px:ux,py:uy,side:'front',matched:byCode};
+  }
+  const offsetMm=isCharger?1100:1550;
+  const depthMm=isCharger?550:1560;
+  const widthMm=isCharger?450:2280;
+  const horizontal=Math.abs(ux)>=Math.abs(uy);
+  return {
+    x:node.x+ux*offsetMm,
+    y:node.y+uy*offsetMm,
+    w:horizontal?depthMm:widthMm,
+    h:horizontal?widthMm:depthMm,
+    ux,uy,px:ux,py:uy,side:'front',matched:null
+  };
+}
 $('map-focus').onchange=()=>{
-  const regions={machine:[48,18],charging:[93,51],standby:[25,92],idle:[70,92]};
-  const point=regions[$('map-focus').value];
+  const graph=snapshot?.rcs?.roads?.graph;
+  let point;
+  if(graph?.units==='mm'){
+    const groups={machine:['machine','transfer'],charging:['charging'],standby:['standby','waypoint'],idle:['idle','yield','passing']};
+    const wanted=groups[$('map-focus').value];
+    if(wanted){
+      const hits=graph.nodes.filter(n=>n.kind==='station'&&wanted.includes(n.category)).map(n=>scenePoint(graph,n.x,n.y));
+      point=hits.length?[hits.reduce((a,p)=>a+p[0],0)/hits.length,hits.reduce((a,p)=>a+p[1],0)/hits.length]:[50,50];
+    }
+  }else{
+    const regions={machine:[48,18],charging:[93,51],standby:[25,92],idle:[70,92]};
+    point=regions[$('map-focus').value];
+  }
   if(!point){sizeFactoryMap(true);return;}
   mapZoom=1.65;
   sizeFactoryMap();
@@ -103,17 +225,96 @@ function endMapDrag(){mapDrag=null;$('map-viewport').classList.remove('dragging'
 $('map-viewport').addEventListener('pointerup',endMapDrag);$('map-viewport').addEventListener('pointercancel',endMapDrag);
 new ResizeObserver(()=>{if(mapZoom===1)sizeFactoryMap(true);}).observe($('map-viewport'));
 requestAnimationFrame(()=>sizeFactoryMap(true));
+function showFactoryMapVersion(graph){
+  const badge=$('factory-active-map');
+  if(!badge)return;
+  const ebdSuffix=graph?.units==='mm'?'（EBD 地圖）':'';
+  const text=graph&&Number.isInteger(graph.version_id)
+    ? '派車地圖 · 版本 '+graph.version_id+' · '+(graph.version_name||'未命名')+ebdSuffix
+    : badge.dataset.lastVersion
+      ? badge.dataset.lastVersion+'（RCS 離線，保留上次地圖）'
+      : '等待 RCS 派車地圖';
+  if(graph&&Number.isInteger(graph.version_id))badge.dataset.lastVersion=text;
+  if(badge.textContent!==text)badge.textContent=text;
+  const link=$('factory-map-manage-link');
+  if(link){
+    link.href=role==='rcs'?'/map-management#map-preview-title':workbenchUrls[8211]+'/map-management#map-preview-title';
+    link.textContent=graph?.units==='mm'?'地圖管理與版本切換 →':'預覽匯入地圖 →';
+  }
+}
 function buildFactoryStations(graph){
-  const map=$('factory-map');map.querySelectorAll('[data-node]').forEach(n=>n.remove());map.querySelectorAll('.junction-marker').forEach(n=>n.remove());
-  const categories={machine:'生產機台',warehouse:'倉儲',charging:'充電停靠',standby:'待命區',idle:'空閒停車區',passing:'避讓點'};
-  graph.nodes.filter(n=>n.kind==='station').forEach(n=>{
-    names[n.id]=n.label||names[n.id]||n.id;coordinates[n.id]=[n.x,n.y];
-    const card=document.createElement('div');card.className='station factory-station type-'+n.category+(n.x>90?' side-right':'');card.dataset.node=n.id;card.dataset.category=n.category;card.style.left=n.x+'%';card.style.top=n.y+'%';card.title=(n.label||n.id)+' · '+n.id+' · '+(categories[n.category]||'站點');
-    const icon=document.createElement('span');icon.className='station-icon';icon.textContent=({charging:'ϟ',standby:'◎',idle:'P',warehouse:'▤',passing:'↔'}[n.category]||'▥');const label=document.createElement('b');label.textContent=n.label||n.id;const code=document.createElement('span');code.className='station-code';code.textContent=n.id;const status=document.createElement('small');status.textContent='空閒';card.append(icon,label,code,status);map.append(card);
+  const map=$('factory-map');map.querySelectorAll('[data-node]').forEach(n=>n.remove());map.querySelectorAll('.junction-marker').forEach(n=>n.remove());map.querySelectorAll('.ebd-equipment-2d').forEach(n=>n.remove());
+  const isEbd=graph.units==='mm';
+  const t=getSceneTransform(graph);
+  map.querySelectorAll('.factory-zone').forEach(z=>{z.hidden=isEbd;});
+  const categories={machine:'生產機台',transfer:'取放料站',warehouse:'倉儲',charging:'充電停靠',standby:'待命區',idle:'空閒停車區',passing:'避讓點',yield:'避讓點',waypoint:'路徑起點'};
+  const cssCategoryMap={transfer:'machine',yield:'passing',waypoint:'standby'};
+  const stations=graph.nodes.filter(n=>n.kind==='station');
+  if(isEbd&&t){
+    for(const eq of graph.equipment||[]){
+      const [left,top]=scenePoint(graph,eq.x,eq.y+eq.h);
+      const box=document.createElement('div');
+      box.className='ebd-equipment-2d';
+      box.style.left=left+'%';box.style.top=top+'%';
+      box.style.width=(eq.w*t.scale)+'%';box.style.height=(eq.h*t.scale)+'%';
+      box.textContent=eq.code||eq.name||'';
+      box.title=(eq.code||eq.name||'設備')+'（'+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）';
+      map.append(box);
+    }
+  }
+  stations.forEach(n=>{
+    const [sx,sy]=scenePoint(graph,n.x,n.y);
+    const displayName=n.label||n.code||names[n.id]||n.id;
+    names[n.id]=n.code?(n.label?n.code+' · '+n.label:n.code):displayName;
+    coordinates[n.id]=[sx,sy];
+    const cssCat=cssCategoryMap[n.category]||n.category||'machine';
+    if(isEbd&&t){
+      const pad=document.createElement('div');
+      pad.className='station factory-station ebd-tag-pad type-'+cssCat;
+      pad.dataset.node=n.id;pad.dataset.category=n.category;
+      pad.style.left=sx+'%';pad.style.top=sy+'%';
+      pad.title='AGV 停靠點 · '+(n.code?n.code+' · ':'')+displayName+' · Tag '+n.id+' · '+(categories[n.category]||'站點');
+      const code=document.createElement('b');code.textContent=n.code||'T'+n.id;
+      const tag=document.createElement('small');tag.textContent='Tag '+n.id;
+      pad.append(code,tag);
+      map.append(pad);
+      if(['transfer','machine','charging'].includes(n.category)){
+        const placed=stationEquipmentPlacement(graph,n);
+        if(!placed.matched){
+          const [left,top]=scenePoint(graph,placed.x-placed.w/2,placed.y+placed.h/2);
+          const eqBox=document.createElement('div');
+          eqBox.className='ebd-equipment-2d type-'+cssCat;
+          eqBox.style.left=left+'%';eqBox.style.top=top+'%';
+          eqBox.style.width=(placed.w*t.scale)+'%';eqBox.style.height=(placed.h*t.scale)+'%';
+          eqBox.textContent=n.category==='charging'?'充電站':(n.code||n.label||'設備');
+          eqBox.title=(n.code||displayName)+(n.category==='charging'?' 充電站（位於 Tag '+n.id+' AGV 右側）':' 設備（位於 Tag '+n.id+' 正前方）');
+          map.append(eqBox);
+        }
+      }
+      return;
+    }
+    const card=document.createElement('div');card.className='station factory-station type-'+cssCat+(sx>90?' side-right':'');card.dataset.node=n.id;card.dataset.category=n.category;card.style.left=sx+'%';card.style.top=sy+'%';card.title=(n.code?n.code+' · ':'')+displayName+' · '+n.id+' · '+(categories[n.category]||'站點');
+    const icon=document.createElement('span');icon.className='station-icon';icon.textContent=({charging:'ϟ',standby:'◎',waypoint:'◎',idle:'P',warehouse:'▤',passing:'↔',yield:'↔'}[n.category]||'▥');const label=document.createElement('b');label.textContent=n.code||displayName;const code=document.createElement('span');code.className='station-code';code.textContent=n.id;const status=document.createElement('small');status.textContent='空閒';card.append(icon,label,code,status);map.append(card);
   });
-  for(const id of ['from','to']){const select=$(id),selected=select.value;select.replaceChildren();for(const category of ['machine','warehouse','charging','standby','idle','passing']){const group=document.createElement('optgroup');group.label=categories[category];graph.nodes.filter(n=>n.kind==='station'&&n.category===category).forEach(n=>{const option=document.createElement('option');option.value=n.id;option.textContent=n.label+' · '+n.id;group.append(option);});select.append(group);}select.value=graph.nodes.some(n=>n.id===selected)?selected:(id==='from'?'A':'B');}
+  const categoryOrder=['machine','transfer','warehouse','charging','standby','idle','passing','yield','waypoint'];
+  for(const id of ['from','to']){
+    const select=$(id),selected=select.value;select.replaceChildren();
+    for(const category of categoryOrder){
+      const groupNodes=stations.filter(n=>n.category===category);
+      if(!groupNodes.length)continue;
+      const group=document.createElement('optgroup');group.label=categories[category];
+      groupNodes.forEach(n=>{
+        const option=document.createElement('option');option.value=n.id;
+        option.textContent=isEbd?((n.code?n.code+' · ':'')+(n.label||'Tag '+n.id)+'（Tag '+n.id+'）'):((n.label||n.id)+' · '+n.id);
+        group.append(option);
+      });
+      select.append(group);
+    }
+    const defaultId=isEbd?(stations[id==='from'?0:Math.min(1,stations.length-1)]?.id||''):(id==='from'?'A':'B');
+    select.value=stations.some(n=>n.id===selected)?selected:defaultId;
+  }
   updateTaskKind();
-  $('factory-count').textContent=graph.nodes.filter(n=>n.kind==='station').length+' 個站點 · '+graph.nodes.filter(n=>n.kind==='junction').length+' 個路徑點 · '+graph.edges.length+' 條道路';
+  $('factory-count').textContent=stations.length+' 個站點 · '+graph.nodes.filter(n=>n.kind==='junction').length+' 個路徑點 · '+graph.edges.length+' 條道路'+(isEbd?'（EBD mm 座標）':'');
 }
 
 const factorySvgNS='http://www.w3.org/2000/svg';
@@ -170,31 +371,50 @@ function showFactoryModels(){
   isoModels.append(summary,grid,note,library);
 }
 
-function updateFactoryModel(image,kind,x,y,yaw=0){
+function updateFactoryModel(image,kind,x,y,yaw=0,scale=1){
   const sprite=factoryModels.sprite(kind,yaw);
-  image.setAttribute('x',x-sprite.anchorX);
-  image.setAttribute('y',y-sprite.anchorY);
-  image.setAttribute('width',sprite.width);
-  image.setAttribute('height',sprite.height);
+  image.setAttribute('x',x-sprite.anchorX*scale);
+  image.setAttribute('y',y-sprite.anchorY*scale);
+  image.setAttribute('width',sprite.width*scale);
+  image.setAttribute('height',sprite.height*scale);
   image.setAttribute('href',sprite.href);
   image.dataset.modelSource=sprite.source||'simulab';
 }
 
-function projectFactory(x,y,height=0){return [535+5*x-4.1*y,95+2.32*x+2.18*y-height];}
+function rotateScene(x,y){
+  if(!isoAngleDeg)return [x,y];
+  const rad=isoAngleDeg*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
+  const dx=x-50,dy=y-50;
+  return [50+dx*c-dy*s,50+dx*s+dy*c];
+}
+function isoAngleRad(){return isoAngleDeg*Math.PI/180;}
+function projectFactory(x,y,height=0){
+  const [rx,ry]=rotateScene(x,y);
+  return [535+5*rx-4.1*ry,95+2.32*rx+2.18*ry-height];
+}
 function isoPolygon(points,attributes){
   return factoryShape('polygon',{points:points.map(point=>projectFactory(...point).join(',')).join(' '),...attributes});
 }
 function isoRect(x,y,width,depth,height){
   return [[x,y,height],[x+width,y,height],[x+width,y+depth,height],[x,y+depth,height]];
 }
+function isoFrontEdges(corners){
+  const edges=[[corners[0],corners[1]],[corners[1],corners[2]],[corners[2],corners[3]],[corners[3],corners[0]]];
+  return edges
+    .map(([u,v])=>{
+      const [mx,my]=projectFactory((u[0]+v[0])/2,(u[1]+v[1])/2,0);
+      return {u,v,mx,my};
+    })
+    .sort((p,q)=>p.my-q.my)
+    .slice(2);
+}
 function isoBlock(x,y,width,depth,height,color){
-  const [a,b,c,d]=isoRect(x-width/2,y-depth/2,width,depth,height);
+  const top=isoRect(x-width/2,y-depth/2,width,depth,height);
   const floor=([px,py])=>[px,py,0];
-  return [
-    isoPolygon([b,c,floor(c),floor(b)],{fill:color,filter:'brightness(.72)'}),
-    isoPolygon([c,d,floor(d),floor(c)],{fill:color,filter:'brightness(.86)'}),
-    isoPolygon([a,b,c,d],{fill:color}),
-  ];
+  const sides=isoFrontEdges(top).map((edge,idx)=>
+    isoPolygon([edge.u,edge.v,floor(edge.v),floor(edge.u)],{fill:color,filter:idx===0?'brightness(.74)':'brightness(.86)'})
+  );
+  return [...sides,isoPolygon(top,{fill:color})];
 }
 function isoLabel(x,y,text,className,attributes={}){
   return factoryShape('text',{x,y,class:className,'text-anchor':'middle',...attributes},text);
@@ -202,30 +422,95 @@ function isoLabel(x,y,text,className,attributes={}){
 const isoPoints=new Map(),isoEdges=new Map(),isoStops=new Map(),isoVehicles=new Map();
 let isoGraphKey='',isoLatest=null;
 
+function isoEqp004(cx,cy,sw,sd,height,labelText){
+  // Parametric EQP-004 (guarded transfer cell) sized to exact .agvlayout w x h footprint, supports 360° camera rotation.
+  const base=height*0.35,cap=height*0.79;
+  const group=factoryShape('g',{class:'iso-equipment iso-eqp004'});
+  const x0=cx-sw/2,y0=cy-sd/2,x1=cx+sw/2,y1=cy+sd/2;
+  const p=(x,y,z)=>projectFactory(x,y,z);
+  const poly=(pts,attrs)=>factoryShape('polygon',{points:pts.map(pt=>p(...pt).join(',')).join(' '),...attrs});
+  const baseCorners=isoRect(x0,y0,sw,sd,base);
+  const frontBase=isoFrontEdges(baseCorners);
+  // 1. Base cabinet (0 -> base)
+  frontBase.forEach((e,i)=>{
+    group.append(poly([e.u,e.v,[e.v[0],e.v[1],0],[e.u[0],e.u[1],0]],{fill:i===0?'#a9b8af':'#c4d1c7',stroke:'#55685f','stroke-width':0.6}));
+  });
+  group.append(poly(baseCorners,{fill:'#dfe7df',stroke:'#55685f','stroke-width':0.6}));
+  // 2. Warm interior mechanism behind glazing
+  const ix0=x0+sw*0.28,iy0=y0+sd*0.24,iw=sw*0.44,id=sd*0.46,iz1=height*0.62;
+  const innerTop=isoRect(ix0,iy0,iw,id,iz1);
+  isoFrontEdges(innerTop).forEach((e,i)=>{
+    group.append(poly([e.u,e.v,[e.v[0],e.v[1],base],[e.u[0],e.u[1],base]],{fill:i===0?'#8d7d34':'#b4a045',stroke:'#5d5220','stroke-width':0.4}));
+  });
+  group.append(poly(innerTop,{fill:'#d6c062',stroke:'#5d5220','stroke-width':0.4}));
+  // 3. Protective glazing enclosure (base -> cap)
+  const capCorners=isoRect(x0,y0,sw,sd,cap);
+  isoFrontEdges(capCorners).forEach((e,i)=>{
+    group.append(poly([e.u,e.v,[e.v[0],e.v[1],base],[e.u[0],e.u[1],base]],{fill:i===0?'#79a8b5':'#9cc6d1','fill-opacity':i===0?'0.34':'0.36'}));
+  });
+  // 4. Aluminum extrusion frame beams
+  const corners=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+  const segments=[];
+  for(let i=0;i<4;i++){
+    const [u,v]=corners[i],[nu,nv]=corners[(i+1)%4];
+    segments.push([[u,v,base],[u,v,height]]);
+    for(const z of [base,cap,height])segments.push([[u,v,z],[nu,nv,z]]);
+  }
+  segments.push([[cx,y0,height],[cx,y1,height]]);
+  const d=segments.map(([a,b])=>`M${p(...a).join(' ')}L${p(...b).join(' ')}`).join('');
+  group.append(
+    factoryShape('path',{d,fill:'none',stroke:'#65756c','stroke-width':1.9,'stroke-linecap':'round'}),
+    factoryShape('path',{d,fill:'none',stroke:'#e6ebe1','stroke-width':0.95,'stroke-linecap':'round'}),
+  );
+  // 5. Status beacon & label
+  const [bx,by]=p(x0+sw*0.75,y0+sd*0.75,cap);
+  group.append(
+    factoryShape('rect',{x:bx-2.5,y:by-4,width:5,height:6,fill:'#3d5149',rx:0.8}),
+    factoryShape('rect',{x:bx-1.5,y:by-3,width:3,height:3.2,fill:'#42c97a'}),
+  );
+  if(labelText){
+    const [lx,ly]=p(cx,cy,height);
+    group.append(isoLabel(lx,ly-4,labelText,'iso-junction-label'));
+  }
+  return group;
+}
+function stationHasNearbyEquipment(graph,node){
+  const [ux,uy]=stationFrontVector(graph,node);
+  const fx=node.x+ux*1200,fy=node.y+uy*1200;
+  return (graph.equipment||[]).some(eq=>
+    fx>=eq.x-1200&&fx<=eq.x+eq.w+1200&&fy>=eq.y-1200&&fy<=eq.y+eq.h+1200
+  );
+}
 function buildFactoryIso(graph){
   isoPoints.clear();isoEdges.clear();isoStops.clear();
   isoBase.replaceChildren();isoRoads.replaceChildren();isoStations.replaceChildren();
+  const isEbd=graph.units==='mm';
   const floor=isoRect(0,0,100,100,0);
-  const [,b,c,d]=floor;
-  isoBase.append(
-    isoPolygon([b,c,[100,100,-11],[100,0,-11]],{fill:'#bac9bd'}),
-    isoPolygon([c,d,[0,100,-11],[100,100,-11]],{fill:'#cdd8cb'}),
-    isoPolygon(floor,{fill:'#f6f8f1',stroke:'#b6c8ba','stroke-width':2}),
-  );
-  for(const [x,y,width,depth,label,fill] of [
-    [5,1,79,17,'生產／加工區','#e1e9f1'],
-    [86,20,13,61,'充電區','#eee2f5'],
-    [5,87,38,12,'待命區','#deecdc'],
-    [46,87,39,12,'空閒停車區','#e1eef5'],
-  ]){
-    isoBase.append(isoPolygon(isoRect(x,y,width,depth,0),{fill,stroke:'#aabbb1','stroke-dasharray':'5 4'}));
-    isoBase.append(isoLabel(...projectFactory(x+width/2,y+depth*.8),label,'iso-zone-label'));
+  isoFrontEdges(floor).forEach((e,i)=>{
+    isoBase.append(isoPolygon([e.u,e.v,[e.v[0],e.v[1],-11],[e.u[0],e.u[1],-11]],{fill:i===0?'#bac9bd':'#cdd8cb'}));
+  });
+  isoBase.append(isoPolygon(floor,{fill:'#f6f8f1',stroke:'#b6c8ba','stroke-width':2}));
+  if(!isEbd){
+    for(const [x,y,width,depth,label,fill] of [
+      [5,1,79,17,'生產／加工區','#e1e9f1'],
+      [86,20,13,61,'充電區','#eee2f5'],
+      [5,87,38,12,'待命區','#deecdc'],
+      [46,87,39,12,'空閒停車區','#e1eef5'],
+    ]){
+      isoBase.append(isoPolygon(isoRect(x,y,width,depth,0),{fill,stroke:'#aabbb1','stroke-dasharray':'5 4'}));
+      isoBase.append(isoLabel(...projectFactory(x+width/2,y+depth*.8),label,'iso-zone-label'));
+    }
   }
-  graph.nodes.forEach(node=>isoPoints.set(node.id,node));
+  const projectedNodes=graph.nodes.map(node=>{
+    const [sx,sy]=scenePoint(graph,node.x,node.y);
+    const enriched={...node,sx,sy};
+    isoPoints.set(node.id,enriched);
+    return enriched;
+  });
   for(const edge of graph.edges){
     const from=isoPoints.get(edge.from),to=isoPoints.get(edge.to);
     if(!from||!to)continue;
-    const [x1,y1]=projectFactory(from.x,from.y),[x2,y2]=projectFactory(to.x,to.y);
+    const [x1,y1]=projectFactory(from.sx,from.sy),[x2,y2]=projectFactory(to.sx,to.sy);
     const road=factoryShape('path',{d:`M${x1} ${y1}L${x2} ${y2}`,class:'iso-road'});
     isoRoads.append(road);
     isoEdges.set(edge.id,road);
@@ -234,50 +519,143 @@ function buildFactoryIso(graph){
       isoRoads.append(factoryShape('path',{d:'M-4 -4 L5 0 L-4 4 Z',fill:'#526e60',transform:`translate(${x} ${y}) rotate(${angle})`}));
     }
   }
-  const styles={warehouse:['#9a9e86',12],standby:['#8caf8d',5],idle:['#81a9bc',5],passing:['#a6b6a8',3]};
-  const depth=node=>projectFactory(node.x,node.y)[1];
-  for(const node of [...graph.nodes].sort((a,b)=>depth(a)-depth(b))){
-    const [x,y]=projectFactory(node.x,node.y);
+  const styles={warehouse:['#9a9e86',12],standby:['#8caf8d',5],waypoint:['#8caf8d',4],idle:['#81a9bc',5],passing:['#a6b6a8',3],yield:['#a6b6a8',3]};
+  const denseJunctions=projectedNodes.filter(n=>n.kind==='junction').length>35;
+  const depth=node=>projectFactory(node.sx,node.sy)[1];
+  const t=getSceneTransform(graph);
+  const modelScale=t?.modelScale??1;
+  if(isEbd&&t){
+    const drawQueue=[];
+    for(const node of [...projectedNodes].sort((a,b)=>depth(a)-depth(b))){
+      const [x,y]=projectFactory(node.sx,node.sy);
+      if(node.kind==='junction'){
+        if(denseJunctions){
+          const dot=factoryShape('circle',{cx:x,cy:y,r:2,fill:'#fdfef9',stroke:'#607a6e'});
+          dot.append(factoryShape('title',{},'Tag '+node.id));
+          isoStations.append(dot);
+        }else{
+          isoStations.append(factoryShape('circle',{cx:x,cy:y,r:3,fill:'#fdfef9',stroke:'#607a6e'}),isoLabel(x,y+11,node.id,'iso-junction-label'));
+        }
+        continue;
+      }
+      // Tag point = AGV docking pad on the floor (unobstructed so AGV parks cleanly on top).
+      const station=factoryShape('g',{class:'iso-station','data-iso-station':node.id});
+      const displayLabel=node.code||('T'+node.id);
+      const title=factoryShape('title',{},'AGV 停靠點 · '+(node.code?node.code+' · ':'')+(node.label||'Tag '+node.id));
+      station.append(
+        title,
+        factoryShape('ellipse',{cx:x,cy:y,rx:18*modelScale,ry:8*modelScale,class:'iso-station-outline ebd-dock-pad'}),
+        factoryShape('circle',{cx:x,cy:y,r:2.6,fill:'#266549',stroke:'#f7faf4','stroke-width':1}),
+        isoLabel(x,y+11*modelScale+5,displayLabel,'iso-station-label ebd-tag-label')
+      );
+      isoStops.set(node.id,{station,title});
+      isoStations.append(station);
+
+      // Place charging station / custom-configured station equipment, or fallback front equipment if no .agvlayout box covers this Tag.
+      const hasCustom=Boolean(node.model_id||node.equipment_side);
+      if(node.category==='charging'||hasCustom||(['transfer','machine'].includes(node.category)&&!stationHasNearbyEquipment(graph,node))){
+        const placed=stationEquipmentPlacement(graph,node);
+        const [eqSx,eqSy]=scenePoint(graph,placed.x,placed.y);
+        const [eqX,eqY]=projectFactory(eqSx,eqSy);
+        const modelId=node.model_id||((node.code||'').toUpperCase()==='PS1'||node.category==='charging'?'EQP-006':'EQP-004');
+        const spriteKind=({ 'EQP-006':'charging', 'EQP-001':'machine', 'EQP-008':'electrical' })[modelId];
+        const sideLabel=({front:'正前方',right:'AGV 右側',left:'AGV 左側'})[placed.side]||'正前方';
+        if(spriteKind){
+          const faceTurns=Math.round(Math.atan2(placed.py,-placed.px)/(Math.PI/2));
+          const faceYaw=((faceTurns+4)%4)*(Math.PI/2)+isoAngleRad();
+          const eqGroup=factoryShape('g',{class:'iso-equipment'+(spriteKind==='charging'?' iso-charger':'')});
+          eqGroup.append(factoryShape('title',{},(node.code||'設備')+'（'+modelId+' · 位於 Tag '+node.id+' '+sideLabel+'）'));
+          const padW=placed.w*t.scale,padH=placed.h*t.scale;
+          eqGroup.append(isoPolygon(isoRect(eqSx-padW/2,eqSy-padH/2,padW,padH,0),{fill:spriteKind==='charging'?'#eee2f5':'#dce8df',stroke:spriteKind==='charging'?'#8e74ad':'#7a9488','stroke-width':1}));
+          const image=factoryShape('image',{'data-equipment-model':spriteKind});
+          updateFactoryModel(image,spriteKind,eqX,eqY,faceYaw,modelScale*(spriteKind==='charging'?1.1:1));
+          eqGroup.append(image,isoLabel(eqX,eqY-38*modelScale,node.category==='charging'?'充電站':(node.code||modelId),'iso-junction-label'));
+          drawQueue.push({depth:eqY,el:eqGroup});
+        }else{
+          const eqGroup=isoEqp004(eqSx,eqSy,placed.w*t.scale,placed.h*t.scale,2.4*30*modelScale,node.code||'');
+          eqGroup.prepend(factoryShape('title',{},(node.code||node.label||'設備')+'（EQP-004 · 位於 Tag '+node.id+' '+sideLabel+'）'));
+          drawQueue.push({depth:eqY,el:eqGroup});
+        }
+      }
+    }
+    // Render ALL .agvlayout equipment at their exact mm coordinates & sizes: PS1 -> EQP-006, all others -> resized EQP-004.
+    for(const eq of graph.equipment||[]){
+      const [cx,cy]=scenePoint(graph,eq.x+eq.w/2,eq.y+eq.h/2);
+      const [px,py]=projectFactory(cx,cy);
+      const sw=eq.w*t.scale,sd=eq.h*t.scale;
+      const code=(eq.code||eq.name||'').trim();
+      if(code.toUpperCase()==='PS1'){
+        const eqGroup=factoryShape('g',{class:'iso-equipment'});
+        eqGroup.append(factoryShape('title',{},'PS1（EQP-006 · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）'));
+        eqGroup.append(isoPolygon(isoRect(cx-sw/2,cy-sd/2,sw,sd,0),{fill:'#eee2f5',stroke:'#8e74ad','stroke-width':1}));
+        const image=factoryShape('image',{'data-equipment-model':'charging'});
+        updateFactoryModel(image,'charging',px,py,isoAngleRad(),modelScale*1.15);
+        eqGroup.append(image,isoLabel(px,py-42*modelScale,'PS1','iso-junction-label'));
+        drawQueue.push({depth:py,el:eqGroup});
+      }else{
+        const physH=Math.min(eq.w,eq.h)<1000?1.45:2.45;
+        const eqGroup=isoEqp004(cx,cy,sw,sd,physH*30*modelScale,code);
+        eqGroup.prepend(factoryShape('title',{},(code||'設備')+'（EQP-004 · '+Math.round(eq.w)+'×'+Math.round(eq.h)+' mm）'));
+        drawQueue.push({depth:py,el:eqGroup});
+      }
+    }
+    for(const item of drawQueue.sort((a,b)=>a.depth-b.depth))isoStations.append(item.el);
+    return;
+  }
+  for(const node of [...projectedNodes].sort((a,b)=>depth(a)-depth(b))){
+    const [x,y]=projectFactory(node.sx,node.sy);
     if(node.kind==='junction'){
-      isoStations.append(factoryShape('circle',{cx:x,cy:y,r:3,fill:'#fdfef9',stroke:'#607a6e'}),isoLabel(x,y+13,node.id,'iso-junction-label'));
+      if(denseJunctions){
+        const dot=factoryShape('circle',{cx:x,cy:y,r:2,fill:'#fdfef9',stroke:'#607a6e'});
+        dot.append(factoryShape('title',{},'Tag '+node.id));
+        isoStations.append(dot);
+      }else{
+        isoStations.append(factoryShape('circle',{cx:x,cy:y,r:3,fill:'#fdfef9',stroke:'#607a6e'}),isoLabel(x,y+13,node.id,'iso-junction-label'));
+      }
       continue;
     }
     const station=factoryShape('g',{class:'iso-station','data-iso-station':node.id});
-    const title=factoryShape('title',{},node.label||node.id);
+    const displayLabel=node.code||node.id;
+    const title=factoryShape('title',{},(node.code?node.code+' · ':'')+(node.label||node.id));
     station.append(title,factoryShape('ellipse',{cx:x,cy:y,rx:23,ry:10,class:'iso-station-outline'}));
     const kind=Object.keys(factoryModels.catalog).find(key=>factoryModels.catalog[key].stations?.includes(node.id));
     if(kind){
       const image=factoryShape('image',{'data-equipment-model':kind});
       updateFactoryModel(image,kind,x-8,y-12);
-      station.append(image,isoLabel(x,y+10,node.id,'iso-station-label'));
+      station.append(image,isoLabel(x,y+10,displayLabel,'iso-station-label'));
     }else{
       const [color,height]=styles[node.category]||styles.passing;
-      station.append(...isoBlock(node.x,node.y,4.5,4.2,height,color),isoLabel(x,y-height-8,node.id,'iso-station-label'));
+      station.append(...isoBlock(node.sx,node.sy,4.5,4.2,height,color),isoLabel(x,y-height-8,displayLabel,'iso-station-label'));
     }
     isoStops.set(node.id,{station,title});
     isoStations.append(station);
   }
 }
 
+function vehicleModelKind(vehicleId){
+  return vehicleId==='CT-SIM-02'?'roller':'agv';
+}
 function factoryIsoCar(vehicle){
   const id=vehicle.vehicle_id;
   let marker=isoVehicles.get(id);
   if(marker)return marker;
+  const kind=vehicleModelKind(id);
   const color=fleetConfig.find(car=>car.id===id)?.color||'#326750';
   const group=factoryShape('g',{tabindex:0,role:'button','data-iso-vehicle':id,class:'iso-vehicle',style:'--iso-car-color:'+color});
   const title=factoryShape('title');
-  const body=factoryShape('image',{'data-equipment-model':'agv'});
-  updateFactoryModel(body,'agv',0,0);
-  const height=factoryModels.catalog.agv.label;
+  const body=factoryShape('image',{'data-equipment-model':kind});
+  updateFactoryModel(body,kind,0,0);
+  const height=factoryModels.catalog[kind]?.label||66;
   const label=isoLabel(0,-height,id.replace('CT-SIM-','CT-'),'iso-car-label');
   const battery=isoLabel(0,-height+13,'','iso-car-battery');
+  const ring=factoryShape('ellipse',{cx:0,cy:0,rx:24,ry:11,class:'iso-car-ring'});
   group.append(title,factoryShape('rect',{x:-22,y:-68,width:44,height:76,fill:'transparent'}),
-    factoryShape('ellipse',{cx:0,cy:0,rx:24,ry:11,class:'iso-car-ring'}),body,label,battery);
+    ring,body,label,battery);
   group.addEventListener('click',()=>observe(id));
   group.addEventListener('keydown',event=>{
     if(event.key==='Enter'||event.key===' '){event.preventDefault();observe(id);}
   });
-  marker={group,title,battery,body,yaw:0};
+  marker={group,title,battery,label,ring,body,kind,yaw:0,scale:1};
   isoVehicles.set(id,marker);
   isoCars.append(group);
   return marker;
@@ -323,27 +701,48 @@ function renderFactoryIso(state){
     const points=vehicle.route_path?.map(id=>isoPoints.get(id)).filter(Boolean)||[];
     if(points.length<2)continue;
     const color=fleetConfig.find(car=>car.id===vehicle.vehicle_id)?.color||'#326750';
-    isoRoutes.append(factoryShape('polyline',{points:points.map(node=>projectFactory(node.x,node.y).join(',')).join(' '),
+    isoRoutes.append(factoryShape('polyline',{points:points.map(node=>projectFactory(node.sx,node.sy).join(',')).join(' '),
       stroke:color,class:'iso-active-route'}));
   }
   const visible=new Set();
+  const modelScale=currentIsoModelScale(graph);
+  const labelHeight=factoryModels.catalog.agv.label;
   for(const vehicle of vehicles){
     if(!Number.isFinite(vehicle.x)||!Number.isFinite(vehicle.y))continue;
     visible.add(vehicle.vehicle_id);
     const marker=factoryIsoCar(vehicle);
-    const {group,title,battery,body}=marker;
+    const {group,title,battery,label,ring,body}=marker;
+    let worldYaw=marker.worldYaw??0;
     const [from,to]=(vehicle.road_edge||[]).map(id=>isoPoints.get(id));
     if(vehicle.online&&from&&to){
-      const turns=Math.round(Math.atan2(to.y-from.y,to.x-from.x)/(Math.PI/2));
-      const yaw=((turns+4)%4)*(Math.PI/2);
-      if(yaw!==marker.yaw){
-        updateFactoryModel(body,'agv',0,0,yaw);
-        marker.yaw=yaw;
+      const step=graph.units==='mm'?(Math.PI/4):(Math.PI/2);
+      const count=graph.units==='mm'?8:4;
+      const turns=Math.round(Math.atan2(to.sy-from.sy,to.sx-from.sx)/step);
+      worldYaw=((turns+count)%count)*step;
+    }else if(vehicle.online&&graph.units==='mm'&&vehicle.current_node){
+      const parked=isoPoints.get(vehicle.current_node);
+      if(parked&&parked.kind==='station'){
+        const [ux,uy]=stationFrontVector(graph,parked);
+        const turns=Math.round(Math.atan2(-uy,ux)/(Math.PI/4));
+        worldYaw=((turns+8)%8)*(Math.PI/4);
       }
     }
+    const nextYaw=((worldYaw+isoAngleRad())%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+    marker.worldYaw=worldYaw;
+    if(Math.abs(nextYaw-marker.yaw)>1e-4||modelScale!==marker.scale){
+      updateFactoryModel(body,marker.kind,0,0,nextYaw,modelScale);
+      marker.yaw=nextYaw;
+      marker.scale=modelScale;
+      ring.setAttribute('rx',24*modelScale);
+      ring.setAttribute('ry',11*modelScale);
+      const lh=Math.max(26,(factoryModels.catalog[marker.kind]?.label||labelHeight)*modelScale);
+      label.setAttribute('y',-lh);
+      battery.setAttribute('y',-lh+12);
+    }
+    const [vx,vy]=scenePoint(graph,vehicle.x,vehicle.y);
     const selected=vehicle.vehicle_id===observed;
     const phase=vehicle.dispatch_code==='RECONNECT_REVIEW'?'重連待核對':status(vehicle);
-    group.setAttribute('transform',`translate(${projectFactory(vehicle.x,vehicle.y).join(' ')})`);
+    group.setAttribute('transform',`translate(${projectFactory(vx,vy).join(' ')})`);
     group.setAttribute('aria-pressed',String(selected));
     group.classList.toggle('selected',selected);
     group.classList.toggle('offline',!vehicle.online);

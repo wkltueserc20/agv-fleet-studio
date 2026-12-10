@@ -1,16 +1,19 @@
 let roadGraphKey='';
 function renderRoads(s){
   const roads=s.rcs?.roads,graph=roads?.graph,leases=roads?.reservations||[],cars=s.vehicles||[];
+  showFactoryMapVersion(graph);
   if(!graph)return;
-  const points=Object.fromEntries(graph.nodes.map(n=>[n.id,[n.x,n.y]]));
+  const points=Object.fromEntries(graph.nodes.map(n=>[n.id,scenePoint(graph,n.x,n.y)]));
   const svg=$('fleet-svg'),ns='http://www.w3.org/2000/svg';
-  const key=JSON.stringify(graph.edges);
+  const key=JSON.stringify(graph);
   if(key!==roadGraphKey){
     roadGraphKey=key;buildFactoryStations(graph);let layer=$('road-network');if(!layer){layer=document.createElementNS(ns,'g');layer.id='road-network';svg.prepend(layer);}
     layer.replaceChildren();
     const defs=document.createElementNS(ns,'defs'),marker=document.createElementNS(ns,'marker');marker.id='road-arrow';marker.setAttribute('viewBox','0 0 10 10');marker.setAttribute('refX','8');marker.setAttribute('refY','5');marker.setAttribute('markerWidth','4');marker.setAttribute('markerHeight','4');marker.setAttribute('orient','auto');const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M0 0 L10 5 L0 10 Z');arrow.setAttribute('fill','#65796e');marker.append(arrow);defs.append(marker);layer.append(defs);
     graph.edges.forEach(e=>{const a=points[e.from],b=points[e.to],p=document.createElementNS(ns,'path');p.id='edge-'+e.id;p.classList.add('road-edge');p.setAttribute('d',`M${a[0]} ${a[1]} L${b[0]} ${b[1]}`);if(!e.bidirectional){p.setAttribute('d',`M${a[0]} ${a[1]} L${(a[0]+b[0])/2} ${(a[1]+b[1])/2} L${b[0]} ${b[1]}`);p.setAttribute('marker-mid','url(#road-arrow)');}layer.append(p);});
-    graph.nodes.filter(n=>n.kind==='junction').forEach(n=>{const dot=document.createElement('div');dot.className='junction-marker';dot.textContent=n.id;dot.style.left=n.x+'%';dot.style.top=n.y+'%';$('fleet-markers').append(dot);});
+    const junctions=graph.nodes.filter(n=>n.kind==='junction');
+    const dense=junctions.length>35;
+    junctions.forEach(n=>{const [sx,sy]=points[n.id];const dot=document.createElement('div');dot.className='junction-marker'+(dense?' compact':'');dot.textContent=dense?'':n.id;dot.title='Tag '+n.id;dot.style.left=sx+'%';dot.style.top=sy+'%';$('fleet-markers').append(dot);});
   }
   graph.edges.forEach(e=>{const holder=leases.find(l=>l.path.some((n,i)=>i>0&&[n,l.path[i-1]].sort().join('--')===e.id));const p=$('edge-'+e.id);p.style.stroke=holder?(fleetConfig.find(v=>v.id===holder.vehicle_id)?.color||'#a97429'):'';p.classList.toggle('reserved',!!holder);});
   cars.forEach(v=>{const p=$('route-'+v.vehicle_id);if(!p)return;const path=v.active?(v.route_path||[]):[];p.setAttribute('d',path.map((n,i)=>points[n]?`${i?'L':'M'}${points[n][0]} ${points[n][1]}`:'').join(' '));});

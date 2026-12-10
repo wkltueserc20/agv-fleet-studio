@@ -551,6 +551,9 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
                 failure(409, "missionCode already used for a different plan", rid)
             };
         }
+        if operating_ebd().is_some() {
+            return failure(409, "EBD single-vehicle simulation accepts point-to-point requests at /api/maps/move", rid);
+        }
         if s.missions.len() >= 10000 {
             return failure(
                 409,

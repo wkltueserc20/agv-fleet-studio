@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant" data-astryx-theme="neutral">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title><!-- MAP-TITLE -->｜RCS 車隊調度</title>
+<style><!-- APP-THEME --></style>
+<style><!-- MAP-STYLE --></style>
+</head>
+<body class="role-rcs" <!-- MAP-ATTRIBUTES -->>
+<!-- APP-SHELL -->
+<main class="map-workbench">
+  <header class="map-heading" id="fleet-overview">
+    <div>
+      <a class="map-manager-only" href="/#fleet-overview">← 工廠地圖與即時調度</a>
+      <h1><!-- MAP-TITLE --></h1>
+      <p><!-- MAP-INTRO --></p>
+      <p id="factory-ebd-version" hidden></p>
+    </div>
+    <!-- MAP-ACTION -->
+  </header>
+  <details class="map-panel version-panel" id="map-versions">
+    <summary><strong>地圖版本</strong> <span id="active-map">讀取派車版本中</span></summary>
+    <div class="version-layout">
+      <form id="version-form">
+        <h2>儲存版本</h2>
+        <label for="version-source">路網來源</label>
+        <select id="version-source">
+          <option value="ebd">匯入的 EBD 路網</option>
+          <option value="dispatch">目前的模擬派車路網</option>
+        </select>
+        <div id="version-closure" hidden>
+          <label for="version-close">關閉通行方向（選填）</label>
+          <select id="version-close"><option value="">保留全部通行方向</option></select>
+        </div>
+        <label for="version-name">版本名稱</label>
+        <input id="version-name" type="text" maxlength="60" required placeholder="例如 EBD 11 月路網">
+        <button type="submit" id="version-save" disabled>儲存版本</button>
+        <p>儲存點位座標與通行方向。掃描、設備及文字圖層可從原始檔重新載入。</p>
+      </form>
+      <section aria-labelledby="version-review-title">
+        <h2 id="version-review-title">比較與啟用</h2>
+        <div class="version-picker">
+          <div>
+            <label for="version-choice">比較版本</label>
+            <select id="version-choice" disabled></select>
+          </div>
+          <button type="button" id="version-refresh">重新整理</button>
+        </div>
+        <div id="version-diff" aria-live="polite"></div>
+        <p id="version-eligibility"></p>
+        <p id="version-blocker"></p>
+        <div class="version-actions">
+          <button type="button" id="version-activate" disabled>啟用選取版本</button>
+          <button type="button" id="version-delete" disabled>刪除選取版本</button>
+          <button type="button" id="version-dispatch-toggle" disabled>讀取派車狀態</button>
+          <a href="/#fleet-overview" id="version-dispatch-link">前往即時調度 →</a>
+        </div>
+      </section>
+    </div>
+    <p id="version-message" role="status"></p>
+  </details>
+  <details class="map-panel source-panel" id="map-import">
+    <summary>匯入或更換地圖</summary>
+    <div class="source-form">
+      <p>選擇同一版本的 <code>.json</code>、<code>.agvmap</code>、<code>.agvlayout</code>。原始檔在瀏覽器內讀取，可另行儲存路網版本。</p>
+      <div>
+        <label for="map-files">EBD 地圖檔案（可多選）</label>
+        <input type="file" id="map-files" accept=".json,.agvmap,.agvlayout" multiple>
+      </div>
+    </div>
+  </details>
+  <p id="import-status" role="status">請載入範例或選擇地圖檔案。</p>
+  <div class="map-layout">
+    <section class="map-panel map-preview" aria-labelledby="map-preview-title">
+      <div class="map-toolbar">
+        <div><h2 id="map-preview-title">圖層預覽</h2><p id="map-counts">等待匯入地圖</p></div>
+        <div class="map-zoom">
+          <button type="button" id="zoom-out" aria-label="縮小地圖">−</button>
+          <button type="button" id="zoom-in" aria-label="放大地圖">＋</button>
+          <button type="button" id="zoom-reset">全圖</button>
+          <button type="button" id="mapping-pick" aria-pressed="false" disabled>圖上選 Tag</button>
+        </div>
+      </div>
+      <fieldset class="map-layers">
+        <legend>顯示圖層</legend>
+        <label><input id="layer-scan" type="checkbox" checked>掃描點／反光板</label>
+        <label><input id="layer-equipment" type="checkbox" checked>設備與文字</label>
+        <label><input id="layer-roads" type="checkbox" checked>道路</label>
+        <label><input id="layer-tags" type="checkbox" checked>點位編號</label>
+      </fieldset>
+      <p id="mapping-mode" hidden>站點設定模式。點選地圖上的 Tag 可帶入站點表單。</p>
+      <p id="map-starting-vehicles" hidden></p>
+      <div class="map-canvas-wrap">
+        <canvas id="map-preview-canvas" role="img" aria-label="EBD 地圖。可在路徑試算以起訖選單選取地圖點位。" aria-describedby="map-starting-vehicles"></canvas>
+        <div id="map-vehicle-markers" aria-hidden="true"></div>
+      </div>
+      <p class="map-key">箭頭代表單行，橘色點位屬於獨立路網，藍色線為試算路徑。拖曳可平移。鍵盤可聚焦「全圖」後按方向鍵平移。</p>
+    </section>
+    <div class="map-inspector">
+      <details class="map-panel mapping-panel" id="station-mapping">
+        <summary><strong>站點與 Tag 對照</strong> <span id="mapping-count"></span></summary>
+        <div class="mapping-version">
+          <label for="mapping-version">EBD 地圖版本</label>
+          <select id="mapping-version" disabled><option value="">選擇已儲存的版本</option></select>
+        </div>
+        <p id="mapping-context">先在「地圖版本」儲存 EBD 路網。</p>
+        <button type="button" id="mapping-show" hidden>顯示選取版本</button>
+        <form id="mapping-form">
+          <fieldset id="mapping-controls" disabled>
+            <label for="mapping-tag">Tag 點位</label>
+            <select id="mapping-tag" required><option value="">選擇 Tag</option></select>
+            <p id="mapping-coordinate"></p>
+            <label for="mapping-purpose">用途</label>
+            <select id="mapping-purpose">
+              <option value="transfer">取放料站</option>
+              <option value="charging">充電</option>
+              <option value="standby">待命</option>
+              <option value="yield">避讓</option>
+              <option value="idle">空閒停車</option>
+              <option value="waypoint">路徑點（模擬車起始位置）</option>
+            </select>
+            <label for="mapping-code">站點代號</label>
+            <input id="mapping-code" type="text" maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="例如 A 或 CHG1" required>
+            <label for="mapping-label">站點名稱（選填）</label>
+            <input id="mapping-label" type="text" maxlength="60" placeholder="例如 組裝機取料口">
+            <label for="mapping-vehicle">模擬車起始位置（選填）</label>
+            <select id="mapping-vehicle">
+              <option value="">未設定</option>
+              <option value="CT-SIM-01">CT-SIM-01</option>
+              <option value="CT-SIM-02">CT-SIM-02</option>
+              <option value="CT-SIM-03">CT-SIM-03</option>
+            </select>
+            <label for="mapping-model">設備 3D 模型（選填）</label>
+            <select id="mapping-model">
+              <option value="">自動判斷</option>
+              <option value="EQP-004">EQP-004 · 護罩式轉框機</option>
+              <option value="EQP-006">EQP-006 · 充電站</option>
+              <option value="EQP-001">EQP-001 · 護罩式機台</option>
+              <option value="EQP-008">EQP-008 · 機電設備</option>
+            </select>
+            <label for="mapping-side">設備相對方位（選填）</label>
+            <select id="mapping-side">
+              <option value="">自動（充電站右側／其餘正前方）</option>
+              <option value="front">AGV 正前方</option>
+              <option value="right">AGV 右側</option>
+              <option value="left">AGV 左側</option>
+            </select>
+            <div class="version-actions">
+              <button type="submit">儲存對照</button>
+              <button type="button" id="mapping-remove" disabled>清除對照</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="mapping-message" role="status"></p>
+        <ul id="mapping-list" aria-label="已儲存的站點對照"></ul>
+      </details>
+    <aside class="map-panel route-panel">
+      <h2>路徑試算</h2>
+      <p>選擇起點與終點，或依序點選地圖上的兩個點位。</p>
+      <form id="route-form">
+        <label for="route-from">起點</label>
+        <select id="route-from" required disabled><option value="">選擇起點</option></select>
+        <label for="route-to">終點</label>
+        <select id="route-to" required disabled><option value="">選擇終點</option></select>
+        <button type="submit" id="route-submit" disabled>計算最短路徑</button>
+      </form>
+      <div id="route-result" role="status"></div>
+      <p>依道路方向與點位間距離計算。適用於路網連通性檢查。</p>
+      <details id="map-validation">
+        <summary>匯入檢查</summary>
+        <ul id="validation-list"></ul>
+      </details>
+    </aside>
+    </div>
+  </div>
+</main>
+<script><!-- MAP-SCRIPT --></script>
+</body>
+</html>

@@ -34,7 +34,22 @@ pub fn catalog() -> Value {
         json!({"role":"rcs","method":"POST","path":"/api/sim/blocking-demo","title":"內部測試：B 點占用位置設定","direction":"RCS 畫面 → RCS → 三台模擬車","request":{},"response":{"task":{"from":"A","to":"B","requested_vehicle":"CT-SIM-01","status":"QUEUED"},"message":"情境已建立"},"notes":"HTTP 201。需要三車連線待命且沒有未完成任務或未確認預留；直接設定 01 在 P1、02 在 B、03 在 P3，建立指定 01 的 A→B 任務，開啟派車。保留既有歷史與各車暫停狀態。"}),
         json!({"role":"agv","method":"POST","path":"/api/sim/position","title":"車端設定模擬位置（內部）","direction":"RCS → 指定模擬車","request":{"node":"P2"},"response":{"vehicle_id":"CT-SIM-02","station":"P2","active":null},"notes":"只接受 X-Lab-Source: rcs 的本機示範請求；該標頭不是正式身分驗證。請透過 RCS /api/sim/park 操作，以檢查其他車占用與預留。車端有任務或待送回報時拒絕。"})
     ]);
-    entries.push(json!({"role":"all","method":"GET","path":"/api/map","title":"讀取可行駛路網","direction":"操作畫面 → 本頁服務","request":null,"response":{"nodes":"站點與路口座標","edges":"含方向、示意長度的路段"},"notes":"36 個節點、41 條路段；J2→J5 單向，其餘雙向。位置與長度是示意單位，不是真實公尺。實際路徑以 RCS 核准的 path 為準。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/versions","title":"列出地圖版本","direction":"操作畫面 → RCS","request":null,"response":{"active":"派車版本 ID","versions":"已保存版本","operation_blocker":"目前切換限制"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/version","title":"比較地圖版本","direction":"操作畫面 → RCS","request":{"id":"查詢參數，版本 ID"},"response":{"graph":"點位及通行方向","diff":"與派車版本的差異","eligibility":"版本相容性"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/versions","title":"儲存路網版本","direction":"操作畫面 → RCS","request":{"name":"版本名稱","source":"ebd 或 dispatch","graph":"EBD 點位及通行方向","base":"dispatch 的目前版本","close":"dispatch 可選的關閉方向"},"response":{"id":"版本 ID"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/activate","title":"啟用派車版本","direction":"操作畫面 → RCS","request":{"version":"目標版本","expected_active":"比較時的派車版本"},"response":{"active":"啟用後的版本 ID"},"notes":"限定相容模擬路網，且 RCS 暫停派發、車況與資源符合切換條件。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/stations","title":"查詢版本的站點與 Tag 對照","direction":"操作畫面 → RCS","request":{"id":"EBD 地圖版本 ID"},"response":{"graph":"該版路網","stations":"Tag 對照與編輯修訂號"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/stations","title":"儲存版本的站點與 Tag 對照","direction":"操作畫面 → RCS","request":{"version":"EBD 地圖版本 ID","tag":"點位編號","expected_revision":"編輯前的修訂號","action":"save 或 remove","mapping":"儲存時提供用途、代號、名稱與模擬車起點"},"response":{"stations":"最新 Tag 對照與修訂號"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/simulation","title":"查詢 EBD 單車模擬位置與到站","direction":"操作畫面 → RCS → AGV01","request":null,"response":{"simulation":"車端座標、經過路段、進度、到站時間"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/simulation","title":"派發 EBD 單車模擬任務","direction":"操作畫面 → RCS → AGV01","request":{"version":"EBD 地圖版本","revision":"站點修訂號","action":"move 或 reset","request_id":"UUID","target":"move 的目標 Tag"},"response":{"simulation":"AGV01 接單與進度"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/operating","title":"查詢 RCS 啟用地圖","direction":"操作畫面 → RCS","request":null,"response":{"data":"啟用版本、是否 EBD、是否開放派車"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/active-stations","title":"取得啟用 EBD 站點","direction":"操作畫面 → RCS","request":null,"response":{"data":"EBD 路網與站點對照"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/move","title":"建立 EBD 點到點模擬任務","direction":"操作畫面 → RCS","request":{"version":"啟用的 EBD 地圖版本","request_id":"UUID","from":"目前 Tag 或其站點代號","to":"目的地 Tag 或站點代號"},"response":{"data":"AGV01 確認派送及位置"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/operating","title":"讀取 RCS 啟用版本","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用版本、是否 EBD、是否開放派車"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/active-stations","title":"讀取可下單的 EBD 站點","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用地圖的站點代號與 Tag"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/simulation","title":"讀取 EBD 模擬進度","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"車端位置及到站結果"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"POST","path":"/api/maps/move","title":"提交 EBD 點到點模擬任務","direction":"操作畫面 → 介接入口 → RCS","request":{"version":"啟用的 EBD 地圖版本","request_id":"UUID","from":"目前 Tag 或其站點代號","to":"目的地 Tag 或站點代號"},"response":{"data":"RCS 核准的路徑與 AGV01 接單狀態"}}));
+    entries.push(json!({"role":"all","method":"GET","path":"/api/map","title":"讀取可行駛路網","direction":"操作畫面 → 本頁服務","request":null,"response":{"nodes":"站點與路口座標","edges":"含方向、示意長度的路段"},"notes":"RCS 回傳目前啟用的模擬路網與 version_id。位置與長度使用示意單位，實際路徑以 RCS 核准的 path 為準。"}));
     for role in ["rcs"] {
         entries.push(json!({"role":role,"method":"POST","path":"/api/roads/recover","title":"取消後的模擬車復歸","direction":"操作員 → RCS → 模擬車","request":{"vehicle_id":"CT-SIM-01","node":"P1"},"response":{"ok":true,"node":"P1","vehicle_id":"CT-SIM-01"},"notes":"僅供本機模擬：直接設定空閒車位置到 P1/P2/P3/I1/I2，並解除該車待確認的路徑預約。必須連線、無車端任務、回報送完；目標不得被其他車占用或預約。這是人工復歸，不是行駛或真車控制。正常讓位及搬運不使用此 API。"}));
     }
@@ -163,7 +178,7 @@ mod tests {
     fn inventory_has_unique_routes_and_correct_counts() {
         let v = super::catalog();
         let entries = v["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 92);
+        assert_eq!(entries.len(), 107);
         let mut keys = std::collections::HashSet::new();
         let mut count = 0;
         for e in entries {
@@ -176,6 +191,6 @@ mod tests {
                 1
             };
         }
-        assert_eq!(count, 130);
+        assert_eq!(count, 145);
     }
 }
