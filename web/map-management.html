@@ -115,30 +115,43 @@
             <label for="mapping-purpose">用途</label>
             <select id="mapping-purpose">
               <option value="waypoint">路徑（預設：僅供車輛經過，無其他功能）</option>
-              <option value="transfer">取放料站</option>
-              <option value="charging">充電</option>
-              <option value="standby">待命</option>
-              <option value="yield">避讓</option>
-              <option value="idle">空閒停車</option>
+              <option value="transfer">取放料站（機台交接位，可配置設備模型）</option>
+              <option value="charging">充電（低電量自動回充站，可配置充電樁）</option>
+              <option value="standby">待命（產線熱區待命位，無設備）</option>
+              <option value="yield">避讓（會車讓道專用點，無設備）</option>
+              <option value="idle">空閒停車（長時閒置停車格，無設備）</option>
             </select>
-            <p class="sub">未特別設定的 Tag 預設皆為「路徑」，僅供車輛行駛經過；有取放料、充電或待命等功能的 Tag 才需另設用途。</p>
+            <p class="sub purpose-hint" id="mapping-purpose-help"></p>
+            <details class="purpose-guide">
+              <summary>第一次設定？查看 6 種用途與設備說明</summary>
+              <ul>
+                <li><strong>路徑</strong>：未設定的 Tag 預設皆為路徑，只供行駛經過，不畫設備。</li>
+                <li><strong>取放料站</strong>：可建立搬運取放料任務，會顯示對應機台 3D 模型。</li>
+                <li><strong>充電</strong>：車輛電量低於門檻時自動前往充電，會顯示充電站。</li>
+                <li><strong>避讓（讓位第 1 優先）</strong>：設在主幹道旁支線，擋路空閒車最優先退到此處，<strong>無設備</strong>。</li>
+                <li><strong>待命（讓位第 2 優先）</strong>：設在產線附近準備接單，無可用避讓點時次優先讓位，<strong>無設備</strong>。</li>
+                <li><strong>空閒停車（讓位第 3 優先）</strong>：設在廠區角落長時停放，避讓與待命都滿時才使用，<strong>無設備</strong>。</li>
+              </ul>
+            </details>
             <label for="mapping-code">站點代號</label>
             <input id="mapping-code" type="text" maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="例如 A 或 CHG1" required>
             <label for="mapping-label">站點名稱（選填）</label>
             <input id="mapping-label" type="text" maxlength="60" placeholder="例如 組裝機取料口">
-            <label for="mapping-model">設備 3D 模型（選填）</label>
-            <select id="mapping-model">
-              <option value="">自動判斷</option>
-            </select>
-            <label for="mapping-side">設備相對方位（依 AGV 車頭方向，選填）</label>
-            <select id="mapping-side">
-              <option value="">自動（依地圖配置／充電站右側）</option>
-              <option value="front">AGV 車頭（正前方）</option>
-              <option value="rear">AGV 車尾（正後方）</option>
-              <option value="left">AGV 左側</option>
-              <option value="right">AGV 右側</option>
-              <option value="center">TAG 正上方（車體上方／內部）</option>
-            </select>
+            <div id="mapping-equipment-fields">
+              <label for="mapping-model">設備 3D 模型（選填）</label>
+              <select id="mapping-model">
+                <option value="">自動判斷</option>
+              </select>
+              <label for="mapping-side">設備相對方位（依 AGV 車頭方向，選填）</label>
+              <select id="mapping-side">
+                <option value="">自動（依地圖配置／充電站右側）</option>
+                <option value="front">AGV 車頭（正前方）</option>
+                <option value="rear">AGV 車尾（正後方）</option>
+                <option value="left">AGV 左側</option>
+                <option value="right">AGV 右側</option>
+                <option value="center">TAG 正上方（車體上方／內部）</option>
+              </select>
+            </div>
             <div class="version-actions">
               <button type="submit">儲存對照</button>
               <button type="button" id="mapping-remove" disabled>清除對照</button>

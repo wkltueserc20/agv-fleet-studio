@@ -455,8 +455,8 @@
       ctx.fill();
       ctx.font = "700 10px system-ui";
       ctx.fillText("車頭" + (Number.isFinite(hDeg) ? " " + Math.round(hDeg) + "°" : ""), hx + 5, hy - 4);
-      // Draw equipment placement preview box when purpose !== waypoint
-      if (purposeSelect.value !== "waypoint") {
+      // Draw equipment placement preview box only for equipment purposes (transfer / charging).
+      if (purposeSelect.value === "transfer" || purposeSelect.value === "charging") {
         const side = sideSelect.value || (purposeSelect.value === "charging" ? "right" : "front");
         const isCharger = modelSelect.value === "EQP-006" || modelSelect.value === "EQP-007" || (!modelSelect.value && purposeSelect.value === "charging");
         let px = node.x, py = node.y, w = isCharger ? 600 : 1400, h = isCharger ? 600 : 1600;
@@ -944,10 +944,29 @@
     if (id && String(mappingVersion?.id) !== id) loadStations(id);
   }
 
+  const purposeHelpText = {
+    waypoint: "路徑點僅供車輛行駛經過，不需填代號，也不會顯示設備。",
+    transfer: "取放料站可執行搬運取料／放料，並可指定機台 3D 模型與相對方位。",
+    charging: "充電站供低電量車輛自動前往充電，並可指定充電樁模型與方位。",
+    standby: "待命點位於產線附近準備接單（自動讓位第 2 優先），僅顯示地面停靠點、無設備。",
+    yield: "避讓點供主車道有車通過時讓空閒車暫時避讓（自動讓位第 1 優先），僅顯示地面停靠點、無設備。",
+    idle: "空閒停車點供長時無任務車輛停放（自動讓位第 3 優先），僅顯示地面停靠點、無設備。",
+  };
+
   function selectPurpose() {
-    const isWaypoint = purposeSelect.value === "waypoint";
+    const purpose = purposeSelect.value;
+    const isWaypoint = purpose === "waypoint";
+    const hasEquipment = purpose === "transfer" || purpose === "charging";
     codeInput.required = !isWaypoint;
     codeInput.placeholder = isWaypoint ? "路徑可免填代號" : "例如 A 或 CHG1";
+    const help = get("mapping-purpose-help");
+    if (help) help.textContent = purposeHelpText[purpose] || "";
+    const eqFields = get("mapping-equipment-fields");
+    if (eqFields) eqFields.hidden = !hasEquipment;
+    if (!hasEquipment) {
+      modelSelect.value = "";
+      sideSelect.value = "";
+    }
   }
 
   function renderMappingList() {

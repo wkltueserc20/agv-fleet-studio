@@ -1197,6 +1197,9 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         }
         _ if r.method == "POST" && r.path.starts_with("/api/cancel/") => {
             let id = r.path.trim_start_matches("/api/cancel/");
+            if id.starts_with("EBD-") {
+                return map_versions::ebd_sim::cancel_task(s, id);
+            }
             let assigned_port;
             {
                 let mut s = s.lock().unwrap();

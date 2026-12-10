@@ -23,6 +23,9 @@ struct RequestMove {
 enum Action {
     Move { target: String },
     Transport { from: String, to: String },
+    Cancel,
+    Fault { #[serde(default)] reason: Option<String> },
+    Recover,
     Reset,
 }
 
@@ -39,6 +42,10 @@ struct Command {
     pickup_index: Option<usize>,
     #[serde(default)]
     charging_tags: Option<BTreeSet<String>>,
+    #[serde(default)]
+    cancel: bool,
+    #[serde(default)]
+    fault: Option<String>,
 }
 
 struct Run {
@@ -124,7 +131,11 @@ impl Run {
                 Some([&a.0, &b.0]),
             )
         };
-        let status = if self.command.reset {
+        let status = if self.command.fault.is_some() {
+            "FAULTED"
+        } else if self.command.cancel {
+            "CANCELED"
+        } else if self.command.reset {
             "READY"
         } else if complete {
             "ARRIVED"
@@ -133,28 +144,34 @@ impl Run {
         };
         let (battery_percent, charging) = self.current_battery();
         let battery = battery_percent.round() as u64;
-        let (loaded, phase) = match self.command.pickup_index {
-            Some(pi) if !self.command.reset => {
-                if complete {
-                    (false, "放料完成（EBD 搬運）")
-                } else if current >= pi {
-                    (true, "載料送往終點（EBD 搬運）")
-                } else {
-                    (false, "前往取料站（EBD 搬運）")
-                }
-            }
-            _ => (
-                false,
-                if charging {
-                    "充電中（EBD 模擬）"
-                } else {
-                    match status {
-                        "MOVING" => "行駛中（EBD 模擬）",
-                        "ARRIVED" => "已到站（EBD 模擬）",
-                        _ => "待命中（EBD 模擬）",
+        let (loaded, phase) = if let Some(ref reason) = self.command.fault {
+            (false, reason.as_str())
+        } else if self.command.cancel {
+            (false, "已取消（EBD 安全停靠）")
+        } else {
+            match self.command.pickup_index {
+                Some(pi) if !self.command.reset => {
+                    if complete {
+                        (false, "放料完成（EBD 搬運）")
+                    } else if current >= pi {
+                        (true, "載料送往終點（EBD 搬運）")
+                    } else {
+                        (false, "前往取料站（EBD 搬運）")
                     }
-                },
-            ),
+                }
+                _ => (
+                    false,
+                    if charging {
+                        "充電中（EBD 模擬）"
+                    } else {
+                        match status {
+                            "MOVING" => "行駛中（EBD 模擬）",
+                            "ARRIVED" => "已到站（EBD 模擬）",
+                            _ => "待命中（EBD 模擬）",
+                        }
+                    },
+                ),
+            }
         };
         let pickup_node = self
             .command
@@ -171,7 +188,7 @@ impl Run {
             "vehicle_id":vehicle_id(),"status":status,"map_loaded":self.loaded.is_some(),"x":x,"y":y,"current_node":if complete {Some(&a.0)} else {None},
             "edge":edge,"path":path.iter().map(|point| &point.0).collect::<Vec<_>>(),
             "remaining_path":remaining_path,
-            "loaded":loaded,"phase":phase,"pickup_node":pickup_node,
+            "loaded":loaded,"phase":phase,"pickup_node":pickup_node,"fault_reason":self.command.fault,
             "battery":battery,"battery_percent":(battery_percent * 10.0).round() / 10.0,"charging":charging,
             "distance_mm":total,"progress":if total == 0.0 {100.0} else {100.0 * covered / total},
             "started_at":self.started_at,"sample_at":now(),
@@ -192,6 +209,39 @@ pub(crate) fn vehicle(request: &Request) -> Response {
         Ok(value) => value,
         Err(reply) => return reply,
     };
+    // Special immediate control commands: cancel moving task or inject simulated fault.
+    if command.cancel || command.fault.is_some() {
+        let Some(current) = motion.as_ref() else {
+            return error(409, "車端尚未載入 EBD 地圖。");
+        };
+        let (bat, _) = current.current_battery();
+        let path = &current.command.path;
+        let total = *current.cumulative.last().unwrap();
+        let covered = (current.started.elapsed().as_secs_f64() * SPEED_MM_PER_SECOND).min(total);
+        let idx = current
+            .cumulative
+            .partition_point(|l| *l <= covered)
+            .saturating_sub(1);
+        let stop_idx = if covered >= total { idx } else { (idx + 1).min(path.len() - 1) };
+        let stop_point = path[stop_idx].clone();
+        let next_cmd = Command {
+            id: command.id,
+            version: current.command.version,
+            revision: current.command.revision,
+            expected: Some(current.command.id.clone()),
+            path: vec![stop_point],
+            reset: false,
+            map: None,
+            pickup_index: None,
+            charging_tags: Some(current.charging_tags.clone()),
+            cancel: command.cancel,
+            fault: command.fault,
+        };
+        let run = Run::new(next_cmd, current.loaded.clone(), bat, current.charging_tags.clone());
+        let sample = run.sample();
+        *motion = Some(run);
+        return ok(json!({"simulation":sample}));
+    }
     if command.path.is_empty()
         || command.path.len() > MAX_PATH
         || command.path.iter().any(|(tag, x, y)| {
@@ -342,10 +392,46 @@ fn relay(port: u16, method: &str, payload: Value) -> Response {
     }
 }
 
+static EBD_DISPATCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static LAST_KNOWN_NODE: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+
+fn dispatch_guard() -> std::sync::MutexGuard<'static, ()> {
+    EBD_DISPATCH_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn remember_node(vid: &str, sample: &Value) {
+    let tag = sample["current_node"].as_str().or_else(|| {
+        sample["remaining_path"]
+            .as_array()
+            .and_then(|p| p.first())
+            .and_then(Value::as_str)
+    });
+    if let Some(tag) = tag {
+        if let Ok(mut map) = LAST_KNOWN_NODE.get_or_init(|| Mutex::new(BTreeMap::new())).lock() {
+            map.insert(vid.to_owned(), tag.to_owned());
+        }
+    }
+}
+
+fn last_known_node(vid: &str) -> Option<String> {
+    LAST_KNOWN_NODE
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .ok()
+        .and_then(|map| map.get(vid).cloned())
+}
+
 pub(super) fn vehicle_state_for(vid: &str) -> Result<Value, String> {
     let port = vehicle_port(vid).ok_or_else(|| format!("找不到指定的模擬車 {vid}。"))?;
     http(port, "GET", VEHICLE_PATH, Value::Null)
-        .map(|data| data["simulation"].clone())
+        .map(|data| {
+            let sim = data["simulation"].clone();
+            remember_node(vid, &sim);
+            sim
+        })
         .map_err(|_| format!("無法讀取 {vid} 的 EBD 模擬位置。"))
 }
 
@@ -431,6 +517,58 @@ pub(super) fn initialize(version: &Version) -> Result<(), String> {
     Ok(())
 }
 
+const EBD_CLEARANCE_MM: f64 = 1250.0;
+
+fn clearance_radius_mm(graph: &Graph) -> f64 {
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (x, y) in graph.nodes.values() {
+        min_x = min_x.min(*x);
+        max_x = max_x.max(*x);
+        min_y = min_y.min(*y);
+        max_y = max_y.max(*y);
+    }
+    if (max_x - min_x).max(max_y - min_y) >= 5000.0 {
+        EBD_CLEARANCE_MM
+    } else {
+        1.0
+    }
+}
+
+fn expand_clearance(graph: &Graph, blocked: &mut BTreeSet<String>, center_tag: &str, radius_mm: f64) {
+    blocked.insert(center_tag.to_owned());
+    let Some(&(cx, cy)) = graph.nodes.get(center_tag) else {
+        return;
+    };
+    if radius_mm <= 1.0 {
+        return;
+    }
+    for (tag, &(x, y)) in &graph.nodes {
+        if (x - cx).hypot(y - cy) < radius_mm {
+            blocked.insert(tag.clone());
+        }
+    }
+}
+
+fn yield_candidates(version: &Version) -> Vec<String> {
+    let mut ranked: Vec<(u8, String)> = version
+        .stations
+        .by_tag
+        .iter()
+        .filter_map(|(tag, s)| {
+            let prio = match s.purpose {
+                StationPurpose::Yield => 0,
+                StationPurpose::Standby => 1,
+                StationPurpose::Idle => 2,
+                _ => return None,
+            };
+            Some((prio, tag.clone()))
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, tag)| tag).collect()
+}
+
 fn charging_tags_of(version: &Version) -> BTreeSet<String> {
     version
         .stations
@@ -455,6 +593,36 @@ fn reset_vehicle(version: &Version, vid: &str, spawn: &str, current: &Value, id:
             map: Some(version.graph.clone()),
             pickup_index: None,
             charging_tags: Some(charging_tags_of(version)),
+            cancel: false,
+            fault: None,
+        },
+    )
+}
+
+fn recover_vehicle(version: &Version, vid: &str, current: &Value, id: String) -> Response {
+    let stop_tag = current["current_node"]
+        .as_str()
+        .filter(|t| version.graph.nodes.contains_key(*t))
+        .map(str::to_owned)
+        .or_else(|| spawn_tag_for(version, vid));
+    let Some(tag) = stop_tag else {
+        return error(409, "無法確認復歸停靠點。");
+    };
+    let (x, y) = version.graph.nodes[&tag];
+    send_to(
+        vid,
+        Command {
+            id,
+            version: version.id,
+            revision: version.stations.revision,
+            expected: current["id"].as_str().map(str::to_owned),
+            path: vec![(tag, x, y)],
+            reset: true,
+            map: Some(version.graph.clone()),
+            pickup_index: None,
+            charging_tags: Some(charging_tags_of(version)),
+            cancel: false,
+            fault: None,
         },
     )
 }
@@ -496,6 +664,9 @@ fn submit(
                         .is_some_and(|path| path.last().is_some_and(|tag| tag == to))
                     && current["status"] != "READY"
             }
+            Action::Cancel => current["status"] == "CANCELED",
+            Action::Fault { .. } => current["status"] == "FAULTED",
+            Action::Recover => current["status"] == "READY",
         };
         return if synced(&current, version) && same_action {
             ok(json!({"simulation":current}))
@@ -503,11 +674,65 @@ fn submit(
             error(409, "請求編號已使用。")
         };
     }
+    match &movement.action {
+        Action::Cancel => {
+            return send_to(
+                vid,
+                Command {
+                    id: movement.request_id,
+                    version: version.id,
+                    revision: version.stations.revision,
+                    expected: current["id"].as_str().map(str::to_owned),
+                    path: Vec::new(),
+                    reset: false,
+                    map: None,
+                    pickup_index: None,
+                    charging_tags: None,
+                    cancel: true,
+                    fault: None,
+                },
+            );
+        }
+        Action::Fault { reason } => {
+            let msg = reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("EBD 模擬異常（安全停機）")
+                .to_owned();
+            return send_to(
+                vid,
+                Command {
+                    id: movement.request_id,
+                    version: version.id,
+                    revision: version.stations.revision,
+                    expected: current["id"].as_str().map(str::to_owned),
+                    path: Vec::new(),
+                    reset: false,
+                    map: None,
+                    pickup_index: None,
+                    charging_tags: None,
+                    cancel: false,
+                    fault: Some(msg),
+                },
+            );
+        }
+        Action::Recover => {
+            return recover_vehicle(version, vid, &current, movement.request_id);
+        }
+        Action::Reset => {
+            if current["status"] == "MOVING" {
+                return error(409, "該模擬車正在執行模擬移動，請先取消任務再重置。");
+            }
+            return reset_vehicle(version, vid, &spawn, &current, movement.request_id);
+        }
+        _ => {}
+    }
+    if current["status"] == "FAULTED" {
+        return error(409, "該模擬車處於異常狀態，請先執行故障復歸。");
+    }
     if current["status"] == "MOVING" {
         return error(409, "該模擬車正在執行模擬移動。");
-    }
-    if matches!(movement.action, Action::Reset) {
-        return reset_vehicle(version, vid, &spawn, &current, movement.request_id);
     }
     if !synced(&current, version) {
         if !allow_initial_sync {
@@ -546,40 +771,51 @@ fn submit(
             }
             (Some(from), to, true)
         }
-        Action::Reset => unreachable!(),
+        Action::Reset | Action::Cancel | Action::Fault { .. } | Action::Recover => unreachable!(),
     };
+    let clearance = clearance_radius_mm(&version.graph);
     let mut blocked = BTreeSet::new();
-    for (other_id, _) in configured_vehicles(version) {
+    for (other_id, spawn_tag) in configured_vehicles(version) {
         if other_id == vid {
             continue;
         }
         let Ok(other) = vehicle_state_for(other_id) else {
+            // Conservative lock: offline vehicle retains its last known position + clearance envelope.
+            let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
+            expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
             continue;
         };
         if !synced(&other, version) {
+            let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
+            expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
             continue;
         }
         if other["status"] == "MOVING" {
-            // Progressive segment release: only block nodes the other AGV has NOT passed yet.
+            // Progressive segment release + safety clearance envelope on remaining unpassed nodes.
             let active_nodes = other["remaining_path"]
                 .as_array()
                 .or_else(|| other["path"].as_array());
             if let Some(other_path) = active_nodes {
                 for node in other_path.iter().filter_map(Value::as_str) {
-                    if node == target || leg_from.as_deref() == Some(node) {
-                        return error(
-                            409,
-                            &format!("任務站點與 {other_id} 尚未通過的路段衝突。"),
-                        );
-                    }
-                    blocked.insert(node.to_owned());
+                    expand_clearance(&version.graph, &mut blocked, node, clearance);
                 }
             }
         } else if let Some(occupied) = other["current_node"].as_str() {
-            if occupied == target || leg_from.as_deref() == Some(occupied) {
-                return error(409, &format!("任務站點 Tag {occupied} 目前已被 {other_id} 占用。"));
-            }
-            blocked.insert(occupied.to_owned());
+            expand_clearance(&version.graph, &mut blocked, occupied, clearance);
+        }
+    }
+    if blocked.contains(&target) {
+        return error(
+            409,
+            &format!("目的地 Tag {target} 目前被其他模擬車占用或位於其安全干涉區內。"),
+        );
+    }
+    if let Some(ref pickup) = leg_from {
+        if blocked.contains(pickup) {
+            return error(
+                409,
+                &format!("取料站 Tag {pickup} 目前被其他模擬車占用或位於其安全干涉區內。"),
+            );
         }
     }
     let (path, pickup_index) = if let Some(pickup) = leg_from {
@@ -630,6 +866,8 @@ fn submit(
             map: None,
             pickup_index,
             charging_tags: Some(charging_tags_of(version)),
+            cancel: false,
+            fault: None,
         },
     )
 }
@@ -771,24 +1009,33 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
         if dirty {
             save(&mut state);
         }
-        // Check automatic low-battery recharge to a free charging Tag (e.g. Tag 23).
+        // Check automatic low-battery recharge to a reachable charging Tag (e.g. PS1 / Tag 1).
+        // If a reachable charging Tag is occupied by an idle AGV that does NOT need charging
+        // (battery >= general_below or >= target), auto-yield it out of the charging station!
         if state.auto_dispatch && state.storage_error.is_none() {
             let policy = state.charging.policy;
             let chg_tags = charging_tags_of(version);
             if !chg_tags.is_empty() {
-                let mut occupied_or_targeted = BTreeSet::new();
-                for (_, sample) in &snapshots {
+                let mut occupied_by: BTreeMap<String, (String, &Value)> = BTreeMap::new();
+                let mut targeted: BTreeSet<String> = BTreeSet::new();
+                for (ov, sample) in &snapshots {
                     if let Some(n) = sample["current_node"].as_str() {
-                        occupied_or_targeted.insert(n.to_owned());
+                        occupied_by.insert(n.to_owned(), (ov.clone(), sample));
                     }
                     if sample["status"] == "MOVING" {
                         if let Some(last) = sample["path"].as_array().and_then(|p| p.last()).and_then(Value::as_str) {
-                            occupied_or_targeted.insert(last.to_owned());
+                            targeted.insert(last.to_owned());
                         }
                     }
                 }
                 for (vid, sample) in &snapshots {
-                    if sample["status"] == "MOVING" {
+                    if sample["status"] == "MOVING" || sample["status"] == "FAULTED" {
+                        continue;
+                    }
+                    if state.tasks.iter().any(|t| {
+                        t.assigned_vehicle.as_deref() == Some(vid.as_str())
+                            && !terminal(&t.status)
+                    }) {
                         continue;
                     }
                     let Some(cur) = sample["current_node"].as_str() else { continue };
@@ -796,11 +1043,39 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
                         continue;
                     }
                     let bat = sample["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
-                    if bat < policy.general_below as f64 {
-                        if let Some(free_chg) = chg_tags.iter().find(|tag| !occupied_or_targeted.contains(*tag)) {
-                            auto_charge_plan = Some((vid.clone(), cur.to_owned(), free_chg.clone(), bat.round() as u64));
-                            break;
-                        }
+                    if bat >= policy.general_below as f64 {
+                        continue;
+                    }
+                    // Gather all reachable charging tags sorted by shortest path distance.
+                    let mut reachable: Vec<(f64, String)> = chg_tags
+                        .iter()
+                        .filter(|tag| !targeted.contains(*tag))
+                        .filter_map(|tag| {
+                            shortest_avoiding(&version.graph, cur, tag, &BTreeSet::new())
+                                .map(|p| (path_length_mm(&p), tag.clone()))
+                        })
+                        .collect();
+                    reachable.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    // Prefer a free reachable charging tag first; otherwise pick one whose occupant does NOT need charging.
+                    let chosen = reachable
+                        .iter()
+                        .find(|(_, tag)| !occupied_by.contains_key(tag))
+                        .or_else(|| {
+                            reachable.iter().find(|(_, tag)| {
+                                occupied_by.get(tag).is_some_and(|(occ_id, occ_sample)| {
+                                    occ_id != vid
+                                        && occ_sample["status"] != "MOVING"
+                                        && occ_sample["status"] != "FAULTED"
+                                        && occ_sample["battery_percent"]
+                                            .as_f64()
+                                            .unwrap_or(DEFAULT_EBD_BATTERY)
+                                            >= (policy.general_below.min(policy.target) as f64)
+                                })
+                            })
+                        });
+                    if let Some((_, chg_tag)) = chosen {
+                        auto_charge_plan = Some((vid.clone(), cur.to_owned(), chg_tag.clone(), bat.round() as u64));
+                        break;
                     }
                 }
             }
@@ -815,6 +1090,7 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
         );
     }
     if let Some((vid, from, chg_tag, bat)) = auto_charge_plan {
+        let _guard = dispatch_guard();
         let req_id = uuid::Uuid::new_v4().to_string();
         let reply = submit(
             version,
@@ -837,8 +1113,261 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
                 &format!("{vid} 電量 {bat}% 低於回充門檻，自動前往充電站 Tag {chg_tag}"),
             );
             record_ebd_task(&mut state, &vid, &req_id, "MOVE", &from, &chg_tag, true, "自動前往充電站");
+        } else if reply.code == 409 {
+            // Occupied charging station (by a charged AGV) or corridor blocker: auto-yield & queue!
+            let _ = try_auto_yield_and_queue(
+                shared,
+                version,
+                &vid,
+                &req_id,
+                "MOVE",
+                None,
+                &chg_tag,
+            );
         }
     }
+    // Try dispatching any QUEUED EBD tasks waiting for auto-yield to clear the corridor.
+    let queued_tasks: Vec<(String, String, String, String, String, String)> = {
+        let state = shared.lock().unwrap();
+        if !state.auto_dispatch || state.storage_error.is_some() {
+            Vec::new()
+        } else {
+            state
+                .tasks
+                .iter()
+                .filter(|t| t.id.starts_with("EBD-") && t.status == "QUEUED")
+                .filter_map(|t| {
+                    let vid = t.assigned_vehicle.clone()?;
+                    Some((t.id.clone(), t.request_id.clone(), vid, t.kind.clone(), t.from.clone(), t.to.clone()))
+                })
+                .collect()
+        }
+    };
+    for (tid, req_id, vid, kind, from_tag, to_tag) in queued_tasks {
+        let _guard = dispatch_guard();
+        let action = if kind == "TRANSPORT" {
+            Action::Transport { from: from_tag.clone(), to: to_tag.clone() }
+        } else {
+            Action::Move { target: to_tag.clone() }
+        };
+        let reply = submit(
+            version,
+            &vid,
+            RequestMove {
+                version: version.id,
+                revision: version.stations.revision,
+                request_id: req_id.clone(),
+                vehicle_id: Some(vid.clone()),
+                action,
+            },
+            None,
+            false,
+        );
+        if reply.code == 200 {
+            let body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+            let phase = body["simulation"]["phase"]
+                .as_str()
+                .unwrap_or("執行中（EBD 模擬）")
+                .to_owned();
+            let mut state = shared.lock().unwrap();
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
+                let t = now();
+                task.status = "RUNNING".into();
+                task.wait_reason = None;
+                task.wait_since = None;
+                task.phase = phase;
+                task.updated_at = t;
+                task.timing.dispatched_at = Some(t);
+                task.timing.accepted_at = Some(t);
+                log_event(
+                    &mut state,
+                    "TASK",
+                    &format!("讓位完成，自動續派 EBD 任務 {tid}（{vid}：{from_tag} → {to_tag}）"),
+                );
+                save(&mut state);
+            }
+        }
+    }
+}
+
+fn try_auto_yield_and_queue(
+    shared: &Shared<RcsState>,
+    version: &Version,
+    vid: &str,
+    req_id: &str,
+    kind: &str,
+    from_opt: Option<&str>,
+    to_tag: &str,
+) -> Option<Response> {
+    let cur = vehicle_state_for(vid).ok()?;
+    if !synced(&cur, version) || cur["status"] == "MOVING" || cur["status"] == "FAULTED" {
+        return None;
+    }
+    let start = cur["current_node"].as_str()?;
+    let ideal_path: Vec<Point> = if let Some(pickup) = from_opt {
+        let mut p1 = if start == pickup {
+            let (x, y) = version.graph.nodes[start];
+            vec![(start.to_owned(), x, y)]
+        } else {
+            shortest_avoiding(&version.graph, start, pickup, &BTreeSet::new())?
+        };
+        let p2 = shortest_avoiding(&version.graph, pickup, to_tag, &BTreeSet::new())?;
+        p1.extend(p2.into_iter().skip(1));
+        p1
+    } else {
+        shortest_avoiding(&version.graph, start, to_tag, &BTreeSet::new())?
+    };
+    let clearance = clearance_radius_mm(&version.graph);
+    let mut corridor = BTreeSet::new();
+    for (tag, _, _) in &ideal_path {
+        expand_clearance(&version.graph, &mut corridor, tag, clearance);
+    }
+    // Find idle, online, non-faulted blockers sitting inside the requester's corridor.
+    let mut blockers: Vec<(String, String)> = Vec::new();
+    let mut occupied_all = BTreeSet::new();
+    for (other_id, _) in configured_vehicles(version) {
+        if let Ok(other) = vehicle_state_for(other_id) {
+            if !synced(&other, version) {
+                continue;
+            }
+            if let Some(occ) = other["current_node"].as_str() {
+                occupied_all.insert(occ.to_owned());
+                if other_id != vid
+                    && other["status"] != "MOVING"
+                    && other["status"] != "FAULTED"
+                    && corridor.contains(occ)
+                {
+                    blockers.push((other_id.to_owned(), occ.to_owned()));
+                }
+            }
+        }
+    }
+    if blockers.is_empty() {
+        return None;
+    }
+    let candidates = yield_candidates(version);
+    if candidates.is_empty() {
+        let names: Vec<String> = blockers.iter().map(|(b, t)| format!("{b}（Tag {t}）")).collect();
+        return Some(error(
+            409,
+            &format!(
+                "路徑被 {} 阻擋；目前地圖尚未設定「避讓／待命」點位，請先在地圖管理新增避讓點。",
+                names.join("、")
+            ),
+        ));
+    }
+    let mut yield_plans: Vec<(String, String, String)> = Vec::new();
+    let mut reserved_yields = occupied_all.clone();
+    for (blocker_id, blocker_tag) in &blockers {
+        let mut best_yield: Option<(f64, String)> = None;
+        for cand in &candidates {
+            if corridor.contains(cand) || reserved_yields.contains(cand) {
+                continue;
+            }
+            if let Some(p) = shortest_avoiding(&version.graph, blocker_tag, cand, &BTreeSet::new()) {
+                let len = path_length_mm(&p);
+                if best_yield.as_ref().is_none_or(|(b, _)| len < *b) {
+                    best_yield = Some((len, cand.clone()));
+                }
+            }
+        }
+        let Some((_, y_tag)) = best_yield else {
+            return Some(error(
+                409,
+                &format!("路徑被 {blocker_id}（Tag {blocker_tag}）阻擋，且目前沒有可達的空閒避讓點。"),
+            ));
+        };
+        reserved_yields.insert(y_tag.clone());
+        yield_plans.push((blocker_id.clone(), blocker_tag.clone(), y_tag));
+    }
+    // Queue the main EBD task first, then dispatch YIELD moves for each blocker.
+    let from_tag = from_opt.unwrap_or(start).to_owned();
+    let wait_desc = yield_plans
+        .iter()
+        .map(|(b, _, y)| format!("{b} → Tag {y}"))
+        .collect::<Vec<_>>()
+        .join("、");
+    let parent_tid = {
+        let mut state = shared.lock().unwrap();
+        let t = now();
+        let short = req_id.get(..8).unwrap_or(req_id);
+        let tid = format!("EBD-{short}");
+        state.tasks.push(Task {
+            id: tid.clone(),
+            kind: kind.to_owned(),
+            parent_task: None,
+            job_id: None,
+            allow_loaded: false,
+            charge_move: false,
+            request_id: req_id.to_owned(),
+            from: from_tag.clone(),
+            to: to_tag.to_owned(),
+            status: "QUEUED".into(),
+            progress: 0,
+            phase: format!("等待自動讓位（{wait_desc}）"),
+            created_at: t,
+            updated_at: t,
+            note: format!("EBD 自動讓位排程（{vid}）"),
+            dispatch_issue: None,
+            execution_fault: None,
+            last_seq: 0,
+            assigned_vehicle: Some(vid.to_owned()),
+            requested_vehicle: Some(vid.to_owned()),
+            wait_reason: Some(format!("等待 {wait_desc} 離開干涉區")),
+            wait_since: Some(t),
+            timing: TaskTiming::default(),
+            routes: Vec::new(),
+        });
+        log_event(
+            &mut state,
+            "SYSTEM",
+            &format!("EBD 任務 {tid}（{vid}）觸發自動讓位：{wait_desc}"),
+        );
+        save(&mut state);
+        tid
+    };
+    let mut yielded = Vec::new();
+    for (blocker_id, blocker_tag, y_tag) in yield_plans {
+        let y_req = uuid::Uuid::new_v4().to_string();
+        let y_reply = submit(
+            version,
+            &blocker_id,
+            RequestMove {
+                version: version.id,
+                revision: version.stations.revision,
+                request_id: y_req.clone(),
+                vehicle_id: Some(blocker_id.clone()),
+                action: Action::Move { target: y_tag.clone() },
+            },
+            None,
+            false,
+        );
+        if y_reply.code == 200 {
+            let mut state = shared.lock().unwrap();
+            let y_tid = record_ebd_task(
+                &mut state,
+                &blocker_id,
+                &y_req,
+                "YIELD",
+                &blocker_tag,
+                &y_tag,
+                false,
+                &format!("自動讓位前往 Tag {y_tag}"),
+            );
+            if let Some(tk) = state.tasks.iter_mut().find(|t| t.id == y_tid) {
+                tk.parent_task = Some(parent_tid.clone());
+            }
+            save(&mut state);
+            yielded.push(json!({"vehicle_id": blocker_id, "from": blocker_tag, "to": y_tag, "task_id": y_tid}));
+        }
+    }
+    Some(ok(json!({
+        "queued": true,
+        "task_id": parent_tid,
+        "vehicle_id": vid,
+        "wait_reason": format!("等待 {wait_desc} 自動讓位後出發"),
+        "yielding": yielded
+    })))
 }
 
 pub(crate) fn reservations(state: &RcsState) -> Vec<Value> {
@@ -861,6 +1390,174 @@ pub(crate) fn reservations(state: &RcsState) -> Vec<Value> {
         }
     }
     out
+}
+
+pub(crate) fn cancel_task(shared: &Shared<RcsState>, task_id: &str) -> Response {
+    let (vid, version) = {
+        let mut state = shared.lock().unwrap();
+        let Some(pos) = state.tasks.iter().position(|t| t.id == task_id) else {
+            return error(404, "找不到指定的 EBD 任務。");
+        };
+        if terminal(&state.tasks[pos].status) {
+            return error(409, "此 EBD 任務已結束。");
+        }
+        if state.tasks[pos].status == "QUEUED" {
+            let t = now();
+            let vid = state.tasks[pos].assigned_vehicle.clone().unwrap_or_default();
+            state.tasks[pos].status = "CANCELED".into();
+            state.tasks[pos].phase = "已取消排隊（EBD 等待讓位）".into();
+            state.tasks[pos].wait_reason = None;
+            state.tasks[pos].wait_since = None;
+            state.tasks[pos].updated_at = t;
+            state.tasks[pos].timing.canceled_at = Some(t);
+            log_event(&mut state, "TASK", &format!("已取消排隊中的 EBD 任務 {task_id}（{vid}）"));
+            save(&mut state);
+            return ok(json!({"ok": true, "task_id": task_id, "vehicle_id": vid}));
+        }
+        let Some(vid) = state.tasks[pos].assigned_vehicle.clone() else {
+            return error(409, "此 EBD 任務沒有指派車輛。");
+        };
+        let Some(version) = state.maps.active_ebd().cloned() else {
+            return error(409, "目前沒有啟用的 EBD 地圖版本。");
+        };
+        (vid, version)
+    };
+    let reply = submit(
+        &version,
+        &vid,
+        RequestMove {
+            version: version.id,
+            revision: version.stations.revision,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            vehicle_id: Some(vid.clone()),
+            action: Action::Cancel,
+        },
+        None,
+        false,
+    );
+    if reply.code != 200 {
+        return reply;
+    }
+    let body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    let stop_node = body["simulation"]["current_node"]
+        .as_str()
+        .unwrap_or("未知");
+    let mut state = shared.lock().unwrap();
+    if let Some(task) = state.tasks.iter_mut().find(|t| t.id == task_id && !terminal(&t.status)) {
+        let t = now();
+        task.status = "CANCELED".into();
+        task.phase = format!("已取消（EBD 停靠於 Tag {stop_node}）");
+        task.updated_at = t;
+        task.timing.canceled_at = Some(t);
+        log_event(
+            &mut state,
+            "TASK",
+            &format!("已取消 EBD 任務 {task_id}（{vid} 停靠於 Tag {stop_node}）"),
+        );
+        save(&mut state);
+    }
+    ok(json!({"ok": true, "task_id": task_id, "vehicle_id": vid, "stopped_at": stop_node}))
+}
+
+fn path_length_mm(path: &[Point]) -> f64 {
+    path.windows(2).map(|w| distance(&w[0], &w[1])).sum()
+}
+
+fn select_best_vehicle(
+    version: &Version,
+    goal_tag: &str,
+    forced_below: u8,
+    allow_low_battery: bool,
+) -> Result<String, String> {
+    let configured = configured_vehicles(version);
+    if configured.is_empty() {
+        return Err("目前 EBD 地圖尚未設定任何模擬車。".into());
+    }
+    let mut states: Vec<(String, Value)> = Vec::new();
+    for (vid, _) in &configured {
+        if let Ok(cur) = vehicle_state_for(vid) {
+            if synced(&cur, version) {
+                states.push(((*vid).to_owned(), cur));
+            }
+        }
+    }
+    let clearance = clearance_radius_mm(&version.graph);
+    let mut best_clear: Option<(f64, String)> = None;
+    let mut best_ideal: Option<(f64, String)> = None;
+    let mut busy_count = 0usize;
+    let mut fault_count = 0usize;
+    let mut low_bat_count = 0usize;
+    for (vid, cur) in &states {
+        let status = cur["status"].as_str().unwrap_or("");
+        if status == "MOVING" {
+            busy_count += 1;
+            continue;
+        }
+        if status == "FAULTED" {
+            fault_count += 1;
+            continue;
+        }
+        let Some(start) = cur["current_node"].as_str() else {
+            continue;
+        };
+        let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
+        if !allow_low_battery && bat < forced_below as f64 {
+            low_bat_count += 1;
+            continue;
+        }
+        let mut blocked = BTreeSet::new();
+        for (other_id, other) in &states {
+            if other_id == vid {
+                continue;
+            }
+            if other["status"] == "MOVING" {
+                let nodes = other["remaining_path"]
+                    .as_array()
+                    .or_else(|| other["path"].as_array());
+                for node in nodes.into_iter().flatten().filter_map(Value::as_str) {
+                    expand_clearance(&version.graph, &mut blocked, node, clearance);
+                }
+            } else if let Some(occ) = other["current_node"].as_str() {
+                expand_clearance(&version.graph, &mut blocked, occ, clearance);
+            }
+        }
+        if start == goal_tag {
+            if !blocked.contains(goal_tag) {
+                best_clear = Some((0.0, vid.clone()));
+            } else if best_ideal.is_none() {
+                best_ideal = Some((0.0, vid.clone()));
+            }
+            continue;
+        }
+        if !blocked.contains(goal_tag) {
+            if let Some(p) = shortest_avoiding(&version.graph, start, goal_tag, &blocked) {
+                let cost = path_length_mm(&p);
+                if best_clear.as_ref().is_none_or(|(best_cost, _)| cost < *best_cost) {
+                    best_clear = Some((cost, vid.clone()));
+                }
+                continue;
+            }
+        }
+        // Fallback: reachable without blockers (allows caller to trigger auto-yield for the blocker!).
+        if let Some(p) = shortest_avoiding(&version.graph, start, goal_tag, &BTreeSet::new()) {
+            let cost = path_length_mm(&p);
+            if best_ideal.as_ref().is_none_or(|(best_cost, _)| cost < *best_cost) {
+                best_ideal = Some((cost, vid.clone()));
+            }
+        }
+    }
+    if let Some((_, vid)) = best_clear.or(best_ideal) {
+        return Ok(vid);
+    }
+    if busy_count > 0 {
+        Err("目前沒有空閒的 EBD 車輛可供自動派車，請等候現有任務完成。".into())
+    } else if fault_count > 0 {
+        Err("EBD 車輛處於異常狀態，請先執行故障復歸。".into())
+    } else if low_bat_count > 0 {
+        Err("可用車輛電量皆低於強制回充門檻，請先前往充電站回充。".into())
+    } else {
+        Err("目前沒有可抵達目標站點的可用 EBD 車輛。".into())
+    }
 }
 
 pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
@@ -914,23 +1611,37 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
             Err(reason) => error(502, &reason),
         };
     }
-    let vid = movement
+    let requested_vid = movement
         .vehicle_id
         .as_deref()
         .filter(|id| !id.is_empty())
-        .unwrap_or(VEHICLE)
-        .to_owned();
+        .map(str::to_owned);
     let req_id_copy = movement.request_id.clone();
     let task_meta = match &movement.action {
         Action::Move { target } => Some(("MOVE", None, target.clone())),
         Action::Transport { from, to } => Some(("TRANSPORT", Some(from.clone()), to.clone())),
-        Action::Reset => None,
+        Action::Reset | Action::Cancel | Action::Fault { .. } | Action::Recover => None,
     };
+    let is_cancel = matches!(movement.action, Action::Cancel);
+    let is_fault = matches!(movement.action, Action::Fault { .. });
+    let is_recover = matches!(movement.action, Action::Recover);
     let version_clone = version.clone();
     let forced_below = state.charging.policy.forced_below;
     drop(state);
+    let _dispatch_lock = dispatch_guard();
+    let chg_tags = charging_tags_of(&version_clone);
+    let vid = if let Some(v) = requested_vid {
+        v
+    } else if let Some((_, ref from_opt, ref tgt)) = task_meta {
+        let goal = from_opt.as_deref().unwrap_or(tgt.as_str());
+        match select_best_vehicle(&version_clone, goal, forced_below, chg_tags.contains(tgt)) {
+            Ok(chosen) => chosen,
+            Err(reason) => return error(409, &reason),
+        }
+    } else {
+        VEHICLE.to_owned()
+    };
     if let Some((_, _, ref tgt)) = task_meta {
-        let chg_tags = charging_tags_of(&version_clone);
         if !chg_tags.contains(tgt) {
             if let Ok(cur) = vehicle_state_for(&vid) {
                 let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
@@ -941,6 +1652,64 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         }
     }
     let reply = submit(&version_clone, &vid, movement, None, bench);
+    if reply.code == 409 {
+        if let Some((kind, ref from_opt, ref to_tag)) = task_meta {
+            if let Some(yield_resp) = try_auto_yield_and_queue(
+                shared,
+                &version_clone,
+                &vid,
+                &req_id_copy,
+                kind,
+                from_opt.as_deref(),
+                to_tag,
+            ) {
+                return yield_resp;
+            }
+        }
+    }
+    if reply.code == 200 && (is_cancel || is_fault || is_recover) {
+        let body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+        let stop_node = body["simulation"]["current_node"].as_str().unwrap_or("未知");
+        let mut state = shared.lock().unwrap();
+        let t = now();
+        let mut changed = false;
+        for task in state.tasks.iter_mut().filter(|tk| {
+            tk.assigned_vehicle.as_deref() == Some(vid.as_str())
+                && tk.id.starts_with("EBD-")
+                && !terminal(&tk.status)
+        }) {
+            if is_cancel {
+                task.status = "CANCELED".into();
+                task.phase = format!("已取消（EBD 停靠於 Tag {stop_node}）");
+                task.timing.canceled_at = Some(t);
+            } else if is_fault {
+                task.status = "INTERRUPTED".into();
+                task.phase = body["simulation"]["phase"]
+                    .as_str()
+                    .unwrap_or("EBD 模擬異常")
+                    .to_owned();
+                task.timing.interrupted_at = Some(t);
+            } else if is_recover {
+                task.status = "CANCELED".into();
+                task.phase = format!("已人工復歸（停靠於 Tag {stop_node}）");
+                task.timing.canceled_at = Some(t);
+            }
+            task.updated_at = t;
+            changed = true;
+        }
+        if changed || is_fault || is_recover {
+            let msg = if is_cancel {
+                format!("已取消 {vid} 的 EBD 任務（停靠於 Tag {stop_node}）")
+            } else if is_fault {
+                format!("{vid} 觸發 EBD 模擬異常（停靠於 Tag {stop_node}）")
+            } else {
+                format!("{vid} 已完成 EBD 故障復歸（停靠於 Tag {stop_node}）")
+            };
+            log_event(&mut state, "SYSTEM", &msg);
+            save(&mut state);
+        }
+        return reply;
+    }
     if reply.code == 200 {
         if let Some((kind, from_opt, to_tag)) = task_meta {
             let mut body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
@@ -1015,27 +1784,30 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
     ) else {
         return error(400, "起訖點必須是啟用版本上的站點代號或 Tag。");
     };
-    let vid = if let Some(requested) = input.vehicle_id.as_deref().filter(|id| !id.is_empty()) {
-        requested.to_owned()
-    } else {
-        configured_vehicles(version)
-            .into_iter()
-            .find(|(id, _)| {
-                vehicle_state_for(id)
-                    .ok()
-                    .is_some_and(|cur| synced(&cur, version) && cur["current_node"] == from)
-            })
-            .map(|(id, _)| id.to_owned())
-            .unwrap_or_else(|| VEHICLE.to_owned())
-    };
     let is_transport = input.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("TRANSPORT"));
     let from_owned = from.to_owned();
     let to_owned = to.to_owned();
     let req_id_copy = input.request_id.clone();
     let version_clone = version.clone();
     let forced_below = state.charging.policy.forced_below;
+    let explicit_vid = input
+        .vehicle_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     drop(state);
-    if !charging_tags_of(&version_clone).contains(&to_owned) {
+    let _dispatch_lock = dispatch_guard();
+    let chg_tags = charging_tags_of(&version_clone);
+    let vid = if let Some(v) = explicit_vid.clone() {
+        v
+    } else {
+        let goal = if is_transport { from_owned.as_str() } else { to_owned.as_str() };
+        match select_best_vehicle(&version_clone, goal, forced_below, chg_tags.contains(&to_owned)) {
+            Ok(chosen) => chosen,
+            Err(reason) => return error(409, &reason),
+        }
+    };
+    if !chg_tags.contains(&to_owned) {
         if let Ok(cur) = vehicle_state_for(&vid) {
             let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_EBD_BATTERY);
             if bat < forced_below as f64 {
@@ -1052,7 +1824,12 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             None,
         )
     } else {
-        (Action::Move { target: to_owned.clone() }, Some(from_owned.as_str()))
+        let origin_check = if explicit_vid.is_some() {
+            Some(from_owned.as_str())
+        } else {
+            None
+        };
+        (Action::Move { target: to_owned.clone() }, origin_check)
     };
     let reply = submit(
         &version_clone,
@@ -1067,6 +1844,20 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         req_origin,
         false,
     );
+    if reply.code == 409 {
+        let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
+        if let Some(yield_resp) = try_auto_yield_and_queue(
+            shared,
+            &version_clone,
+            &vid,
+            &req_id_copy,
+            kind,
+            if is_transport { Some(from_owned.as_str()) } else { None },
+            &to_owned,
+        ) {
+            return yield_resp;
+        }
+    }
     if reply.code == 200 {
         let mut body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
         let phase = body["simulation"]["phase"]
@@ -1101,14 +1892,22 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
             Ok(value) if synced(&value, version) => {
                 let status_str = value["status"].as_str().unwrap_or("READY");
                 let moving = status_str == "MOVING";
+                let faulted = status_str == "FAULTED";
                 let path = value["path"].as_array();
                 let from_tag = path.and_then(|p| p.first()).and_then(Value::as_str);
                 let to_tag = path.and_then(|p| p.last()).and_then(Value::as_str);
                 let is_transport = value["pickup_node"].is_string();
                 let loaded = value["loaded"].as_bool().unwrap_or(false);
+                let sim_id = value["id"].as_str().unwrap_or("");
+                let task_id = state
+                    .tasks
+                    .iter()
+                    .find(|t| t.request_id == sim_id)
+                    .map(|t| t.id.clone())
+                    .unwrap_or_else(|| sim_id.to_owned());
                 let active = if moving {
                     Some(json!({
-                        "task_id": value["id"],
+                        "task_id": task_id,
                         "kind": if is_transport { "TRANSPORT" } else { "MOVE" },
                         "from": value["pickup_node"].as_str().or(from_tag).unwrap_or(""),
                         "to": to_tag.unwrap_or(""),
@@ -1119,10 +1918,13 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                 let phase = value["phase"].as_str().unwrap_or(match status_str {
                     "MOVING" => "行駛中（EBD 模擬）",
                     "ARRIVED" => "已到站（EBD 模擬）",
+                    "FAULTED" => "異常停機（EBD 模擬）",
                     _ => "待命中（EBD 模擬）",
                 });
-                let dispatch_eligible = !moving && state.auto_dispatch;
-                let dispatch_reason = if moving {
+                let dispatch_eligible = !moving && !faulted && state.auto_dispatch;
+                let dispatch_reason = if faulted {
+                    value["fault_reason"].as_str().or(Some("EBD 模擬異常，待故障復歸"))
+                } else if moving {
                     Some(if is_transport { "正在執行 EBD 搬運任務" } else { "正在執行 EBD 模擬移動" })
                 } else if !state.auto_dispatch {
                     Some("新任務派發已暫停")
@@ -1208,6 +2010,8 @@ mod tests {
             map: None,
             pickup_index: None,
             charging_tags: None,
+            cancel: false,
+            fault: None,
         };
         let mut run = Run::new(command, None, DEFAULT_EBD_BATTERY, BTreeSet::new());
         assert_eq!(run.sample()["status"], "MOVING");
@@ -1217,5 +2021,66 @@ mod tests {
         assert_eq!(status["current_node"], "2010");
         assert_eq!(status["arrived_at"], run.started_at + 4800);
         assert_eq!(status["x"], 2400.0);
+    }
+
+    #[test]
+    fn ebd_transport_and_battery_and_progressive_release() {
+        let command = Command {
+            id: "transport-test".into(),
+            version: 3,
+            revision: 1,
+            expected: None,
+            path: vec![
+                ("1".into(), 0.0, 0.0),
+                ("2".into(), 1000.0, 0.0),
+                ("23".into(), 2000.0, 0.0),
+            ],
+            reset: false,
+            map: None,
+            pickup_index: Some(1),
+            charging_tags: Some(BTreeSet::from(["23".into()])),
+            cancel: false,
+            fault: None,
+        };
+        let mut run = Run::new(command, None, 80.0, BTreeSet::from(["23".into()]));
+        // Mid-first-leg: not loaded yet, remaining_path has all 3 nodes.
+        let s0 = run.sample();
+        assert_eq!(s0["loaded"], false);
+        assert_eq!(s0["remaining_path"].as_array().unwrap().len(), 3);
+        // Past pickup (1000mm / 500mm/s = 2s, check at 2.5s): loaded = true, node "1" released!
+        run.started -= Duration::from_millis(2500);
+        let s1 = run.sample();
+        assert_eq!(s1["loaded"], true);
+        assert_eq!(s1["remaining_path"], json!(["2", "23"]));
+        assert!(s1["battery_percent"].as_f64().unwrap() < 80.0);
+        // After arrival + 4s charging at Tag 23 (total travel = 4s, elapsed = 8s): charging = true, battery increased.
+        run.started -= Duration::from_millis(5500);
+        let s2 = run.sample();
+        assert_eq!(s2["status"], "ARRIVED");
+        assert_eq!(s2["loaded"], false);
+        assert_eq!(s2["charging"], true);
+        assert!(s2["battery_percent"].as_f64().unwrap() > 85.0);
+    }
+
+    #[test]
+    fn ebd_clearance_envelope_detects_adjacent_station_interference() {
+        let graph = Graph {
+            nodes: BTreeMap::from([
+                ("1".into(), (2460.0, 8160.0)),
+                ("13".into(), (23528.0, 13832.0)),
+                ("1007".into(), (24630.0, 13832.0)),
+                ("1006".into(), (24630.0, 15540.0)),
+            ]),
+            directions: BTreeSet::new(),
+            headings: BTreeMap::new(),
+            edge_headings: BTreeMap::new(),
+        };
+        let r = clearance_radius_mm(&graph);
+        assert_eq!(r, EBD_CLEARANCE_MM);
+        let mut blocked = BTreeSet::new();
+        expand_clearance(&graph, &mut blocked, "13", r);
+        assert!(blocked.contains("13"));
+        assert!(blocked.contains("1007"));
+        assert!(!blocked.contains("1006"));
     }
 }

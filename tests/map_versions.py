@@ -318,6 +318,68 @@ def main() -> None:
             == "5"
         )
 
+        # 7b. Verify version rename API
+        renamed = api("/api/maps/versions/rename", {"id": vid, "name": "EBD Renamed Loop"})
+        assert renamed["name"] == "EBD Renamed Loop"
+        assert api("/api/map", service=8211)["version_name"] == "EBD Renamed Loop"
+
+        # 7c. Verify RCS auto-selects nearest vehicle when vehicle_id is omitted + EBD cancel + Fault/Recover
+        tr = api(
+            "/api/maps/simulation",
+            {
+                "version": vid,
+                "revision": rev,
+                "vehicle_id": None,
+                "action": "transport",
+                "request_id": str(uuid.uuid4()),
+                "from": "3",
+                "to": "1",
+            },
+        )
+        assert tr.get("task_id", "").startswith("EBD-")
+        assert tr["simulation"]["vehicle_id"] == "CT-SIM-01"
+        canceled = api(f"/api/cancel/{tr['task_id']}", {})
+        assert canceled["ok"] is True
+        snap = api("/api/snapshot", service=8211)
+        tr_task = next(t for t in snap["rcs"]["tasks"] if t["id"] == tr["task_id"])
+        assert tr_task["status"] == "CANCELED"
+
+        # Fault blocks new move until recovered
+        api(
+            "/api/maps/simulation",
+            {
+                "version": vid,
+                "revision": rev,
+                "vehicle_id": "CT-SIM-01",
+                "action": "fault",
+                "reason": "Test drive fault",
+                "request_id": str(uuid.uuid4()),
+            },
+        )
+        api(
+            "/api/maps/simulation",
+            {
+                "version": vid,
+                "revision": rev,
+                "vehicle_id": "CT-SIM-01",
+                "action": "move",
+                "target": "2",
+                "request_id": str(uuid.uuid4()),
+            },
+            expected=409,
+        )
+        rec = api(
+            "/api/maps/simulation",
+            {
+                "version": vid,
+                "revision": rev,
+                "vehicle_id": "CT-SIM-01",
+                "action": "recover",
+                "request_id": str(uuid.uuid4()),
+            },
+        )
+        assert rec["simulation"]["status"] == "READY"
+
         # 8. Roll back to version 0 and delete version 1
         api("/api/dispatch", {"enabled": False})
         wait(lambda: api("/api/maps/versions")["operation_blocker"] is None)
