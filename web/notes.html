@@ -1,109 +1,115 @@
 <article class="project-notes" id="project-notes" aria-labelledby="notes-title">
-  <section class="panel notes-section" id="notes-charging"><div class="panel-head"><h2>一般與強制回充</h2></div><div class="panel-body"><p>RCS「回充設定」可調門檻和目標，預設一般低於 35%、強制低於 20%、完成 80%。一般回充讓待派工作優先。強制回充暫停接新單，已保留的搬運作業可先完成。</p><p>CHG1／CHG2 同一時間各保留一台車。如果兩站都忙，低電量車留在已確認的安全點位等候。車端確認到站才開始充電；達標且確認離站後才釋放站位。發生重啟或移動異常時保留站位待核對。</p></div></section>
-  <section class="panel notes-section" id="notes-readiness"><div class="panel-head"><h2>AGV 可派車條件</h2></div><div class="panel-body"><p>車端基本資訊可在停妥時設定控制模式、安全狀態與載貨狀態，設定會跨重啟保存。RCS 車卡顯示原始狀態與擋單原因。電量低於強制回充門檻時停止派新任務。</p><p>有貨或貨況不明的車不會被安排新作業或自動讓位。WCS 已確認取料的原作業，可保留原車繼續載貨搬運；模擬載貨狀態與設備交接結果分別記錄。</p></div></section>
-  <section class="panel notes-section" id="notes-heartbeat"><div class="panel-head"><h2>AGV 主動車況心跳</h2></div><div class="panel-body"><p>待命、暫停與執行中的 AGV 約每秒回報。車卡顯示心跳狀態與最後收到的時間，API 傳輸可篩選「AGV → RCS 主動心跳」。</p><p>預設 5 秒無有效心跳時，RCS 暫停派新任務及核准新路權，並保留已有預約。原車回報恢復後會重新評估可派車狀態，車端重啟時仍須依原有流程核對。</p></div></section>
-  <section class="panel notes-section" id="notes-execution-fault"><div class="panel-head"><h2>AGV 執行故障回報</h2></div><div class="panel-body">
-    <p>車端基本資訊可對執行中的模擬任務觸發驅動故障或定位失效。車輛停在最後位置，AGV 回報故障碼、時間、最後座標與當時路段。RCS 保存中斷，WCS 暫停後續作業並轉人工確認。</p>
-    <p>等故障回報送完後才能在車端清除故障。清除後，單筆移動請到 RCS「點位與交管」核對並執行模擬復歸。整張搬運請在 WCS 依取消與人工結案流程處理。原任務與預約在確認前會保留。</p>
-  </div></section>
-  <section class="panel notes-section" id="notes-reconnection"><div class="panel-head"><h2>AGV 離線與重連核對</h2></div><div class="panel-body">
-    <p>RCS 車卡顯示可派車狀態、原因及最後有效車況時間。RCS 每輪背景查詢依原有頻率執行，首次查詢不通即暫停派新單，車況超過 5 秒亦不可用。</p>
-    <p>原程序恢復連線會沿用自己的啟動識別 <code>boot_id</code>，執行中仍須核對原任務及交管保留。車端程式重啟後會產生新的識別，若與最後確認點位一致、車輛空閒且無待對帳資源，才可自動回到可派車。</p>
-    <p>新啟動身分有原任務、尚未釋放的道路／點位／作業鎖，或回報位置與先前不同時，RCS 保留原紀錄與資源。無待對帳資源的車可在車卡手動核對已停妥的模擬點位；有原任務與交管保留的車須走既有 WCS 人工結案或 RCS 模擬復歸。操作適用本機模擬。</p>
-  </div></section>
-  <section class="panel notes-section" id="notes-dispatch-result"><div class="panel-head"><h2>派車交付異常</h2></div><div class="panel-body">
-    <p>車端確認拒絕接單時，RCS 將任務標為「失敗」，在任務追蹤與歷史顯示拒絕原因及代碼，例如車輛忙碌、暫停或重啟。</p>
-    <p>回覆遺失或無法核對時，RCS 將任務標為「中斷」，保留原指派及未確認的交管預約，等待人工核對。兩種結果都不會自動改派。整張搬運作業會保留作業用車並進入人工確認。</p>
-  </div></section>
-  <section class="panel notes-section" id="notes-v1-review"><div class="panel-head"><div><h2>新版任務人工確認與復原（2026-11-18）</h2><p>內部操作人員 → WCS 核對 RCS／ECS；通過才接續或結案，不透過一般上游放行跳過。</p></div><span class="notes-state implemented">本機模擬已接入</span></div><div class="panel-body"><p><a href="http://127.0.0.1:8215/v1-review">開啟新版人工確認頁</a>；WCS「待人工確認」已合併舊版與 v1 異常，沿用黃／紅提醒並顯示原車、道路及點位保留。v1 另外標示客戶及 missionCode，核對中仍保留清單。</p><p><strong>確認後接續：</strong>須未取消、原車與預留一致、在線停妥於確認站點、回報送完且無未確認道路／中止子任務。取放料結果不明時只可確認實際已完成，另存 ECS 對帳，不重做原交接。UPSTREAM 人工核對完成仍回 WAITING，需上游另行放行。</p><p><strong>取消並人工結案：</strong>確認貨物已處理、設備復位及現場安全，明確選擇並同意模擬等待點。WCS 阻止舊任務、核對停止與跨服務證據；RCS 確認目標與所有權後設定模擬位置並解除本任務保留，最後才 CANCELLED。此操作不是實車移動或安全急停。</p><p><strong>稽核與重啟：</strong>UUID、處理人、說明、原步驟及更新時間，連同核對內容先保存再執行。過期畫面／缺少確認拒絕；重送不得重做。REVIEWING 核對中仍保留資源，60 秒未過回 ATTENTION_REQUIRED，原待確認時間不歸零，可用原內容重試。收據可復原遺失回覆，不動到下一張任務使用的車；磁碟保存失敗不接受操作。</p><p><strong>入口與限制：</strong>只有 WCS :8215 提供 <code>POST /api/v1-review/{internalJobId}</code>，外部介接不代理。操作員姓名目前為人工聲明，尚未接入登入／權限；完整歷史只在本機管理頁提供，外部只看 reviewState。接續完成發 MISSION_REVIEW_COMPLETED，結案發 MISSION_CANCELLED。真車感測、正式登入、設備安全復歸與選配擴充仍待完成。</p></div></section><section class="panel notes-section" id="notes-v1"><div class="panel-head"><div><h2>標準上游介接 v1（2026-11-05）</h2><p>外部系統 → 介接入口 → WCS → RCS／ECS；RCS 再與 AGV 通訊。</p></div><span class="notes-state implemented">核心已接入・本機模擬</span></div><div class="panel-body"><p><a href="/v1">開啟標準 API 整合工作台</a>，查看實際請求、每個任務步驟及事件回呼收據。機器可讀規格：<a href="/api/v1-openapi.json">OpenAPI v1</a>。</p><p><strong>已完成：</strong>Bearer API Key、各客戶獨立 missionCode、Idempotency-Key 原回應重播、不同內容衝突、多步驟 NODE／AREA、NONE／LIFT／DROP、候選車與優先順序、正常 UPSTREAM 等待及 resume、SAFE／FORCE 取消、車況與任務篩選、持久化 HMAC 簽章事件回呼、失敗重試／死信／人工重送。</p><p><strong>正常放行：</strong>外部系統呼叫 <code>POST /api/v1/missions/{missionCode}/resume</code>，帶目前從 0 起算的 stepIndex；只能解除正常上游等待，不能覆蓋設備逾時、車況不明或人工待確認。MOVE 不含取放料；LIFT／DROP 由 WCS 交給 ECS 執行模擬設備交接。</p><p><strong>取消與重啟：</strong>SAFE 完成當前移動／設備動作後停止下一步；FORCE 立即提出軟體停止。載貨、位置不明、設備結果不明或 60 秒內無法確認停止，轉 ATTENTION_REQUIRED 並保留資源。WCS 重啟會將已派車且未結束的新版任務轉人工確認，避免依失效模擬資料自動續行。此狀態不是 FAILED；終態才可釋放任務。</p><p><strong>事件回呼：</strong>設定檔 <code>data/api-clients.json</code> 保存 API Key、callbackUrl 與 callbackSecret，已排除 Git。事件與傳送收據保存在 <code>data/missions-v1.json</code>；未設定 URL 時保留事件，設定後補送；首次加 4 次重試，間隔 1／5／30／120 秒，2xx 才算送達。接收端必須依原始本文驗證 X-Signature，並以 eventId 去重。回呼失敗不阻塞派車。</p><p><strong>待辦：</strong>實車狀態與設備協定、正式 HTTPS／內部服務身分驗證、事件與任務封存、每客戶流量限制。device-handshake／advanced-mission／robot-control／container／map 擴充尚未開啟，禁止宣稱支援；不支援的 API 回 NOT_SUPPORTED。AREA 現只支援 STANDBY／IDLE／PARKING；示意座標不是 mm，角度未量測、電量為模擬值。既有 /api/jobs、/api/tasks 保留作本機操作，不列為新版外部標準。</p></div></section>
   <section class="panel notes-intro">
-    <div class="panel-head"><div><span class="notes-eyebrow">開發紀錄 · 2026-11-03 盤點</span><h2 id="notes-title">注意事項與待執行事項</h2><p>先看目前架構圖，了解各系統分工，再查看 AGV 車況、任務回報與後續待辦。</p></div><span class="badge">本機三車模擬原型</span></div>
-    <div class="notes-summary"><div><strong>車況</strong><span>10 類資料，無任務時也應持續提供</span></div><div><strong>任務回報</strong><span>4 類資料，描述接單、執行與結束</span></div><div><strong>下一個優先項目</strong><span>獨立車況上報／心跳與逾時判斷</span></div></div>
-    <div class="notes-legend"><span class="notes-state implemented">已具備（模擬）</span><span class="notes-state partial">部分具備</span><span class="notes-state simulated">固定模擬值</span><span class="notes-state pending">待補齊</span><p>這是實作盤點與設計待辦；不是即時車況，也不代表已完成真車功能。完成待辦後，須一併更新實作、測試與本頁。</p></div>
-    <nav class="notes-links" aria-label="注意事項內容"><a href="#notes-architecture">目前架構圖</a><a href="#notes-done">已完成項目</a><a href="#notes-attention">待確認清單與提醒</a><a href="#notes-continue">確認後繼續／取消結案</a><a href="#notes-timeouts">設備逾時</a><a href="#notes-cancellation">整張作業取消</a><a href="#notes-recovery">取消後人工結案</a><a href="#notes-workflow">WCS／RCS／ECS 方向</a><a href="#notes-contract">API 通訊規範</a><a href="#notes-status">① 車況資料</a><a href="#notes-reports">② 任務回報</a><a href="#notes-todo">③ 待執行事項</a><a href="#notes-cautions">④ 注意事項</a><a href="#api-traffic">查看實際 API →</a></nav>
+    <div class="panel-head">
+      <div>
+        <span class="notes-eyebrow">系統操作與架構說明</span>
+        <h2 id="notes-title">注意事項與功能總覽</h2>
+        <p>本專案為 7 個獨立 Rust 服務組成的 AGV 調度工作台（外部介接入口 :8210、RCS :8211、AGV01–03 :8212–8214、WCS :8215、ECS :8216）。以下整理目前實際運作規則與後續待辦。</p>
+      </div>
+      <span class="badge">本機多車模擬</span>
+    </div>
+    <div class="notes-summary">
+      <div><strong>資料驅動地圖</strong><span>匯入 EBD 即可自動套用 2D／3D、交管與搬運</span></div>
+      <div><strong>RCS 自動交管</strong><span>自動選車、1,250 mm 干涉、逐段釋放與自動讓位</span></div>
+      <div><strong>跨機外部介接</strong><span>:8210 可獨立部署他機，同步 RCS 地圖與 3D 庫</span></div>
+    </div>
+    <nav class="notes-links" aria-label="注意事項導覽">
+      <a href="#notes-architecture">系統架構圖</a>
+      <a href="#notes-map-management">地圖管理與 3D 庫</a>
+      <a href="#notes-traffic-charging">RCS 交管與回充</a>
+      <a href="#notes-workflow-v1">WCS／ECS 與標準 v1</a>
+      <a href="#notes-todo">後續待辦</a>
+      <a href="#notes-cautions">上線安全注意事項</a>
+      <a href="#api-traffic">查看實際 API →</a>
+    </nav>
   </section>
-
 
 <!-- CURRENT-ARCHITECTURE -->
-<section class="panel notes-section" id="notes-map-management"><div class="panel-head"><div><h2>RCS 地圖版本與派車啟用</h2><p>保存、比較及切換 RCS 使用的路網。</p></div><span class="notes-state partial">本機模擬</span></div><div class="panel-body"><p><a href="http://127.0.0.1:8211/map-management">開啟地圖管理</a>。版本保存點位座標和通行方向，並列出與派車版本的差異。從目前派車路網可建立道路封閉版本，原版本保留供切回。</p><p>啟用前需先暫停新派車，確認車全數在線停妥，且沒有未結任務、路權、作業或充電保留。相容的原模擬路網可切換；EBD 單車版本須有 AGV01 起始點與取放料站，並由 AGV01 確認收到路網。啟用後 RCS 與外部介接入口讀取同一版本。EBD 草稿可匯入、試算及設定站點與 Tag 的對照。可指定取放料、充電、待命、避讓、空閒停車和三台模擬車的起始點。設定按地圖版本保存，需核對現場 Tag；EBD 模式使用 <code>POST /api/maps/move</code> 執行單車點到點模擬。切回原地圖可使用原 WCS／ECS 搬運流程；真車與設備仍待整合。</p></div></section>
-<section class="panel notes-section" id="notes-done"><div class="panel-head"><div><h2>目前已完成的功能</h2><p>2026-11-03 同步盤點：以下為本機模擬功能，與下方尚未實作的待辦分開。</p></div><span class="notes-state implemented">已實作並測試</span></div><div class="table-wrap"><table class="notes-table"><thead><tr><th>功能</th><th>目前可做什麼</th><th>使用入口／限制</th></tr></thead><tbody>
-<tr><th>整張作業取消</th><td>WCS 協調 RCS／ECS 停止並核對結果；不直接釋放未確認資源。</td><td>外部介接入口／WCS 可提出取消。</td></tr>
-<tr><th>取消後人工結案</th><td>記錄處理人、貨物處理與模擬復歸位置，核對後解除原作業保留。</td><td>內部 WCS；結束舊作業，不接續原流程。</td></tr>
-<tr><th>設備等待逾時與故障</th><td>ECS 記交接逾時／故障；WCS 管來源、目的與 ECS 結果等待期限。</td><td>WCS／ECS 可設定期限；異常保留原因與時間，不自動重試。</td></tr>
-<tr><th>確認異常後接續</th><td>核對原車、設備與載貨後接續；已確認完成的取放料不重做。</td><td>內部 WCS；限未取消的設備等待／取放料步驟，半路中斷不支援。</td></tr>
-<tr><th>待確認清單與畫面提醒</th><td>集中顯示等待時間、異常與實際保留資源，預設 5 分鐘黃、15 分鐘紅，可篩選與直接進入處理。</td><td>WCS 待人工確認分頁；不會自動解除資源，尚無外部通知。</td></tr><tr><th>操作與異常紀錄</th><td>保存原異常、處理人、確認內容、時間及跨服務確認結果；支援重送與重啟核對。</td><td>操作頁、API 傳輸與作業時間紀錄；尚非真車感測或正式身份認證。</td></tr>
-</tbody></table></div></section>
-<section class="panel notes-section" id="notes-attention"><div class="panel-head"><div><h2>待人工確認處理清單與提醒</h2><p>集中處理長時間未確認的異常，提醒本身不解除資源。</p></div><span class="notes-state implemented">已實作（工作台）</span></div><div class="panel-body"><p>到 <a href="http://127.0.0.1:8215/#attention">WCS → 待人工確認</a>。清單依等待最久排序，顯示原因、異常碼、首次待確認時間、等待多久、車輛、關聯設備，以及 RCS 核對的用車、道路與點位預留。可搜尋、篩選，直接確認後接續或取消並結案。</p><p>預設 5 分鐘黃色、15 分鐘紅色，可在清單設定，立即套用目前與之後的異常。重啟／重試不歸零；正在接續、取消或結案核對時仍保留在清單，通過後才移出，歷史紀錄保留。</p><p>RCS 無法連線或資源資料不完整時顯示「無法確認」，不當作已解除；工作台失聯會標示上次畫面未更新。尚未計算具體被阻擋的其他任務數。</p><p>僅工作台內提醒，無外部推播。指定人員通知、已讀／接手與升級通知紀錄仍待新增；提醒不代替現場確認，不自動移車或釋放資源。</p></div></section><section class="panel notes-section" id="notes-continue"><div class="panel-head"><div><h2>確認後繼續，或取消並結案</h2><p>兩種不同操作，由 WCS 統一核對 ECS、RCS 與原車。</p></div><span class="notes-state simulated">本機已實作</span></div><div class="table-wrap"><table class="notes-table"><thead><tr><th>目前情況</th><th>確認異常後繼續</th><th>不能確認時</th></tr></thead><tbody><tr><th>等來源／目的設備</th><td>確認有料／可收料、原車與載貨狀態，重新計時並接續原作業。</td><td>維持待確認，可取消並人工結案。</td></tr><tr><th>取料／放料逾時</th><td>明確確認實際已完成，接到下一步，不再重做這次交接；原逾時紀錄另存並保留。</td><td>未完成或不明，不提供重做；改取消與人工結案。</td></tr><tr><th>半路中斷／已取消</th><td>本階段不提供接續。車須仍在原站點、原用車保留一致且無未確認道路。</td><td>取消並核對貨物、位置與道路，走現有模擬復歸。</td></tr></tbody></table></div><div class="panel-body"><p><strong>由誰發出：</strong>操作人員在內部 WCS 頁提出確認 → WCS 向 RCS 核對原車，向 ECS 核對設備／交接 → WCS 決定接續步驟。若需要移動，WCS 再交 RCS 派給 AGV；不直接叫 AGV 繼續跑，外部介接入口也不提供此操作。</p>
-<p><strong>WCS 畫面狀態：</strong>待人工確認 <code>INTERRUPTED</code> → 接續核對中 <code>RESUMING</code> → 處理中 <code>RUNNING</code>／等待條件 <code>WAITING</code> → 已完成 <code>COMPLETED</code>。核對不過先顯示原因；超過 60 秒回待人工確認，不解除保留。</p>
-<p><strong>一直未確認：</strong>作業維持停止，已保留的用車與未確認道路不自動解除；未對帳的異常設備交接仍阻擋該站點。其他作業可能因此等待。已有工作台清單與黃／紅提醒；外部通知、已讀／接手與通知升級仍待實作。</p><p>到內部 WCS 按「確認異常後繼續」，填處理人、說明、設備與實際載貨確認。先顯示「接續核對中」，通過才繼續。原車、貨物與位置保留，不清空載貨、不設定位置、不解除用車。</p><p>核對預設 60 秒；未過可用原內容重試或取消。保存原異常、時間與 ECS 確認收據，重啟不重做已確認交接；真車載貨、定位、交接感測及登入權限仍待實作。</p></div></section><section class="panel notes-section" id="notes-timeouts"><div class="panel-head"><div><h2>設備等待逾時與異常：ECS 回報，WCS 停止推進</h2><p>內部 WCS／ECS 頁可設定期限；進行中作業保留原政策，清除信號不會重做舊交接。</p></div><span class="notes-state simulated">本機已實作</span></div><div class="table-wrap"><table class="notes-table"><thead><tr><th>負責系統</th><th>預設期限與異常碼</th><th>發生後怎麼處理</th></tr></thead><tbody><tr><th>WCS</th><td>來源有料／目的可收料各 300 秒；ECS 結果確認 120 秒。SOURCE_WAIT_TIMEOUT、DESTINATION_WAIT_TIMEOUT、ECS_RESPONSE_TIMEOUT。</td><td>轉待人工確認，停止後續流程；保留車輛、貨物與未確認資源，不自動放行。</td></tr><tr><th>ECS</th><td>等設備允許 30 秒、允許後等完成 60 秒。ECS_ALLOW_TIMEOUT、ECS_COMPLETION_TIMEOUT、EQUIPMENT_FAULT。</td><td>逾時 TIMED_OUT、故障 FAILED，保存發生時間與原因；不自動完成／重試，供 WCS 查詢。</td></tr><tr><th>人工處理</th><td>符合條件可從 WCS 確認後接續；否則取消，再人工確認與模擬復歸。</td><td>原取放料結果保留，另存對帳；完成對帳後設備可接新作業。</td></tr></tbody></table></div><div class="panel-body"><p>期限含流程暫停及離線時間。暫停仍監控已發起交接，但不發起下一步。設定 API：兩服務各自 GET／POST <code>/api/policy</code>，畫面輸入秒；不開放外部介接入口設定。</p><p>目前未連接實際 PLC。真實設備故障碼、硬體安全停止、權限、設備斷線心跳與自動重試策略仍待補齊；車輛移動／交管逾時由 RCS 負責，未在這一步實作。</p></div></section><section class="panel notes-section" id="notes-recovery"><div class="panel-head"><div><h2>人工確認與模擬復歸</h2><p>已取消但載貨、半路停止或結果不明的作業，由內部 WCS 統一對帳。</p></div><span class="notes-state simulated">本機模擬已實作</span></div><ol><li>先取消整張作業，待狀態變成「待人工確認」。</li><li>到 WCS 按「人工確認與模擬復歸」，填處理人、貨物處理說明、模擬等待點，確認停止、無載貨、設備復位及道路清空。</li><li>WCS 保存確認後顯示「人工復歸中」；ECS 記對帳，RCS 重新核對連線、停止、回報及目標占用。</li><li>成功後結案為「已取消／人工確認已結案」，解除作業用車與原作業道路；保留原取放料及不確定結果，不重做舊單。</li></ol><p class="notes-scope">直接設定模擬車位置，不是行駛或真車復歸；貨物已處理由人工聲明。外部介接入口不提供復歸。60 秒未完成轉待確認，可用原內容重試；重啟靠收據續查。設備等待逾時已有本機版本；真車停止、載貨與設備感測驗證、操作員登入權限仍待實作。</p></section><section class="panel notes-section" id="notes-cancellation"><div class="panel-head"><div><h2>整張作業取消：先確認，再解除資源</h2><p>由外部介接入口或 WCS 按「取消整張作業」。與取消單項 RCS 子任務不同。</p></div><span class="badge">已實作 · 模擬驗證</span></div><div class="table-wrap"><table class="notes-table"><thead><tr><th>最終／目前狀態</th><th>意思</th><th>資源處理</th></tr></thead><tbody>
-<tr><th>取消中<br><code>CANCELING</code></th><td>要求已保存，正阻止新增任務與設備動作，協調車端停止並查證結果。</td><td>尚未確認停止，保留車輛與預約。HTTP 202 不等於已取消。</td></tr>
-<tr><th>已取消<br><code>CANCELED</code></th><td>車輛、設備、無載貨與道路狀態都已確認，後續流程不再執行。</td><td>已解除這張作業的用車保留；取消屏障仍保存，防止晚到的舊指令重做。</td></tr>
-<tr><th>待人工確認<br><code>INTERRUPTED</code></th><td>已取料、停在路段中、結果不明或確認逾時。</td><td>不自動解除用車或未知道路，已取消時只能人工結案；未取消且符合條件的設備等待可確認後接續。</td></tr>
-<tr><th>已完成<br><code>COMPLETED / TOO_LATE</code></th><td>取消確認時放料已完成，不把已完成的交接改寫成取消。</td><td>依完成結果確認用車解除；取消不會逆轉貨物或設備狀態。</td></tr>
-</tbody></table></div><div class="panel-body"><p>接口：<code>POST /api/jobs/{job_id}/cancel</code>，可帶 <code>reason</code>。對同一張作業重送只取得同一處理結果；完成作業回 409。</p><p>取消確認預設 60 秒，逾時轉人工確認，不當作停止成功。取消中重啟 WCS 會繼續查證，不恢復正常搬運；RCS／ECS 的屏障與結果分開持久保存。</p><p>已接受的關聯讓位任務先完成到等待點。設備停止目前只對本機模擬有效，尚非實際 PLC 安全停止協定。人工對帳與模擬復歸已提供內部 WCS 入口；設備等待逾時已提供本機版本；真車復歸仍待補齊。</p></div></section>
-<section class="panel notes-section" id="notes-workflow"><div class="panel-head"><div><h2>朝 WCS／RCS／ECS 分工發展</h2><p>參考 KUKA.AMR Fleet 2.13 手冊第 15–16、501–502 頁；以下是本專案的分階段設計，不代表已達 KUKA 功能規模。</p></div></div><div class="panel-body">
-<p><strong>名稱對照：</strong>原「中央」現在統一稱「外部介接入口」，服務名稱為 <code>integration-service</code>。目前負責接收、轉交與查詢，不代表已具備完整 API Gateway 的認證與限流功能。既有網址 :8210、API 路徑及相容用的 <code>role: central</code> 保留；歷史紀錄不回寫改名。</p><p><strong>外部人員 → 介接服務 API → WCS</strong>；WCS 分別協調 RCS 與 ECS。RCS 對 AGV 派發動作，ECS 對外部設備／機台 PLC 讀寫信號；結果往上回報。</p>
-<p><strong>WCS（Workflow Control）管流程：</strong>保存整張作業 job，決定先後順序、等待條件及異常。<strong>RCS 管車：</strong>選車、鎖定車輛、路徑與交管。<strong>ECS 管設備：</strong>機台就緒、允許交接、完成與復位。車上馬達、煞車與安全 PLC 仍屬 AGV。</p>
-<ol><li>第一階段：WCS 作業流程＋ECS 模擬設備握手；同一張作業鎖定同一台車，沿用 RCS MOVE，不以到站冒充取放料完成。</li><li>第二階段：補足車端取放料動作、實際感測與設備握手，整張作業取消已加入；本機設備逾時、人工對帳、故障復歸與人工接續已實作；後續補真設備感測與斷線驗收。</li><li>第三階段進行中：標準 v1 與 OpenAPI、外部 API Key、客戶任務隔離及事件回呼已接入。內部服務認證、可設定位址、正式部署與實車權限仍待補齊，規格見 API_V1.md。</li></ol>
-<p><span class="notes-state implemented">第一階段已實作（模擬）</span> 使用獨立 WCS :8215、ECS :8216 程序。整張作業與設備交接分別存在 wcs.json／ecs.json；RCS 保存作業用車鎖定。新整張搬運作業走介接服務 <code>/api/jobs</code>；<code>/api/tasks</code> 保留 RCS 單項 MOVE 及舊 TRANSPORT 相容性。舊任務不會被轉寫或重跑。</p>
-<p>目前八個交接設備為 A、B、C、WIP、CUT、CNC、OVEN、PACK；充電、待命及避讓點使用 MOVE，不作為取放料機台。模擬設備提供有料、可收料、故障與自動完成開關。流程等待真正的模擬握手結果；尚未連接實際 PLC，也沒有真實取放感測。重啟時，非取消中的已鎖車未完成作業與未完成設備交接會停在待確認；取消中的作業繼續查證。保留資源，不自動重做取放料；已派出的移動仍可能完成。已新增整張作業取消：先顯示取消中，協調 RCS／ECS 停止與確認；無載貨、位置及道路都確認後才已取消。載貨或不確定結果轉待人工確認並保留資源。取消確認預設 60 秒逾時轉人工處理；人工對帳與模擬復歸畫面已實作；設備等待逾時已有本機版本；真車驗證仍列為下一階段。</p>
-</div></section>
-  <section class="panel notes-section" id="notes-contract"><div class="panel-head"><div><h2>既有本機接口：通訊規範與檢查紀錄</h2><p>本節是 draft-2026-11-03 舊接口紀錄，保留給既有操作畫面。新版對外合約以頁首 v1 與 API_V1.md 為準；新版多步驟與點到點任務全部交 WCS，再由 RCS 派車。</p></div></div>
-  <div class="table-wrap"><table class="notes-table"><thead><tr><th>角色</th><th>負責什麼</th><th>可以與誰通訊</th></tr></thead><tbody>
-  <tr><th>介接服務 :8210</th><td>供外部人員／系統建立、查詢與取消任務。</td><td>整張作業只向 WCS、單項任務只向 RCS 請求；不直接操作 ECS 或 AGV、不提供模擬移車或復歸。</td></tr>
-  <tr><th>WCS :8215</th><td>保存整張作業、等待期限、取消、人工接續與結案。</td><td>接收介接服務需求；分別協調 RCS 車隊與 ECS 設備。人工接續由內部操作員提出。</td></tr>
-  <tr><th>ECS :8216</th><td>設備信號、取放料交接、交接逾時與人工完成確認。</td><td>與 WCS 協調；目前設備為模擬，實際機台／PLC 尚未對接。</td></tr>
-  <tr><th>RCS :8211</th><td>任務保存、派車、路徑、交管與車況判斷。</td><td>向 AGV 下指令與查車況；不向自己發 HTTP，也不為畫面反查介接服務。</td></tr>
-  <tr><th>AGV :8212–8214</th><td>執行本車任務、提供車況、回報進度與申請通行。</td><td>只與 RCS 通訊；不呼叫介接服務或其他車。本車畫面不依賴 RCS。</td></tr>
-  </tbody></table></div>
-  <div class="panel-body"><p><strong>回報方向：</strong>介接服務 → RCS → AGV 是任務交付；AGV → RCS 是合法的任務回報與通行申請。回覆沿原 HTTP 連線返回。</p>
-  <p><span class="notes-state implemented">已修正</span> 移除介接服務 3 個模擬管理接口、車端畫面只取本車資料、RCS 不反查介接服務、不透過 HTTP 查自己；畫面快照改讀背景車況。介接服務轉送保留 201／400／409 等原始狀態碼。</p>
-  <p><strong>舊版本機操作入口（非新版外部標準）：</strong><code>POST /api/tasks</code> 下單、<code>GET /api/state</code> 查詢、<code>GET /api/vehicles</code> 車況、<code>POST /api/cancel/{task_id}</code> 取消。另有 <code>POST /api/jobs</code> 建整張作業、<code>POST /api/jobs/{job_id}/cancel</code> 取消、<code>GET /api/jobs</code> 查詢及 <code>POST /api/jobs/{job_id}/pause</code> 暫停後續步驟；全部由介接服務 :8210 接收。</p>
-  <p><span class="notes-state implemented">已新增 MOVE</span> 介接服務下單可選「點到點移動」。API 使用 <code>kind: MOVE</code>，未填仍是 TRANSPORT 搬運。車不在起點時先前往起點，再移至終點；不取料、不放料。沿用路徑預約、點位占用、自動讓位、回報及取消流程。</p><p><strong>舊版資料規則：</strong>JSON、snake_case、Unix 毫秒；request_id 防重複建單、task_id 追蹤任務、vehicle_id 辨識設備、seq 處理回報順序。建單成功不等於車端已接單；取消請求成功不等於車已停妥。</p>
-  <p><strong>已分用途：</strong>API 清單可篩選外部入口、車隊管理、設備通訊、畫面／診斷、模擬測試及舊版相容。診斷快照仍會收集車端紀錄，這是觀察工具，與業務接口分開。</p>
-  <p><span class="notes-state pending">新版 v1 已接入</span> 版本化接口、OpenAPI、外部回應格式、API Key 與客戶任務權限已完成核心版本。正式版仍待設備／內部服務認證、真車心跳與車端重啟對帳、獨立套件與可設定設備位址。本機設備逾時、取消及人工接續／結案的重啟核對已實作。目前為本機不同程序，共用同一程式的 role；舊管理接口的用途分類及 X-Lab-Source 不是權限驗證。新版 v1 另有 Bearer 認證，內部服務仍須正式認證。</p>
-  <p>完整欄位、重送、HTTP 回應與後續驗收規格已整理於專案 <code>API_STANDARD.md</code>。</p></div></section>
 
-  <section class="panel notes-section" id="notes-status"><div class="panel-head"><div><h2>① 車況資料：不論有沒有任務，都需要知道</h2><p class="sub">供 RCS 判斷車輛是否可用、位置是否可信，以及能否繼續派車。</p></div></div>
-    <div class="table-wrap"><table class="notes-table"><thead><tr><th scope="col">資料類別</th><th scope="col">AGV 應提供的內容／RCS 用途</th><th scope="col">目前狀態與尚缺內容</th></tr></thead><tbody>
-      <tr><th scope="row">車輛識別</th><td>車號 <code>vehicle_id</code>，辨識資料來自哪一台車。</td><td><span class="notes-state implemented">已具備（模擬）</span><p>三台車有獨立車號、程序與連接埠；任務與車端回報會核對車號。</p></td></tr>
-      <tr><th scope="row">回報時間與順序</th><td>資料時間、遞增序號、啟動編號；判斷過期、重複及車端重啟。</td><td><span class="notes-state partial">部分具備</span><p>查詢回應有 <code>sample_at</code> 與 <code>boot_id</code>，任務回報有 <code>seq</code>。獨立心跳已帶版本、啟動識別和遞增序號。</p></td></tr>
-      <tr><th scope="row">運作狀態</th><td>待命、執行中、暫停、故障、充電；決定能否接任務。</td><td><span class="notes-state partial">部分具備</span><p>已有執行任務、暫停、階段及等待原因。尚未建立完整狀態規格，故障與充電狀態未實作。</p></td></tr>
-      <tr><th scope="row">控制模式</th><td>自動、手動、維修；避免派給不受自動控制的車。</td><td><span class="notes-state simulated">本機已驗證</span><p>本機可設定自動、手動與維修模式。手動與維修會停止派新任務。</p></td></tr>
-      <tr><th scope="row">位置與定位有效性</th><td>點位、所在路段、座標及定位是否有效；規劃路徑、確認占用與到站。</td><td><span class="notes-state partial">部分具備</span><p>已有 <code>current_node</code>、<code>station</code>、<code>road_edge</code> 與 <code>x/y</code>。目前為模擬座標，尚無真實定位及有效性／品質指標。</p></td></tr>
-      <tr><th scope="row">移動狀態</th><td>行駛／停止、速度、方向；掌握是否仍在移動。</td><td><span class="notes-state partial">部分具備</span><p>可由目前路段、位置與任務階段觀察模擬行駛。尚未提供正式速度、朝向與停止原因欄位。</p></td></tr>
-      <tr><th scope="row">電池與充電</th><td>電量、充電狀態、行駛距離與電池異常。RCS 依據電量安排回充並判斷能否派車。</td><td><span class="notes-state simulated">已模擬行駛與回充</span><p>電量預設 <strong>85%</strong>，可在車端基本資訊設定。每行駛 1 個地圖示意單位消耗 0.05 個百分點，待命、暫停與等待路權期間維持原電量。RCS 查詢 GET /api/state 時會讀到小數電量與累計行駛距離。車端重啟時電量與距離回到預設值。</p><p>行駛中電量耗盡會停車並回報 BATTERY_DEPLETED，RCS 保留當前路權，等候人工核對。回充離站也會耗電，因此離站後電量可能略低於站內完成電量。</p></td></tr>
-      <tr><th scope="row">載貨狀態</th><td>空載／有貨、貨物或載具編號；避免派錯搬運任務。</td><td><span class="notes-state simulated">本機已驗證</span><p>本機可設定空車、已載貨與待確認；WCS 原作業載貨移動須沿用已保留的原車。實車載貨感測待接入。</p></td></tr>
-      <tr><th scope="row">安全狀態</th><td>急停、安全雷射觸發、保護停止；停止相關派單並顯示原因。</td><td><span class="notes-state simulated">本機已驗證</span><p>本機可設定正常、保護停止與急停，RCS 顯示原因並停止派新任務。實車安全訊號待接入。</p></td></tr>
-      <tr><th scope="row">異常資訊</th><td>異常代碼、說明、發生與解除時間；判斷等待、重試或人工處理。</td><td><span class="notes-state partial">部分具備</span><p>已有回報連線錯誤、儲存錯誤與待確認說明；尚無車輛故障碼、異常等級及解除流程。通訊錯誤不等於車輛故障。</p></td></tr>
-    </tbody></table></div>
+  <section class="panel notes-section" id="notes-map-management">
+    <div class="panel-head">
+      <div><h2>地圖管理與 3D 模型庫（EBD 真實座標）</h2><p>新增場域地圖全程在網頁設定，不需改程式碼。</p></div>
+      <span class="notes-state implemented">已上線</span>
+    </div>
+    <div class="panel-body">
+      <p><a href="http://127.0.0.1:8211/map-management">開啟地圖管理</a>：匯入 <code>.json</code>（路網與 <code>SHIFT[2]</code> 車頭角）、<code>.agvmap</code>、<code>.agvlayout</code>（真實 mm 設備尺寸）即可儲存版本、更名、比較差異與啟用切換。</p>
+      <div class="table-wrap"><table class="notes-table">
+        <thead><tr><th>Tag 用途</th><th>功能說明</th><th>是否畫設備</th></tr></thead>
+        <tbody>
+          <tr><th>路徑（預設）</th><td>未特別設定的 Tag 預設皆為路徑，僅供車輛行駛經過，免填站點代號。</td><td>無設備</td></tr>
+          <tr><th>取放料站</th><td>可建立搬運取料／放料任務，支援指定設備 3D 模型與相對方位（車頭／車尾／左側／右側／正上方）。</td><td>有設備</td></tr>
+          <tr><th>充電</th><td>供低電量車輛自動前往充電；啟用後自動認得所有「充電」Tag，不限固定編號。</td><td>有充電站</td></tr>
+          <tr><th>避讓（讓位第 1 優先）</th><td>設在主幹道旁支線，擋路空閒車最優先退到此處讓道。</td><td>無設備</td></tr>
+          <tr><th>待命（讓位第 2 優先）</th><td>設在產線熱區附近準備接單；無可用避讓點時次優先讓位。</td><td>無設備</td></tr>
+          <tr><th>空閒停車（讓位第 3 優先）</th><td>設在廠區角落長時停放；避讓與待命皆滿時才作為讓位點。</td><td>無設備</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>共用 3D 模型庫自動連動：</strong>模型清單集中於 <code>web/shared-3d-catalog.js</code>（<code>EQP-001</code>～<code>EQP-009</code>、<code>AGV-001</code>～<code>AGV-005</code>），新增模型後地圖管理下拉選單、後端驗證與 3D 地圖自動同步；3D 檢視支援「手拉旋轉」360° 自由視角與滑鼠滾輪縮放。</p>
+      <p><strong>模擬設定（僅測試用）：</strong>於獨立摺疊區指定本機虛擬車起始 Tag 與 3D 車型；正式上線由實車回報位置，不會使用此設定。</p>
+    </div>
   </section>
 
-  <section class="panel notes-section" id="notes-reports"><div class="panel-head"><div><h2>② 任務回報：描述每張任務怎麼執行</h2><p class="sub">與固定車況更新分開，任務結束後也不應停止車況監測。</p></div></div>
-    <div class="table-wrap"><table class="notes-table"><thead><tr><th scope="col">資料類別</th><th scope="col">AGV 應提供的內容／RCS 用途</th><th scope="col">目前狀態與尚缺內容</th></tr></thead><tbody>
-      <tr><th scope="row">任務狀態</th><td>任務編號、已接受／執行中／完成／取消／失敗；更新生命週期。</td><td><span class="notes-state partial">部分具備</span><p>已有接單確認、執行中、完成與取消。尚須補齊車端任務失敗回報、失敗原因與後續處理；不能只靠 RCS 的「待確認」取代失敗結果。</p></td></tr>
-      <tr><th scope="row">任務進度</th><td>目前步驟、進度、等待原因；顯示取貨、行駛、放貨或等待。</td><td><span class="notes-state implemented">已具備（模擬）</span><p>已有 <code>task_id</code>、<code>progress</code>、<code>phase</code>、序號及等待原因；真實取放貨確認仍需車端／PLC 回報。</p></td></tr>
-      <tr><th scope="row">指令確認</th><td>指令編號、接受／拒絕、原因；確認派單、暫停及取消是否被接受。</td><td><span class="notes-state partial">部分具備</span><p>已有派單 <code>accepted</code>、重送去重、HTTP 錯誤與取消回報；尚無統一的指令編號、結構化拒絕代碼與跨重啟確認協定。</p></td></tr>
-      <tr><th scope="row">路徑執行</th><td>核准路徑編號、到達點位、目前路段；確認道路是否可釋放。</td><td><span class="notes-state implemented">已具備（模擬）</span><p>已有 <code>route_token</code>、<code>route_path</code>、點位與路段。RCS 以新車況確認到站後釋放預約；真車到站、定位與安全條件仍需另接入。</p></td></tr>
-    </tbody></table></div>
+  <section class="panel notes-section" id="notes-traffic-charging">
+    <div class="panel-head">
+      <div><h2>RCS 交管、自動派車與回充規則</h2><p>由 RCS 統一負責選車、路權、安全距離、讓位與低電量回充。</p></div>
+      <span class="notes-state implemented">已實作並測試</span>
+    </div>
+    <div class="panel-body">
+      <div class="table-wrap"><table class="notes-table">
+        <thead><tr><th>機制</th><th>現行運作規則</th></tr></thead>
+        <tbody>
+          <tr><th>RCS 自動選車</th><td>提出任務預設為「RCS 自動選車」，系統依實際路網最短距離自動挑選最近且無故障、電量達標的空閒車；所有空閒車皆受阻時自動串接讓位流程。</td></tr>
+          <tr><th>安全距離與逐段釋放</th><td>靜止與行駛中車輛皆展開 <code>1,250 mm</code> 安全距離干涉包絡；前車已通過的節點透過 <code>remaining_path</code> 立即釋放。派車受 <code>EBD_DISPATCH_LOCK</code> 互斥保護，斷線車保守鎖定最後已知位置。</td></tr>
+          <tr><th>自動讓位（YIELD）</th><td>空閒車停在主車路線或干涉區內時，RCS 自動派發 <code>YIELD</code> 移往最近空閒的避讓／待命／空閒停車點，主車排入 <code>QUEUED</code> 並在清空後自動續派。</td></tr>
+          <tr><th>一般與強制回充</th><td>預設<strong>一般回充 &lt; 35%</strong>（工作優先，閒置時自動去充）、<strong>強制回充 &lt; 20%</strong>（禁止接新單，優先保命）、<strong>完成目標 80%</strong>（須滿足 <code>0 &lt; 強制 &lt; 一般 &lt; 目標 ≤ 100</code>）。</td></tr>
+          <tr><th>充電站自動換手</th><td>若有低電量車達到回充條件，而可達充電站上停著已不需充電的空閒車，RCS 自動將其讓位至避讓／待命點，空出充電站供低電量車進站。</td></tr>
+          <tr><th>取消與故障復歸</th><td>進行中與排隊中的 EBD 任務皆可直接取消並安全停靠於確認 Tag；車端異常（<code>FAULTED</code>）會鎖定派單，須人工確認後執行故障復歸。</td></tr>
+        </tbody>
+      </table></div>
+    </div>
   </section>
 
-  <section class="panel notes-section" id="notes-todo"><div class="panel-head"><div><h2>③ 待執行事項與建議順序</h2><p class="sub">下列只保留尚未完成的功能；已完成的取消、設備逾時、人工結案與接續請見上方總表。</p></div></div>
+  <section class="panel notes-section" id="notes-workflow-v1">
+    <div class="panel-head">
+      <div><h2>WCS／ECS 作業流程、標準 API v1 與跨機部署</h2><p>外部系統 → 介接入口 :8210 → WCS :8215 → RCS :8211／ECS :8216。</p></div>
+      <span class="notes-state implemented">核心已接入</span>
+    </div>
+    <div class="panel-body">
+      <div class="table-wrap"><table class="notes-table">
+        <thead><tr><th>模組</th><th>目前支援能力與入口</th></tr></thead>
+        <tbody>
+          <tr><th>WCS 與 ECS 交接</th><td><a href="http://127.0.0.1:8215/">WCS :8215</a> 管理整張搬運流程、等待逾時、取消與人工確認復歸；<a href="http://127.0.0.1:8216/">ECS :8216</a> 記錄設備握手（含 EBD 搬運 <code>PICK</code>／<code>DROP</code> 紀錄）。</td></tr>
+          <tr><th>標準上游介接 v1</th><td><a href="http://127.0.0.1:8210/v1">標準 API 工作台</a>（<a href="/api/v1-openapi.json">OpenAPI v1</a>）提供 Bearer API Key、Idempotency-Key 去重、多步驟任務、SAFE／FORCE 取消與 HMAC 簽章事件回呼。</td></tr>
+          <tr><th>人工確認清單</th><td><a href="http://127.0.0.1:8215/v1-review">WCS 新版人工確認頁</a>集中處理逾時、載貨中斷或結果不明的作業（預設 5 分鐘黃、15 分鐘紅提醒）；確認完成才可接續或結案，絕不自動清空資源。</td></tr>
+          <tr><th>跨機部署</th><td>設定環境變數 <code>RCS_DEPLOYMENT_FILE</code>（參考根目錄 <code>deployment.cross-host.example.json</code>）即可將 :8210 部署至另一台電腦，自動代理地圖、3D 模型與即時調度。</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="panel notes-section" id="notes-todo">
+    <div class="panel-head">
+      <div><h2>後續待辦項目</h2><p>僅保留尚未實作的正式上線缺口。</p></div>
+      <span class="notes-state pending">規劃中</span>
+    </div>
     <ol class="notes-todos">
-      <li><span class="notes-priority">優先 1</span><div><h3>外部通知、接手與升級紀錄</h3><p>工作台待確認清單、等待時間、資源提示及可設定黃／紅提醒已完成；新版上游任務事件回呼已加入。通知指定人員、已讀／接手及值班升級仍待實作。</p><small>完成判準：通知對象與升級規則可設定，保留送出、已讀與處理紀錄；通知不代替現場確認，也不自動釋放資源。</small></div></li>
-      <li><span class="notes-priority secondary">後續</span><div><h3>充電、載貨與真車／PLC 接口</h3><p>模擬行駛耗電與回充已接入。後續補上實體充電樁確認、取放貨感測、安全狀態與實際車端。每一項都要有對應的異常與恢復測試。</p></div></li>
-      <li><span class="notes-priority secondary">後續</span><div><h3>交管效率與復原流程</h3><p>本機取消、結案復歸與設備步驟接續已具備。新版 WCS 已依 priority 排序待分配任務，未搶占既有任務；舊接口排序保留。仍待補逐段釋放、忙碌車互等處理、半路中斷接續，以及真車的取消／重啟復原驗證；目前仍採保守的整趟路徑預約。</p></div></li>
+      <li><span class="notes-priority">優先 1</span><div><h3>WCS 異常外部通知、人員接手與升級紀錄</h3><p>目前僅有工作台內黃／紅燈提醒；後續補齊指定值班人員通知（Webhook／即時訊息）、已讀／接手紀錄與逾時升級稽核。</p></div></li>
+      <li><span class="notes-priority secondary">優先 2</span><div><h3>真實 AGV 車端與機台 PLC 通訊介接</h3><p>目前車輛移動、電量、載貨與設備交接皆為本機模擬；正式上線前須接入實車通訊協定、真實定位品質、載貨感測與機台 PLC 握手。</p></div></li>
+      <li><span class="notes-priority secondary">優先 3</span><div><h3>正式上線安全與權限認證</h3><p>補齊 HTTPS／TLS、操作員登入與角色權限（取代人工填寫處理人姓名），以及內部服務間正式認證憑證。</p></div></li>
     </ol>
   </section>
 
-  <section class="panel notes-section" id="notes-cautions"><div class="panel-head"><h2>④ 使用與開發注意事項</h2></div><div class="notes-cautions">
-    <h3>查詢與主動回報是兩個方向</h3><p>目前 RCS 約每 0.5 秒查詢車端 <code>GET /api/state</code>；API 紀錄每 2 秒取樣。任務推進時，AGV 以 <code>POST /api/events</code> 主動回報。AGV 約每秒另以 <code>POST /api/heartbeat</code> 主動上報車況。</p>
-    <h3>「有回應」不等於「可派車」</h3><p>目前 <code>online</code> 主要表示模擬服務可連線，不代表真車已就緒。能否派車仍須核對模式、安全、故障、電量、載貨、任務及資料時效。</p>
-    <h3>取消、離線或重啟，不能直接視為道路已清空</h3><p>目前會保留未確認的道路預約；「模擬復歸」會直接設定模擬位置，不能照搬成真車的復原操作。</p>
-    <h3>安全停止由車端與安全控制系統執行</h3><p>RCS 可停止派單與顯示原因，但不能把安全急停、避障或保護停止只交給網路與 RCS 處理。目前尚未連接真實 AGV、PLC、ROS 或海康 RCS。</p>
-  </div></section>
+  <section class="panel notes-section" id="notes-cautions">
+    <div class="panel-head"><h2>上線與操作安全注意事項</h2></div>
+    <div class="notes-cautions">
+      <h3>查詢與主動回報是兩個方向</h3><p>RCS 約每 0.5 秒輪詢車端狀態；任務推進時 AGV 以 <code>POST /api/events</code> 回報，並約每秒以 <code>POST /api/heartbeat</code> 主動送出車況心跳。</p>
+      <h3>「有連線」不等於「可派車」</h3><p><code>online</code> 只代表網路可達；能否派車仍須同時滿足自動模式、安全無故障、無待確認異常、電量高於強制門檻且心跳未過期。</p>
+      <h3>斷線、取消或重啟不得視為道路已清空</h3><p>RCS 對斷線車與異常任務一律保守保留最後已知位置與路權，須經重新連線確認或人工復歸後才可釋放。</p>
+      <h3>安全急停必須由車端與安全 PLC 執行</h3><p>RCS 負責停止派單與交管防撞，但實體安全雷射、急停與保護停止不可只依賴網路與 RCS。</p>
+    </div>
+  </section>
 </article>
 <style>
-.project-notes{padding-bottom:24px;scroll-margin-top:65px}.project-notes .panel{margin-bottom:18px}.notes-intro .panel-head{align-items:flex-start;flex-wrap:wrap}.notes-intro h2{font-size:23px;margin:5px 0}.notes-intro .panel-head p{font-size:13px;max-width:850px}.notes-eyebrow{font-size:11px;color:var(--muted);letter-spacing:.5px}.notes-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0 22px 16px}.notes-summary>div{background:#f1f6ed;border:1px solid #d6e1d2;border-radius:8px;padding:13px}.notes-summary strong{display:block;font-size:15px}.notes-summary span{display:block;font-size:12px;color:var(--muted);margin-top:5px}.notes-legend{padding:0 22px 12px;display:flex;gap:7px;flex-wrap:wrap}.notes-legend p{font-size:11px;width:100%;margin-top:3px}.notes-state{display:inline-block;font-size:11px;border-radius:4px;padding:3px 7px;font-weight:500;white-space:nowrap}.notes-state.implemented{background:#e1efe4;color:#2e6942}.notes-state.partial{background:#fff0d6;color:#946224}.notes-state.simulated{background:#eee5f6;color:#7c5597}.notes-state.pending{background:#edf0f3;color:#64717f}.notes-links{display:flex;gap:8px;flex-wrap:wrap;padding:0 22px 18px}.notes-links a{font-size:12px;padding:6px 10px;border:1px solid var(--line);border-radius:5px;background:white;color:var(--green)}.notes-section{scroll-margin-top:65px}.notes-section .panel-head{padding-bottom:12px}.notes-table{font-size:13px;min-width:650px;line-height:1.8}.notes-table thead th{font-size:12px}.notes-table tbody th{font-weight:600;width:16%;min-width:115px;border-top:1px solid var(--line);padding:15px;vertical-align:top;background:#fafcf8}.notes-table td{vertical-align:top}.notes-table td:nth-child(2){width:36%}.notes-table td p{margin:6px 0 0;font-size:12px}.project-notes code{font:11px Consolas,monospace;background:#f0f3ec;padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}.notes-todos{list-style:none;margin:0;padding:0 22px 18px}.notes-todos li{display:flex;gap:13px;border-top:1px solid var(--line);padding:15px 0}.notes-priority{flex-shrink:0;height:fit-content;padding:4px 9px;font-size:11px;border-radius:5px;color:#8c5a20;background:#fff0d6}.notes-priority.secondary{background:#edf1f3;color:#657582}.notes-todos h3{font-size:14px;margin:0}.notes-todos p{font-size:13px;margin:5px 0}.notes-todos small{display:block;font-size:11px;color:var(--muted);line-height:1.8}.notes-cautions{padding:0 22px 18px}.notes-cautions h3{font-size:14px;margin:14px 0 5px}.notes-cautions p{font-size:13px;margin:0 0 12px}.view-tabs{overflow-x:auto;scrollbar-width:thin}.view-tab{flex-shrink:0;white-space:nowrap}
-@media(max-width:760px){.notes-summary{grid-template-columns:1fr;gap:8px;padding:0 16px 14px}.notes-summary>div{padding:10px}.notes-intro h2{font-size:20px}.notes-legend,.notes-links{padding-left:16px;padding-right:16px}.notes-table{min-width:0;width:100%}.notes-table thead{display:none}.notes-table tbody,.notes-table tr,.notes-table th,.notes-table td{display:block;width:100%!important;min-width:0}.notes-table tbody th{border-top:1px solid var(--line);padding:12px 16px 5px;background:#f3f7ef;font-size:14px}.notes-table td{border-top:0;padding:7px 16px}.notes-table td:last-child{padding-bottom:15px}.notes-todos{padding:0 16px 12px}.notes-todos li{gap:9px}.notes-cautions{padding:0 16px 16px}.notes-section h2{font-size:17px}.notes-section .panel-head{padding:16px}}
+.project-notes{padding-bottom:24px;scroll-margin-top:65px}.project-notes .panel{margin-bottom:18px}.notes-intro .panel-head{align-items:flex-start;flex-wrap:wrap}.notes-intro h2{font-size:22px;margin:5px 0}.notes-intro .panel-head p{font-size:13px;max-width:850px}.notes-eyebrow{font-size:11px;color:var(--muted);letter-spacing:.5px}.notes-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0 22px 16px}.notes-summary>div{background:var(--soft,#f1f6ed);border:1px solid var(--line,#d6e1d2);border-radius:8px;padding:13px}.notes-summary strong{display:block;font-size:15px}.notes-summary span{display:block;font-size:12px;color:var(--muted);margin-top:5px}.notes-state{display:inline-block;font-size:11px;border-radius:4px;padding:3px 7px;font-weight:500;white-space:nowrap}.notes-state.implemented{background:#e1efe4;color:#2e6942}.notes-state.pending{background:#edf0f3;color:#64717f}.notes-links{display:flex;gap:8px;flex-wrap:wrap;padding:0 22px 18px}.notes-links a{font-size:12px;padding:6px 10px;border:1px solid var(--line);border-radius:5px;background:var(--surface,#fff);color:var(--green)}.notes-section{scroll-margin-top:65px}.notes-section .panel-head{padding-bottom:12px}.notes-table{font-size:13px;min-width:600px;line-height:1.75}.notes-table thead th{font-size:12px}.notes-table tbody th{font-weight:600;width:20%;min-width:125px;border-top:1px solid var(--line);padding:12px 15px;vertical-align:top;background:var(--soft,#fafcf8)}.notes-table td{vertical-align:top;padding:12px 15px}.project-notes code{font:11px Consolas,monospace;background:var(--soft,#f0f3ec);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}.notes-todos{list-style:none;margin:0;padding:0 22px 18px}.notes-todos li{display:flex;gap:13px;border-top:1px solid var(--line);padding:15px 0}.notes-priority{flex-shrink:0;height:fit-content;padding:4px 9px;font-size:11px;border-radius:5px;color:#8c5a20;background:#fff0d6}.notes-priority.secondary{background:#edf1f3;color:#657582}.notes-todos h3{font-size:14px;margin:0}.notes-todos p{font-size:13px;margin:5px 0}.notes-cautions{padding:0 22px 18px}.notes-cautions h3{font-size:14px;margin:14px 0 5px}.notes-cautions p{font-size:13px;margin:0 0 12px}.view-tabs{overflow-x:auto;scrollbar-width:thin}.view-tab{flex-shrink:0;white-space:nowrap}
+@media(max-width:760px){.notes-summary{grid-template-columns:1fr;gap:8px;padding:0 16px 14px}.notes-summary>div{padding:10px}.notes-intro h2{font-size:20px}.notes-links{padding-left:16px;padding-right:16px}.notes-table{min-width:0;width:100%}.notes-table thead{display:none}.notes-table tbody,.notes-table tr,.notes-table th,.notes-table td{display:block;width:100%!important;min-width:0}.notes-table tbody th{border-top:1px solid var(--line);padding:10px 16px 4px}.notes-table td{border-top:0;padding:6px 16px 12px}.notes-todos{padding:0 16px 12px}.notes-todos li{gap:9px}.notes-cautions{padding:0 16px 16px}.notes-section h2{font-size:17px}.notes-section .panel-head{padding:16px}}
 </style>
