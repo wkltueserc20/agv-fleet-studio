@@ -80,7 +80,7 @@
         <tbody>
           <tr><th>WCS 與 ECS 交接</th><td><a href="http://127.0.0.1:8215/">WCS :8215</a> 管理整張搬運流程、等待逾時、取消與人工確認復歸；<a href="http://127.0.0.1:8216/">ECS :8216</a> 記錄設備握手（含 EBD 搬運 <code>PICK</code>／<code>DROP</code> 紀錄）。</td></tr>
           <tr><th>標準上游介接 v1</th><td><a href="http://127.0.0.1:8210/v1">標準 API 工作台</a>（<a href="/api/v1-openapi.json">OpenAPI v1</a>）提供 Bearer API Key、Idempotency-Key 去重、多步驟任務、SAFE／FORCE 取消與 HMAC 簽章事件回呼。</td></tr>
-          <tr><th>人工確認清單</th><td><a href="http://127.0.0.1:8215/v1-review">WCS 新版人工確認頁</a>集中處理逾時、載貨中斷或結果不明的作業（預設 5 分鐘黃、15 分鐘紅提醒）；確認完成才可接續或結案，絕不自動清空資源。</td></tr>
+          <tr><th>人工確認與外部通知</th><td><a href="http://127.0.0.1:8215/v1-review">WCS 新版人工確認頁</a>與<a href="http://127.0.0.1:8215/#attention">待確認清單</a>集中處理異常（預設 5 分鐘黃、15 分鐘紅升級）；支援外部 Webhook 通知、值班人員接手／釋放與完整升級稽核紀錄，絕不自動清空資源。</td></tr>
           <tr><th>跨機部署</th><td>設定環境變數 <code>RCS_DEPLOYMENT_FILE</code>（參考根目錄 <code>deployment.cross-host.example.json</code>）即可將 :8210 部署至另一台電腦，自動代理地圖、3D 模型與即時調度。</td></tr>
         </tbody>
       </table></div>
@@ -93,9 +93,8 @@
       <span class="notes-state pending">規劃中</span>
     </div>
     <ol class="notes-todos">
-      <li><span class="notes-priority">優先 1</span><div><h3>WCS 異常外部通知、人員接手與升級紀錄</h3><p>目前僅有工作台內黃／紅燈提醒；後續補齊指定值班人員通知（Webhook／即時訊息）、已讀／接手紀錄與逾時升級稽核。</p></div></li>
-      <li><span class="notes-priority secondary">優先 2</span><div><h3>真實 AGV 車端與機台 PLC 通訊介接</h3><p>目前車輛移動、電量、載貨與設備交接皆為本機模擬；正式上線前須接入實車通訊協定、真實定位品質、載貨感測與機台 PLC 握手。</p></div></li>
-      <li><span class="notes-priority secondary">優先 3</span><div><h3>正式上線安全與權限認證</h3><p>補齊 HTTPS／TLS、操作員登入與角色權限（取代人工填寫處理人姓名），以及內部服務間正式認證憑證。</p></div></li>
+      <li><span class="notes-priority">優先 1</span><div><h3>真實 AGV 車端與機台 PLC 通訊介接</h3><p>目前車輛移動、電量、載貨與設備交接皆為本機模擬；正式上線前須接入實車通訊協定（Linux 車載 Agent 已備妥）、真實定位品質、載貨感測與機台 PLC 握手。</p></div></li>
+      <li><span class="notes-priority secondary">優先 2</span><div><h3>正式上線安全與權限認證</h3><p>補齊 HTTPS／TLS、操作員登入與角色權限（取代人工填寫處理人姓名），以及內部服務間正式認證憑證。</p></div></li>
     </ol>
   </section>
 

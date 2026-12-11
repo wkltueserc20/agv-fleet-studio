@@ -146,7 +146,19 @@ struct Job {
     #[serde(default)] attention_since: Option<u64>,
 }
 #[derive(Default, Serialize, Deserialize)]
-struct Jobs { #[serde(default)] attention_policy: attention::Policy, #[serde(default)] policy: limits::WcsPolicy, jobs: Vec<Job>, #[serde(skip)] storage_error: Option<String> }
+struct Jobs {
+    #[serde(default)]
+    attention_policy: attention::Policy,
+    #[serde(default)]
+    attention_claims: std::collections::BTreeMap<String, attention::ClaimRecord>,
+    #[serde(default)]
+    attention_logs: Vec<attention::NoticeLog>,
+    #[serde(default)]
+    policy: limits::WcsPolicy,
+    jobs: Vec<Job>,
+    #[serde(skip)]
+    storage_error: Option<String>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct Device {
     id: String, material_ready: bool, can_receive: bool, fault: bool, auto_complete: bool,
@@ -409,6 +421,8 @@ fn jobs_handler(r: &Request) -> Response {
     }
     if r.method=="GET"&&r.path=="/api/attention"{return ok(attention::snapshot(shared));}
     if r.method=="POST"&&r.path=="/api/attention/policy"{return attention::policy(shared,r);}
+    if r.method=="POST"&&r.path=="/api/attention/claim"{return attention::claim(shared,r);}
+    if r.method=="POST"&&r.path=="/api/attention/test-webhook"{return attention::test_webhook(shared);}
     if matches!(r.method.as_str(),"GET"|"POST")&&r.path=="/api/policy"{return limits::wcs_policy(shared,r);}
     if r.method=="GET" && r.path=="/api/dashboard" {
         let jobs={let s=shared.lock().unwrap();json!({"jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error})};
