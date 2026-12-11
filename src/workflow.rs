@@ -405,7 +405,7 @@ pub fn handler(role: &str, r: &Request) -> Response {
         .replace("<!-- SERVICES-THEME -->",include_str!("../web/services.css"))
         .replace("<!-- SERVICES-SCRIPT -->",include_str!("../web/services.js"))
         .replace("<!-- ATTENTION-SCRIPT -->",include_str!("../web/attention.js"))
-        .into_bytes(),content_type:"text/html; charset=utf-8"};}
+        .into_bytes(),content_type:"text/html; charset=utf-8",extra_headers:vec![]};}
     if r.method=="GET" && r.path=="/health" {return ok(json!({"ok":true,"role":role,"mode":"simulation"}));}
     if r.method=="GET" && r.path=="/api/traces" {return ok(json!({"traces":trace_store().lock().unwrap().iter().cloned().collect::<Vec<_>>()}));}
     if r.method=="GET" && r.path=="/api/catalog" {return ok(catalog::catalog());}

@@ -1383,13 +1383,72 @@ pub(crate) fn reservations(state: &RcsState) -> Vec<Value> {
                     .or_else(|| sample["path"].as_array())
                     .cloned()
                     .unwrap_or_default();
+                let sim_id = sample["id"].as_str().unwrap_or("");
+                let task_id = state
+                    .tasks
+                    .iter()
+                    .find(|t| t.request_id == sim_id)
+                    .map(|t| t.id.clone())
+                    .unwrap_or_else(|| sim_id.to_owned());
                 if path.len() >= 2 {
-                    out.push(json!({"vehicle_id": vid, "path": path}));
+                    out.push(json!({"vehicle_id": vid, "task_id": task_id, "path": path}));
                 }
             }
         }
     }
     out
+}
+
+pub(crate) fn stations_view(state: &RcsState) -> Option<Value> {
+    let version = state.maps.active_ebd()?;
+    let vehicles = fleet(state).unwrap_or_default();
+    let active_res = reservations(state);
+    let mut stations = Vec::new();
+    for (tag, mapping) in &version.stations.by_tag {
+        if mapping.purpose == StationPurpose::Waypoint {
+            continue;
+        }
+        let occupants: Vec<Value> = vehicles
+            .iter()
+            .filter(|v| {
+                v["current_node"].as_str() == Some(tag.as_str())
+                    || v["station"].as_str() == Some(tag.as_str())
+            })
+            .map(|v| {
+                json!({
+                    "vehicle_id": v["vehicle_id"],
+                    "online": v["online"],
+                    "observed_at": v["sample_at"],
+                })
+            })
+            .collect();
+        let mut res_list: Vec<Value> = Vec::new();
+        for r in &active_res {
+            let on_path = r["path"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|n| n.as_str() == Some(tag.as_str())));
+            if on_path {
+                res_list.push(json!({
+                    "node": tag,
+                    "vehicle_id": r["vehicle_id"],
+                    "task_id": r["task_id"],
+                }));
+            }
+        }
+        stations.push(json!({
+            "node": tag,
+            "code": mapping.code,
+            "label": mapping.label,
+            "purpose": mapping.purpose,
+            "occupants": occupants,
+            "reservations": res_list,
+        }));
+    }
+    Some(json!({
+        "stations": stations,
+        "observations": vehicles,
+        "scope": "ebd active map stations"
+    }))
 }
 
 pub(crate) fn cancel_task(shared: &Shared<RcsState>, task_id: &str) -> Response {

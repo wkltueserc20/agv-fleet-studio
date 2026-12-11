@@ -416,10 +416,161 @@ html[data-astryx-theme="neutral"] {
   border-block-start: 1px solid var(--color-border-warning);
   border-radius: 0;
 }
+
+/* Astryx Neutral UX refinements: single-screen dispatch, swap button, history filters, toasts, auth dialog */
+[data-astryx-theme] .hero {
+  padding-block: 10px 8px;
+}
+[data-astryx-theme] #fleet-overview .map-viewport {
+  height: clamp(440px, 60vh, 660px);
+}
+[data-astryx-theme] .station-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+[data-astryx-theme] .station-field-head label {
+  margin: 0;
+}
+[data-astryx-theme] .swap-stations-btn {
+  border: 1px solid var(--color-border-default, var(--line));
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-secondary, var(--muted));
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  min-height: 24px;
+}
+[data-astryx-theme] .swap-stations-btn:hover {
+  border-color: var(--color-border-emphasized, var(--green));
+  color: var(--color-text-primary, var(--ink));
+}
+[data-astryx-theme] .history-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 22px 12px;
+}
+[data-astryx-theme] .history-filter-btn {
+  border: 1px solid var(--color-border-default, var(--line));
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-secondary, var(--muted));
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 30px;
+}
+[data-astryx-theme] .history-filter-btn[aria-pressed="true"] {
+  background: var(--color-accent, var(--green));
+  border-color: var(--color-accent, var(--green));
+  color: var(--color-on-accent, #fff);
+}
+[data-astryx-theme] .app-toast-stack {
+  position: fixed;
+  top: 68px;
+  right: 20px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+[data-astryx-theme] .app-toast {
+  pointer-events: auto;
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-primary, var(--ink));
+  border: 1px solid var(--color-border-emphasized, var(--line));
+  border-inline-start: 3px solid var(--color-accent, var(--green));
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+  transition: opacity .2s ease, transform .2s ease;
+}
+[data-astryx-theme] .app-toast.error {
+  border-inline-start-color: var(--color-border-error, #b91c1c);
+  background: var(--agv-danger-bg, #fef2f2);
+}
+[data-astryx-theme] .app-toast.leaving {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+[data-astryx-theme] .auth-pill {
+  border: 1px solid var(--color-border-default, var(--line));
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-primary, var(--ink));
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+[data-astryx-theme] .auth-pill:hover {
+  border-color: var(--color-border-emphasized, var(--green));
+}
+[data-astryx-theme] dialog.auth-dialog {
+  border: 1px solid var(--color-border-emphasized, var(--line));
+  border-radius: 10px;
+  padding: 0;
+  width: min(360px, calc(100vw - 32px));
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-primary, var(--ink));
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+[data-astryx-theme] dialog.auth-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.35);
+}
+[data-astryx-theme] .auth-dialog-body {
+  padding: 18px 20px 20px;
+}
+[data-astryx-theme] .auth-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+[data-astryx-theme] .auth-dialog-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+[data-astryx-theme] .auth-dialog-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+[data-astryx-theme] .map-heading a.map-manager-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-border-default, var(--line));
+  background: var(--color-background-surface, #fff);
+  color: var(--color-text-primary, var(--ink));
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  text-decoration: none;
+}
+[data-astryx-theme] .map-heading a.map-manager-only:hover {
+  border-color: var(--color-border-emphasized, var(--green));
+}
+[data-astryx-theme] #fleet-overview .factory-station,
+[data-astryx-theme] #factory-iso .iso-station {
+  cursor: pointer;
+}
 @media (max-width: 760px) {
   [data-astryx-theme] body:not(.role-rcs) #fleet-overview .fleet-cards {
     grid-template-columns: 1fr !important;
   }
   [data-astryx-theme] .flow-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
   [data-astryx-theme] #view-history .history-scroll { max-height: 58vh; }
+  [data-astryx-theme] .app-toast-stack { top: auto; bottom: 72px; right: 12px; left: 12px; max-width: none; }
 }

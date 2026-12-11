@@ -1,0 +1,23 @@
+[
+  {
+    "username": "admin",
+    "role": "admin",
+    "salt": "change-me-admin-salt",
+    "password_hash": "REPLACE_WITH_POST_API_AUTH_HASH_OUTPUT",
+    "enabled": true
+  },
+  {
+    "username": "operator01",
+    "role": "operator",
+    "salt": "change-me-operator-salt",
+    "password_hash": "REPLACE_WITH_POST_API_AUTH_HASH_OUTPUT",
+    "enabled": true
+  },
+  {
+    "username": "viewer01",
+    "role": "viewer",
+    "salt": "change-me-viewer-salt",
+    "password_hash": "REPLACE_WITH_POST_API_AUTH_HASH_OUTPUT",
+    "enabled": true
+  }
+]

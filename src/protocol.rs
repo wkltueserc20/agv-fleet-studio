@@ -314,6 +314,7 @@ pub fn integration(r: &Request) -> Option<Response> {
                 .replace("<!-- APP-THEME -->", APP_THEME)
                 .into_bytes(),
             content_type: "text/html; charset=utf-8",
+            extra_headers: vec![],
         });
     }
     if r.path == "/api/v1-openapi.json" && r.method == "GET" {
@@ -321,6 +322,7 @@ pub fn integration(r: &Request) -> Option<Response> {
             code: 200,
             body: include_bytes!("../docs/openapi-v1.json").to_vec(),
             content_type: "application/json; charset=utf-8",
+            extra_headers: vec![],
         });
     }
     if r.path == "/v1" && r.method == "GET" {
@@ -331,6 +333,7 @@ pub fn integration(r: &Request) -> Option<Response> {
                 .replace("<!-- APP-SHELL -->", &app_shell("v1"))
                 .into_bytes(),
             content_type: "text/html; charset=utf-8",
+            extra_headers: vec![],
         });
     }
     if r.path == "/api/v1-dashboard" && r.method == "GET" {

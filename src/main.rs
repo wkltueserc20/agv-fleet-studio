@@ -17,6 +17,7 @@ mod traffic;
 mod yielding;
 mod workflow;
 mod protocol;
+mod security;
 use std::{
     collections::VecDeque,
     fs,
@@ -108,7 +109,7 @@ fn theme_asset(request: &Request) -> Option<Response> {
         "/assets/astryx/figtree-700.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-700-normal.woff2"),
         _ => return None,
     };
-    Some(Response { code: 200, body: font.to_vec(), content_type: "font/woff2" })
+    Some(Response { code: 200, body: font.to_vec(), content_type: "font/woff2", extra_headers: vec![] })
 }
 const APP_SHELL: &str = include_str!("../web/shell.html");
 fn app_shell(role: &str) -> String {
@@ -578,12 +579,20 @@ struct Response {
     code: u16,
     body: Vec<u8>,
     content_type: &'static str,
+    extra_headers: Vec<String>,
+}
+impl Response {
+    fn with_header(mut self, header: String) -> Self {
+        self.extra_headers.push(header);
+        self
+    }
 }
 fn response(code: u16, value: Value) -> Response {
     Response {
         code,
         body: serde_json::to_vec(&value).unwrap(),
         content_type: "application/json; charset=utf-8",
+        extra_headers: vec![],
     }
 }
 fn ok(value: Value) -> Response {
@@ -679,14 +688,14 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
     if lengths > 1 || length > max_len {
         return Err("Invalid payload size".into());
     }
-    let source = head
+    let raw_source = head
         .lines()
         .find_map(|l| {
             l.split_once(':')
                 .filter(|(k, _)| k.eq_ignore_ascii_case("x-lab-source"))
                 .map(|(_, v)| v.trim().chars().take(64).collect())
-        })
-        .unwrap_or_else(|| "browser".into());
+        });
+    let source = security::verify_internal_source(raw_source, &headers);
     while data.len() - end < length {
         let mut b = [0u8; 2048];
         let n = s.read(&mut b).map_err(|e| e.to_string())?;
@@ -725,7 +734,10 @@ fn http_response(port: u16, method: &str, path: &str, body: Value) -> Result<(u1
     } else {
         serde_json::to_vec(&body).map_err(|e| e.to_string())?
     };
-    write!(s,"{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
+    let token_header = security::internal_token()
+        .map(|t| format!("X-Internal-Token: {t}\r\n"))
+        .unwrap_or_default();
+    write!(s,"{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\n{token_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
     s.write_all(&b).map_err(|e| e.to_string())?;
     let mut bytes = vec![];
     std::io::Read::by_ref(&mut s)
@@ -764,9 +776,12 @@ fn proxy_raw(port: u16, path: &str, default_type: &'static str) -> Response {
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    let token_header = security::internal_token()
+        .map(|t| format!("X-Internal-Token: {t}\r\n"))
+        .unwrap_or_default();
     if write!(
         s,
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\nConnection: close\r\n\r\n",
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\n{token_header}Connection: close\r\n\r\n",
         ROLE.get().map(String::as_str).unwrap_or("central")
     )
     .is_err()
@@ -799,6 +814,7 @@ fn proxy_raw(port: u16, path: &str, default_type: &'static str) -> Response {
         code,
         content_type,
         body: bytes[i + 4..].to_vec(),
+        extra_headers: vec![],
     }
 }
 
@@ -811,7 +827,8 @@ fn rcs_state_json(state: &Shared<RcsState>) -> Value {
             roads["reservations"] = json!(ebd_res);
         }
     }
-    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":s.traffic.view(),"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
+    let stations = map_versions::ebd_sim::stations_view(&s).unwrap_or_else(|| s.traffic.view());
+    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":stations,"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
 }
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
@@ -836,7 +853,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
                 let db = db_path();
                 if let Some(root) = db.parent() {
                     if let Ok(body) = std::fs::read(root.join("shared-models").join(folder).join(name)) {
-                        return Some(Response { code: 200, body, content_type: mime });
+                        return Some(Response { code: 200, body, content_type: mime, extra_headers: vec![] });
                     }
                 }
                 return Some(error(404, "Private shared model asset is not installed."));
@@ -859,7 +876,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
             _ => None,
         };
         if let Some((body, content_type)) = asset {
-            return Some(Response { code: 200, body: body.to_vec(), content_type });
+            return Some(Response { code: 200, body: body.to_vec(), content_type, extra_headers: vec![] });
         }
     }
     if role != "agv" {
@@ -911,6 +928,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
                 .replace("<!-- API-CATALOG -->", CATALOG_UI)
                 .into_bytes(),
             content_type: "text/html; charset=utf-8",
+            extra_headers: vec![],
         });
     }
     if r.method == "GET" && r.path == "/health" {
@@ -1738,12 +1756,15 @@ fn serve(
             let request = read_request(&mut s);
             let received = now();
             let mut r = match &request {
-                Ok(r) => theme_asset(r).unwrap_or_else(|| match role.as_str() {
-                    "central" => integration_handler(&r),
-                    "rcs" => rcs_handler(&rcs, &r),
-                    "wcs"|"ecs" => workflow::handler(&role,&r),
-                    _ => agv_handler(&agv, &r),
-                }),
+                Ok(r) => security::handle(r)
+                    .or_else(|| security::check_request(r))
+                    .or_else(|| theme_asset(r))
+                    .unwrap_or_else(|| match role.as_str() {
+                        "central" => integration_handler(&r),
+                        "rcs" => rcs_handler(&rcs, &r),
+                        "wcs"|"ecs" => workflow::handler(&role,&r),
+                        _ => agv_handler(&agv, &r),
+                    }),
                 Err(e) => error(400, e),
             };
             if r.content_type.starts_with("text/html")
@@ -1753,12 +1774,16 @@ fn serve(
             }
             let response_ready_at = now();
             let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-            let sandbox_header = if request.as_ref().is_ok_and(|req| req.path == "/assets/eq003/AGV_Oven_Simulab.html") {
-                "Content-Security-Policy: sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; media-src data: blob:\r\n"
+            let mut extra_headers = if request.as_ref().is_ok_and(|req| req.path == "/assets/eq003/AGV_Oven_Simulab.html") {
+                "Content-Security-Policy: sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; media-src data: blob:\r\n".to_string()
             } else {
-                ""
+                String::new()
             };
-            let written=write!(s,"HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{}\r\n",r.code,if r.code<400{"OK"}else{"Error"},r.content_type,r.body.len(),sandbox_header).and_then(|_|s.write_all(&r.body));
+            for h in &r.extra_headers {
+                extra_headers.push_str(h);
+                extra_headers.push_str("\r\n");
+            }
+            let written=write!(s,"HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{}\r\n",r.code,if r.code<400{"OK"}else{"Error"},r.content_type,r.body.len(),extra_headers).and_then(|_|s.write_all(&r.body));
             let responded_at = written.as_ref().ok().map(|_| now());
             if let Ok(req) = request {
                 record_trace(
@@ -1798,6 +1823,10 @@ fn main() {
         std::process::exit(2)
     }
     if let Err(error) = deployment::configure() {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
+    if let Err(error) = security::configure() {
         eprintln!("{error}");
         std::process::exit(2);
     }

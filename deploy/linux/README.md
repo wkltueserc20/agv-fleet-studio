@@ -42,3 +42,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now agv-agent.service
 sudo journalctl -u agv-agent.service -f
 ```
+
+## 5. 正式區網安全設定（選用）
+
+- **服務間認證 Token**：在 RCS、WCS、ECS、介接入口與各台 Linux AGV 上設定相同的環境變數 `RCS_INTERNAL_TOKEN`（至少 16 字元），啟用後所有跨服務 HTTP 呼叫自動附帶 `X-Internal-Token` 並拒絕偽造的 `X-Lab-Source` 標頭。
+- **操作員登入與角色權限（RBAC）**：在 RCS／WCS／介接入口放置 `data/operators.json`（參考根目錄 `operators.example.json`），支援 `admin`、`operator`、`viewer` 三級角色與 `HttpOnly` Cookie Session（`/api/auth/login`、`/api/auth/logout`、`/api/auth/me`、`/api/auth/hash`）。未設定時維持本機免登入模式。

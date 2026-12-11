@@ -55,6 +55,7 @@ fn page() -> Response {
     Response {
         code: 200,
         content_type: "text/html; charset=utf-8",
+        extra_headers: vec![],
         body: include_str!("../web/map-management.html")
             .replace("<!-- APP-THEME -->", APP_THEME)
             .replace(

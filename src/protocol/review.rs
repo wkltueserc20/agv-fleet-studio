@@ -79,6 +79,7 @@ pub(super) fn handler(r: &Request) -> Option<Response> {
         return Some(Response {
             code: 200,
             content_type: "text/html; charset=utf-8",
+            extra_headers: vec![],
             body: include_str!("../../web/v1-review.html")
                 .replace("<!-- APP-THEME -->", APP_THEME)
                 .replace("<!-- APP-SHELL -->", &app_shell("wcs"))
