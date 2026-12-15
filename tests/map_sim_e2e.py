@@ -1,4 +1,4 @@
-"""EBD seven-service end-to-end regression suite using an isolated RCS_DATA_DIR.
+"""Custom-map seven-service end-to-end regression suite using an isolated RCS_DATA_DIR.
 
 Covers:
 1. Step-1 unreachable route rejection (UI /api/maps/simulation & external /api/maps/move).
@@ -22,12 +22,12 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / 'run/tests' / f'ebd-e2e-{time.time_ns()}'
+DATA = ROOT / 'run/tests' / f'map-sim-e2e-{time.time_ns()}'
 processes = {}
 handles = []
 
 
-def rid(_prefix='ebd-e2e'):
+def rid(_prefix='map-e2e'):
     return str(uuid.uuid4())
 
 
@@ -227,7 +227,7 @@ def main():
                 sock.bind(('127.0.0.1', port))
             except OSError as exc:
                 raise SystemExit(
-                    f'Port {port} is busy. Run stop.ps1 before running tests/ebd_e2e.py.'
+                    f'Port {port} is busy. Run stop.ps1 before running tests/map_sim_e2e.py.'
                 ) from exc
 
     prepare_isolated_data()
@@ -281,7 +281,7 @@ def main():
                         unreachable_pair = (t1, c1, t2, c2)
         assert reachable_pair, f'Could not find reachable work pair in ECS devices ({ecs_ids})'
         p_tag, p_code, d_tag, d_code = reachable_pair
-        print(f'[INFO] Active EBD v{ver} rev{rev} | pair={p_code}(Tag {p_tag})->{d_code}(Tag {d_tag}) | charge={charge_tags}', flush=True)
+        print(f'[INFO] Active Map v{ver} rev{rev} | pair={p_code}(Tag {p_tag})->{d_code}(Tag {d_tag}) | charge={charge_tags}', flush=True)
 
         # ── 1. Step-1 unreachable route rejection ──────────────────────────────
         if unreachable_pair:
@@ -454,7 +454,7 @@ def main():
         sim_post(ver, rev, 'recover', {'vehicle_id': 'CT-SIM-02'})
         assert is_idle(vehicle_by_id('CT-SIM-02')), 'CT-SIM-02 should recover to idle'
         print('PASS 7/7: UNLOCK_DEADLOCK + vehicle FAULT / RECOVER verified', flush=True)
-        print('ALL EBD E2E CHECKS PASSED!', flush=True)
+        print('ALL MAP-SIM E2E CHECKS PASSED!', flush=True)
     finally:
         for proc in processes.values():
             proc.terminate()

@@ -687,7 +687,7 @@ fn read_request(s: &mut TcpStream) -> Result<Request, String> {
             }
         }
     }
-    let max_len = if matches!(path.as_str(), "/api/maps/versions" | "/api/sim/ebd") {
+    let max_len = if matches!(path.as_str(), "/api/maps/versions" | "/api/sim/map" | "/api/sim/ebd") {
         1_048_576
     } else {
         32768
@@ -828,15 +828,15 @@ fn proxy_raw(port: u16, path: &str, default_type: &'static str) -> Response {
 fn rcs_state_json(state: &Shared<RcsState>) -> Value {
     let s = state.lock().unwrap();
     let mut roads = s.roads.view(s.maps.graph());
-    if s.maps.ebd_id().is_some() {
-        let ebd_res = map_versions::ebd_sim::reservations(&s);
-        if !ebd_res.is_empty() {
-            roads["reservations"] = json!(ebd_res);
+    if s.maps.custom_map_id().is_some() {
+        let map_res = map_versions::map_sim::reservations(&s);
+        if !map_res.is_empty() {
+            roads["reservations"] = json!(map_res);
         }
     }
-    let stations = map_versions::ebd_sim::stations_view(&s).unwrap_or_else(|| s.traffic.view());
-    let sim_speed = map_versions::ebd_sim::sim_speed();
-    let deadlocks = map_versions::ebd_sim::deadlocks(&s);
+    let stations = map_versions::map_sim::stations_view(&s).unwrap_or_else(|| s.traffic.view());
+    let sim_speed = map_versions::map_sim::sim_speed();
+    let deadlocks = map_versions::map_sim::deadlocks(&s);
     json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":stations,"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries,"sim_speed":sim_speed,"deadlocks":deadlocks})
 }
 
@@ -966,7 +966,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         // UI refreshes read the observations maintained by the dispatch loop.
         let vehicles = {
             let state = state.unwrap().lock().unwrap();
-            map_versions::ebd_sim::fleet(&state).unwrap_or_else(|| fleet_health::view(&state))
+            map_versions::map_sim::fleet(&state).unwrap_or_else(|| fleet_health::view(&state))
         };
         let current_id = if role == "agv" {
             vehicle_id()
@@ -1023,16 +1023,16 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
     }
     if r.method == "POST" && matches!(r.path.as_str(),
         "/api/sim/reconnect" | "/api/entry" | "/api/roads/recover" | "/api/sim/park" | "/api/sim/blocking-demo")
-        && s.lock().unwrap().maps.ebd_id().is_some()
+        && s.lock().unwrap().maps.custom_map_id().is_some()
     {
-        return error(409, "此操作適用於原模擬地圖。EBD 單車請使用即時調度頁的操作。");
+        return error(409, "此操作適用於預設模擬地圖；場域地圖模式請使用即時調度頁的操作。");
     }
     match (r.method.as_str(), r.path.as_str()) {
         ("GET", "/api/state") => {
             ok(rcs_state_json(s))
         }
         ("GET", "/api/vehicles") => {
-            if let Some(fleet) = map_versions::ebd_sim::fleet(&s.lock().unwrap()) {
+            if let Some(fleet) = map_versions::map_sim::fleet(&s.lock().unwrap()) {
                 return ok(json!({"vehicles":fleet}));
             }
             let mut fleet=fleet_states();
@@ -1046,8 +1046,8 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             }
             ok(json!({"vehicles":fleet}))
         }
-        ("POST", "/api/maps/move") => map_versions::ebd_sim::external_move(s, r),
-        ("GET" | "POST", "/api/maps/simulation") => map_versions::ebd_sim::rcs(s, r),
+        ("POST", "/api/maps/move") => map_versions::map_sim::external_move(s, r),
+        ("GET" | "POST", "/api/maps/simulation") => map_versions::map_sim::rcs(s, r),
         (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/rename" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations" | "/api/maps/sim-spawns") => map_versions::handle(s, r),
         ("POST", "/api/sim/reconnect") => fleet_health::confirm(s,r),
         ("POST", "/api/job-lock") => workflow::vehicle_lock(s,r,false),
@@ -1083,8 +1083,8 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 return error(400, "請填有效請求編號，並選擇不同的起點與終點。");
             }
             let mut s = s.lock().unwrap();
-            if s.maps.ebd_id().is_some() {
-                return error(409, "EBD 單車模擬請使用 /api/maps/move 下點到點任務。");
+            if s.maps.custom_map_id().is_some() {
+                return error(409, "場域地圖模式請使用 /api/maps/move 提交搬運或移動任務。");
             }
             if n.allow_loaded && n.job_id.is_none() {
                 return error(403,"僅限 WCS 已鎖定原車的載貨子任務");
@@ -1232,8 +1232,8 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         }
         _ if r.method == "POST" && r.path.starts_with("/api/cancel/") => {
             let id = r.path.trim_start_matches("/api/cancel/");
-            if id.starts_with("EBD-") {
-                return map_versions::ebd_sim::cancel_task(s, id);
+            if is_map_task_id(id) {
+                return map_versions::map_sim::cancel_task(s, id);
             }
             let assigned_port;
             {
@@ -1294,7 +1294,7 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
         return r;
     }
     match (r.method.as_str(), r.path.as_str()) {
-        ("GET" | "POST", "/api/sim/ebd") => map_versions::ebd_sim::vehicle(r),
+        ("GET" | "POST", "/api/sim/map" | "/api/sim/ebd") => map_versions::map_sim::vehicle(r),
         ("GET", "/api/state") => ok(vehicle_json(&s.lock().unwrap())),
         ("POST", "/api/sim/fault") => vehicle_fault::simulate(s, r),
         ("POST", "/api/sim/readiness") => readiness::simulate(s,r),
@@ -1455,14 +1455,18 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
         _ => error(404, "找不到 API"),
     }
 }
-fn operating_ebd() -> Option<u64> {
+pub(crate) fn is_map_task_id(id: &str) -> bool {
+    id.starts_with("MAP-") || id.starts_with("EBD-")
+}
+
+fn operating_custom_map() -> Option<u64> {
     let status = http(RCS, "GET", "/api/maps/operating", Value::Null).ok()?;
-    (status["ebd"] == true).then(|| status["active"].as_u64()).flatten()
+    (status["custom_map"] == true || status["ebd"] == true).then(|| status["active"].as_u64()).flatten()
 }
 
 fn integration_handler(r: &Request) -> Response {
     if r.method == "GET" && matches!(r.path.as_str(), "/api/map" | "/api/maps/operating" | "/api/maps/active-stations"
-        | "/api/maps/simulation" | "/api/maps/ebd-preview")
+        | "/api/maps/simulation" | "/api/maps/sample-preview" | "/api/maps/ebd-preview")
         || r.method == "POST" && r.path == "/api/maps/move"
     {
         return proxy(RCS, r);
@@ -1492,23 +1496,23 @@ fn dispatch_loop(s: Shared<RcsState>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(500));
         let fleet = fleet_states();
-        let check_general={let state=s.lock().unwrap(); state.maps.ebd_id().is_none() && charging::needs_demand_check(&state,&fleet)};
+        let check_general={let state=s.lock().unwrap(); state.maps.custom_map_id().is_none() && charging::needs_demand_check(&state,&fleet)};
         let general=check_general&&charging::demand_clear();
-        let ebd_sync = {
+        let map_sync = {
             let mut state = s.lock().unwrap();
-            let active_ebd = state.maps.active_ebd_clone();
-            if active_ebd.is_none() {
+            let active_map = state.maps.active_custom_map_clone();
+            if active_map.is_none() {
                 fleet_health::observe(&mut state, &fleet);
             }
-            active_ebd
+            active_map
         };
-        if let Some(version) = ebd_sync {
-            map_versions::ebd_sim::tick_ebd(&s, &version);
+        if let Some(version) = map_sync {
+            map_versions::map_sim::tick_map(&s, &version);
             continue;
         }
         let starts={
             let mut state = s.lock().unwrap();
-            if state.maps.ebd_id().is_some() { continue; }
+            if state.maps.custom_map_id().is_some() { continue; }
             navigation::release_arrived(&mut state);
             yielding::cancel_orphaned(&mut state);
             let completed: Vec<String> = state
@@ -1555,7 +1559,7 @@ fn dispatch_loop(s: Shared<RcsState>) {
         loop {
             let assignment = {
                 let mut state = s.lock().unwrap();
-                if !state.auto_dispatch || state.storage_error.is_some() || state.maps.ebd_id().is_some() {
+                if !state.auto_dispatch || state.storage_error.is_some() || state.maps.custom_map_id().is_some() {
                     break;
                 }
                 available.retain(|v| {

@@ -9,7 +9,7 @@
       <span class="badge">本機多車模擬</span>
     </div>
     <div class="notes-summary">
-      <div><strong>資料驅動地圖</strong><span>匯入 EBD 即可自動套用 2D／3D、交管與搬運</span></div>
+      <div><strong>資料驅動地圖</strong><span>匯入場域圖資即可自動套用 2D／3D、交管與搬運</span></div>
       <div><strong>RCS 自動交管</strong><span>自動選車、1,250 mm 干涉、逐段釋放與自動讓位</span></div>
       <div><strong>跨機外部介接</strong><span>:8210 可獨立部署他機，同步 RCS 地圖與 3D 庫</span></div>
     </div>
@@ -28,7 +28,7 @@
 
   <section class="panel notes-section" id="notes-map-management">
     <div class="panel-head">
-      <div><h2>地圖管理與 3D 模型庫（EBD 真實座標）</h2><p>新增場域地圖全程在網頁設定，不需改程式碼。</p></div>
+      <div><h2>地圖管理與 3D 模型庫（mm 真實座標）</h2><p>新增場域地圖全程在網頁設定，不需改程式碼。</p></div>
       <span class="notes-state implemented">已上線</span>
     </div>
     <div class="panel-body">
@@ -59,13 +59,13 @@
         <thead><tr><th>機制</th><th>現行運作規則</th></tr></thead>
         <tbody>
           <tr><th>RCS 自動選車</th><td>提出任務預設為「RCS 自動選車」，系統依實際路網最短距離自動挑選最近且無故障、電量達標的空閒車；所有空閒車皆受阻時自動串接讓位流程。</td></tr>
-          <tr><th>安全距離與逐段釋放</th><td>靜止與行駛中車輛皆展開 <code>1,250 mm</code> 安全距離干涉包絡；前車已通過的節點透過 <code>remaining_path</code> 立即釋放。派車受 <code>EBD_DISPATCH_LOCK</code> 互斥保護，斷線車保守鎖定最後已知位置。</td></tr>
+          <tr><th>安全距離與逐段釋放</th><td>靜止與行駛中車輛皆展開 <code>1,250 mm</code> 安全距離干涉包絡；前車已通過的節點透過 <code>remaining_path</code> 立即釋放。派車受 <code>MAP_DISPATCH_LOCK</code> 互斥保護，斷線車保守鎖定最後已知位置。</td></tr>
           <tr><th>自動讓位（YIELD）</th><td>空閒車停在主車路線或干涉區內時，RCS 自動派發 <code>YIELD</code> 移往最近空閒的避讓／待命／空閒停車點，主車排入 <code>QUEUED</code> 並在清空後自動續派。</td></tr>
           <tr><th>一般與強制回充</th><td>預設<strong>一般回充 &lt; 35%</strong>（工作優先，閒置時自動去充）、<strong>強制回充 &lt; 20%</strong>（禁止接新單，優先保命）、<strong>完成目標 80%</strong>（須滿足 <code>0 &lt; 強制 &lt; 一般 &lt; 目標 ≤ 100</code>）。</td></tr>
           <tr><th>充電站自動換手</th><td>若有低電量車達到回充條件，而可達充電站上停著已不需充電的空閒車，RCS 自動將其讓位至避讓／待命點，空出充電站供低電量車進站。</td></tr>
           <tr><th>建單前可達性與排單</th><td>下單第一步即驗證地圖有向路徑與任務編號（UUID），無法抵達的路線直接回 <code>HTTP 400</code> 拒絕建單不入列；支援 <code>NORMAL／URGENT</code> 急單插隊，高並發或多車暫時占用路權時自動排入 <code>QUEUED</code> 等待續派，不遺漏外部訂單。</td></tr>
           <tr><th>載貨防呆與死鎖解鎖</th><td>追蹤每台車的載貨狀態（車況卡與 3D 標籤同步顯示）；車上已載貨禁止重複取料，任務取消或異常後仍保留貨載狀態，須現場確認後按「人工確認空車」解除。長時互鎖等待提供即時告警橫幅與一鍵死鎖解鎖。</td></tr>
-          <tr><th>取消與故障復歸</th><td>進行中與排隊中的 EBD 任務皆可直接取消並安全停靠於確認 Tag；車端異常（<code>FAULTED</code>）會鎖定派單，須人工確認後執行故障復歸。</td></tr>
+          <tr><th>取消與故障復歸</th><td>進行中與排隊中的場域任務皆可直接取消並安全停靠於確認 Tag；車端異常（<code>FAULTED</code>）會鎖定派單，須人工確認後執行故障復歸。</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -80,8 +80,8 @@
       <div class="table-wrap"><table class="notes-table">
         <thead><tr><th>模組</th><th>目前支援能力與入口</th></tr></thead>
         <tbody>
-          <tr><th>WCS 與 ECS 交接</th><td><a href="http://127.0.0.1:8215/">WCS :8215</a> 完整同步 EBD 搬運生命週期（排隊／等待／取料／放料／完成／取消／異常）與逾時告警；<a href="http://127.0.0.1:8216/">ECS :8216</a> 隨啟用地圖自動同步機台清單，執行取料有料與放料無料（防疊料）雙邊握手驗證並自動翻轉物料信號。</td></tr>
-          <tr><th>本機壓測與回歸驗證</th><td>操作台內建 <code>1×／2×／4×</code> 倍速、<code>1,250 mm</code> 安全包絡圈顯示、4 組 EBD 一鍵情境壓測、任務歷史 KPI 與 CSV 匯出；並提供獨立資料夾執行之自動化 E2E 回歸腳本（<code>python tests/ebd_e2e.py</code>，驗證 7 大核心場景）。</td></tr>
+          <tr><th>WCS 與 ECS 交接</th><td><a href="http://127.0.0.1:8215/">WCS :8215</a> 完整同步場域搬運生命週期（排隊／等待／取料／放料／完成／取消／異常）與逾時告警；<a href="http://127.0.0.1:8216/">ECS :8216</a> 隨啟用地圖自動同步機台清單，執行取料有料與放料無料（防疊料）雙邊握手驗證並自動翻轉物料信號。</td></tr>
+          <tr><th>本機壓測與回歸驗證</th><td>操作台內建 <code>1×／2×／4×</code> 倍速、<code>1,250 mm</code> 安全包絡圈顯示、4 組一鍵情境壓測、任務歷史 KPI 與 CSV 匯出；並提供獨立資料夾執行之自動化 E2E 回歸腳本（<code>python tests/map_sim_e2e.py</code>，驗證 7 大核心場景）。</td></tr>
           <tr><th>標準上游介接 v1</th><td><a href="http://127.0.0.1:8210/v1">標準 API 工作台</a>（<a href="/api/v1-openapi.json">OpenAPI v1</a>）提供 Bearer API Key、Idempotency-Key 去重、多步驟任務、SAFE／FORCE 取消與 HMAC 簽章事件回呼。</td></tr>
           <tr><th>人工確認與外部通知</th><td><a href="http://127.0.0.1:8215/v1-review">WCS 新版人工確認頁</a>與<a href="http://127.0.0.1:8215/#attention">待確認清單</a>集中處理異常（預設 5 分鐘黃、15 分鐘紅升級）；支援外部 Webhook 通知、值班人員接手／釋放與完整升級稽核紀錄，絕不自動清空資源。</td></tr>
           <tr><th>跨機部署與安全認證</th><td>設定 <code>RCS_DEPLOYMENT_FILE</code>（參考 <code>deployment.cross-host.example.json</code>）可跨機部署；設定 <code>RCS_INTERNAL_TOKEN</code>（至少 16 字元）啟用服務間 <code>X-Internal-Token</code> 防偽驗證，放置 <code>data/operators.json</code>（參考 <code>operators.example.json</code>）啟用操作員登入與 <code>admin／operator／viewer</code> 角色權限。</td></tr>
@@ -98,7 +98,7 @@
     <ol class="notes-todos">
       <li><span class="notes-priority">優先 1</span><div><h3>真實 AGV 車端與機台 PLC 通訊介接</h3><p>目前車輛移動、電量、載貨與設備交接皆為本機模擬；正式上線前須接入實車通訊協定（Linux 車載 Agent 已備妥）、真實定位品質、載貨感測與機台 PLC 握手。</p></div></li>
       <li><span class="notes-priority secondary">已備範本</span><div><h3>正式上線 HTTPS／TLS 反向代理（<code>deploy/tls/</code>）</h3><p>操作員登入、角色權限（<code>operators.json</code>）與內部服務 <code>X-Internal-Token</code> 驗證已實作；<code>deploy/tls/</code> 已備妥 <code>Caddyfile</code>、<code>nginx-agv-fleet.conf</code> 與廠區內網憑證部署指南，上線時套用廠區主機名與憑證即可啟用 HTTPS。</p></div></li>
-      <li><span class="notes-priority secondary">對接自檢</span><div><h3>上線前本機檢查清單</h3><p>① 執行 <code>powershell -NoProfile -File .\build.ps1 -Action test</code>（30/30 單元測試通過）；② 停止服務後執行 <code>python tests/ebd_e2e.py</code>（7/7 EBD 全流程通過）；③ 確認 <code>RCS_INTERNAL_TOKEN</code>、<code>data/operators.json</code> 與跨機 <code>RCS_DEPLOYMENT_FILE</code> 設定正確；④ 實車先於單車低速環境驗證心跳、急停與取放料握手。</p></div></li>
+      <li><span class="notes-priority secondary">對接自檢</span><div><h3>上線前本機檢查清單</h3><p>① 執行 <code>powershell -NoProfile -File .\build.ps1 -Action test</code>（30/30 單元測試通過）；② 停止服務後執行 <code>python tests/map_sim_e2e.py</code>（7/7 場域地圖全流程通過）；③ 確認 <code>RCS_INTERNAL_TOKEN</code>、<code>data/operators.json</code> 與跨機 <code>RCS_DEPLOYMENT_FILE</code> 設定正確；④ 實車先於單車低速環境驗證心跳、急停與取放料握手。</p></div></li>
     </ol>
   </section>
 

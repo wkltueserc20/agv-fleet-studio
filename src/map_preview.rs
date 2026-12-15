@@ -1,10 +1,19 @@
 use super::*;
 
-const SOURCE_FILES: [(&str, &str); 3] = [
-    ("routing", "EBD_20261127_A.json"),
-    ("map", "EBD_20261127_A.agvmap"),
-    ("layout", "EBD_20261127.agvlayout"),
-];
+fn find_sample_file(directory: &std::path::Path, ext: &str) -> Option<std::path::PathBuf> {
+    let mut matches: Vec<std::path::PathBuf> = std::fs::read_dir(directory)
+        .ok()?
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+        })
+        .collect();
+    matches.sort();
+    matches.into_iter().next()
+}
 
 fn preview_files() -> Response {
     use std::io::Read;
@@ -12,9 +21,19 @@ fn preview_files() -> Response {
     let database = db_path();
     let directory = database.with_file_name("maps").join("import-preview");
     let mut result = serde_json::Map::new();
-    for (key, name) in SOURCE_FILES {
-        let Ok(file) = std::fs::File::open(directory.join(name)) else {
-            return error(404, "尚未安裝本機 EBD 地圖範例，可手動匯入。");
+    let specs = [("routing", "json"), ("map", "agvmap"), ("layout", "agvlayout")];
+    let mut sample_name = String::from("範例地圖");
+    for (key, ext) in specs {
+        let Some(path) = find_sample_file(&directory, ext) else {
+            return error(404, "尚未放置本機地圖範例檔（.json / .agvmap / .agvlayout），可手動匯入。");
+        };
+        if key == "routing" {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                sample_name = format!("{stem} 範例");
+            }
+        }
+        let Ok(file) = std::fs::File::open(&path) else {
+            return error(404, "尚未放置本機地圖範例檔，可手動匯入。");
         };
         let mut bytes = Vec::new();
         if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err()
@@ -48,6 +67,7 @@ fn preview_files() -> Response {
         };
         result.insert(key.into(), data);
     }
+    result.insert("sample_name".into(), json!(sample_name));
     ok(Value::Object(result))
 }
 
@@ -70,7 +90,7 @@ fn page() -> Response {
             )
             .replace(
                 "<!-- MAP-ACTION -->",
-                r#"<button type="button" id="load-ebd">載入 EBD 範例</button>"#,
+                r#"<button type="button" id="load-sample">載入範例圖資</button>"#,
             )
             .replace("<!-- MAP-ATTRIBUTES -->", "")
             .replace(
@@ -87,7 +107,7 @@ fn page() -> Response {
 
 pub(super) fn get(path: &str) -> Option<Response> {
     match path {
-        "/api/maps/ebd-preview" => Some(preview_files()),
+        "/api/maps/sample-preview" | "/api/maps/ebd-preview" => Some(preview_files()),
         "/map-management" => Some(page()),
         _ => None,
     }

@@ -11,7 +11,7 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
     let Some(job)=state.jobs.iter_mut().find(|j|j.id==id)else{return error(404,"找不到作業");};
     if job.status=="COMPLETED" {return error(409,"整張作業已完成，不能以取消撤銷已完成的交接");}
     let timestamp=now();
-    if job.id.starts_with("EBD-") {
+    if is_map_task_id(&job.id) {
         let jid=job.id.clone();
         let reason=value.reason.filter(|s|!s.trim().is_empty()).unwrap_or_else(||"操作員從待人工確認清單取消結案".into());
         job.cancel_requested_at.get_or_insert(timestamp);
@@ -24,7 +24,7 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
         job.wait_reason=None;
         job.attention_since=None;
         job.updated_at=timestamp;
-        job.events.push(json!({"kind":"CANCELED","at":timestamp,"step":job.step,"message":format!("EBD 作業已取消並移出待確認清單：{reason}")}));
+        job.events.push(json!({"kind":"CANCELED","at":timestamp,"step":job.step,"message":format!("場域地圖作業已取消並移出待確認清單：{reason}")}));
         let response_job=job.clone();
         save_jobs(&mut state);
         drop(state);

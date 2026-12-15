@@ -170,7 +170,7 @@ function renderFleet(s){
   const totalCars=activeConfigs.length;
   const count=cars.filter(v=>v.online&&activeConfigs.some(cfg=>cfg.id===v.vehicle_id)).length;
   const running=cars.filter(v=>v.online&&v.active&&activeConfigs.some(cfg=>cfg.id===v.vehicle_id)).length;
-  $('fleet-summary').textContent=`${count}/${totalCars} 台連線 · ${running} 台執行中`+(ebd?'（EBD 模擬）':'');
+  $('fleet-summary').textContent=`${count}/${totalCars} 台連線 · ${running} 台執行中`+(ebd?'（場域模擬）':'');
   light('agv-light',count===totalCars,`AGV ${count}/${totalCars} 台連線`);
   const focus=document.activeElement;
   const focusedCar=fleetCards.contains(focus)?focus.closest('[data-vehicle]')?.dataset.vehicle:null;
@@ -178,7 +178,7 @@ function renderFleet(s){
   const nextCards=document.createDocumentFragment();
   if (role==='rcs') {
     $('fleet-dispatch-summary').textContent=s.rcs
-      ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'+(ebd?'（EBD 模擬）':'')
+      ? (s.rcs.auto_dispatch?'自動派車開啟':'自動派車暫停')+' · '+cars.filter(v=>v.dispatch_eligible).length+' 台可派車'+(ebd?'（場域模擬）':'')
       : '等待 RCS 回應';
     for (const button of document.querySelectorAll('[data-fleet-track]')) {
       button.disabled=!tasks.some(t=>button.dataset.fleetTrack.split(' ').includes(t.status));
@@ -241,11 +241,11 @@ function renderFleet(s){
         cancelBtn.className='button';
         cancelBtn.type='button';
         cancelBtn.dataset.fleetAction='ebd-cancel';
-        cancelBtn.textContent='取消 EBD 任務';
+        cancelBtn.textContent='取消 場域任務';
         cancelBtn.onclick=async()=>{
           try {
             await api('/api/cancel/'+encodeURIComponent(v.active.task_id),{});
-            message('已取消 '+v.vehicle_id+' 的 EBD 任務。');
+            message('已取消 '+v.vehicle_id+' 的 場域任務。');
           }catch(error){
             message(error.message,true);
           }
@@ -262,7 +262,7 @@ function renderFleet(s){
         recBtn.onclick=async()=>{
           try {
             await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:v.vehicle_id,action:'recover',request_id:crypto.randomUUID()});
-            message(v.vehicle_id+' 已完成 EBD 故障復歸。');
+            message(v.vehicle_id+' 已完成故障復歸。');
           }catch(error){
             message(error.message,true);
           }
@@ -606,7 +606,7 @@ function render(s){
 async function pollOnce(){try{render(await api('/api/snapshot'));}catch(e){$('global-error').hidden=false;$('global-error').textContent='本頁服務連線失敗：'+e.message;showFactoryMapVersion(null);renderFactoryIso(null);}}
 async function poll(){
   await pollOnce();
-  const fast=snapshot?.vehicles?.some(v=>v.mode==='EBD_SIMULATION'&&v.status==='MOVING');
+  const fast=snapshot?.vehicles?.some(v=>(v.mode==='MAP_SIMULATION'||v.mode==='EBD_SIMULATION')&&v.status==='MOVING');
   setTimeout(poll,fast?250:850);
 }
 function busyControls(value){busy=value;$('submit').disabled=value;$('demo-batch').disabled=value;const r=$('ebd-reset');if(r)r.disabled=value;}
@@ -636,7 +636,7 @@ $('task-form').onsubmit=async e=>{
         : isTransport
           ? prefix+' 搬運：'+stationDisplayName($('from').value)+' → '+stationDisplayName($('to').value)+(routeText?'（'+routeText+'）':'')
           : prefix+' 前往 '+stationDisplayName($('to').value)+(routeText?'（'+routeText+'）':''));
-      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'EBD 模擬搬運（':'EBD 模擬移動（')+assigned+'）：'+(v.task_id||v.simulation?.id||requestId);
+      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'場域搬運（':'場域移動（')+assigned+'）：'+(v.task_id||v.simulation?.id||requestId);
       $('order-tracking').hidden=!v.task_id;
       if(v.task_id)trackTask(v.task_id);
       setComposer(false);
@@ -663,7 +663,7 @@ if(ebdResetBtn){
     busyControls(true);
     try{
       await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:vid,action:'reset',request_id:crypto.randomUUID()});
-      message(vid?(vid+' 已回到模擬起點。'):'所有 EBD 模擬車已回到模擬起點。');
+      message(vid?(vid+' 已回到模擬起點。'):'所有 模擬車已回到模擬起點。');
     }catch(e){message(e.message,true);}
     finally{busyControls(false);await pollOnce();}
   };
@@ -686,7 +686,7 @@ function updateTaskKind(){
   const move=$('task-kind').value==='MOVE';
   const kindPill=$('task-kind-pill');
   if(kindPill){kindPill.className='kind-pill '+(move?'kind-move':'kind-transport');kindPill.textContent=move?'點到點移動':'搬運';}
-  $('submit').textContent=ebd?(move?'派車移動（EBD） →':'派車搬運（EBD） →'):move?'建立移動任務 →':'建立搬運作業 →';
+  $('submit').textContent=ebd?(move?'派車移動 →':'派車搬運 →'):move?'建立移動任務 →':'建立搬運作業 →';
   for(const id of ['from','to']){
     for(const option of $(id).options){
       option.disabled=!ebd&&!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);
@@ -698,10 +698,10 @@ function updateTaskKind(){
   $('demo-batch').hidden=ebd;
   if($('ebd-scenarios'))$('ebd-scenarios').hidden=!(ebd&&role==='rcs');
   if($('ebd-reset'))$('ebd-reset').hidden=!(ebd&&role==='rcs');
-  document.querySelector('label[for=from]').textContent=ebd?(move?'目前起點（EBD 站點）':'取料站點（EBD）'):move?'移動起點':'取料站點';
-  document.querySelector('label[for=to]').textContent=ebd?(move?'目的地站點（EBD）':'放料站點（EBD）'):move?'移動終點':'送達站點';
+  document.querySelector('label[for=from]').textContent=ebd?(move?'目前起點（場域站點）':'取料站點'):move?'移動起點':'取料站點';
+  document.querySelector('label[for=to]').textContent=ebd?(move?'目的地站點':'放料站點'):move?'移動終點':'送達站點';
   $('task-kind-help').textContent=ebd
-    ?(move?'EBD 點到點移動：派車由目前位置沿路網前往目的地站點。':'EBD 取放料搬運：派車先空車前往取料站取料，再載料送至放料站。')
+    ?(move?'場域點到點移動：派車由目前位置沿路網前往目的地站點。':'場域取放料搬運：派車先空車前往取料站取料，再載料送至放料站。')
     :move?'只移動，不取料或放料。車不在起點時會先前往起點，再移到終點；仍須等候道路與點位許可。'
     :'WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。';
 };
@@ -859,7 +859,7 @@ if(role==='rcs'){
   const scnCharge=$('scn-charge');
   if(scnCharge)scnCharge.onclick=async()=>{
     const g=snapshot?.rcs?.roads?.graph;const cars=snapshot?.vehicles||[];
-    if(!g||g.units!=='mm'||!cars.length){showToast('找不到 EBD 模擬車。',true);return;}
+    if(!g||g.units!=='mm'||!cars.length){showToast('找不到場域模擬車。',true);return;}
     const targetCar=$('requested-vehicle').value||cars.find(c=>c.online&&c.status!=='MOVING')?.vehicle_id||cars[0].vehicle_id;
     scnCharge.disabled=true;
     try{
@@ -872,7 +872,7 @@ if(role==='rcs'){
   const scnFault=$('scn-fault');
   if(scnFault)scnFault.onclick=async()=>{
     const g=snapshot?.rcs?.roads?.graph;const cars=snapshot?.vehicles||[];
-    if(!g||g.units!=='mm'||!cars.length){showToast('找不到 EBD 模擬車。',true);return;}
+    if(!g||g.units!=='mm'||!cars.length){showToast('找不到場域模擬車。',true);return;}
     const targetCar=$('requested-vehicle').value||cars.find(c=>c.online)?.vehicle_id||cars[0].vehicle_id;
     scnFault.disabled=true;
     try{
@@ -885,7 +885,7 @@ if(role==='rcs'){
   const scnResetEnv=$('scn-reset-env');
   if(scnResetEnv)scnResetEnv.onclick=async()=>{
     const g=snapshot?.rcs?.roads?.graph;
-    if(!g||g.units!=='mm'){showToast('請先啟用 EBD 地圖。',true);return;}
+    if(!g||g.units!=='mm'){showToast('請先啟用場域地圖。',true);return;}
     scnResetEnv.disabled=true;
     try{
       const r=await api('/api/maps/simulation',{version:g.version_id,revision:g.revision,request_id:crypto.randomUUID(),action:'reset_env'});

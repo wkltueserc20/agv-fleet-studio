@@ -31,7 +31,7 @@
           nodes.has(id) || !Array.isArray(links)) {
         throw Error("點位編號、座標或道路欄位無效，請檢查 Tag " + id + "。");
       }
-      // EBD .json CanToMoveSet lists incoming predecessor tags (CanToMoveTag -> TagNo) and SHIFT[2] (0.1 deg heading).
+      // 場域 .json CanToMoveSet lists incoming predecessor tags (CanToMoveTag -> TagNo) and SHIFT[2] (0.1 deg heading).
       const validLinks = links.filter(link => link && link.CanToMoveTag !== 0);
       const sources = [...new Set(validLinks.map(link => link.CanToMoveTag))];
       const firstShift = validLinks.find(link => Array.isArray(link.SHIFT) && Number.isFinite(link.SHIFT[2]));
@@ -248,14 +248,14 @@
 
   async function loadExample(auto = false) {
     const ticket = ++revision;
-    if (!auto) status("正在載入 EBD 範例…");
+    if (!auto) status("正在載入範例圖資…");
     try {
-      const response = await fetch("/api/maps/ebd-preview");
+      const response = await fetch("/api/maps/sample-preview");
       const next = await response.json();
-      if (!response.ok) throw Error(next.error ?? "無法載入 EBD 範例。");
+      if (!response.ok) throw Error(next.error ?? "無法載入範例圖資。");
       if (ticket === revision) {
         files = {};
-        await accept(next, ticket, "EBD_20261127_A 範例");
+        await accept(next, ticket, next.sample_name || "本機範例圖資");
       }
     } catch (error) {
       if (ticket === revision) {
@@ -264,7 +264,7 @@
       }
     }
   }
-  get("load-ebd")?.addEventListener("click", () => loadExample());
+  get("load-sample")?.addEventListener("click", () => loadExample());
 
   function calculate(start, end) {
     const distances = new Map([[start, 0]]);
@@ -926,8 +926,8 @@
         : "目前預覽與選取版本不同。請顯示該版路網，或匯入相符的原始檔。";
     } else {
       get("mapping-context").textContent = versionSelect.options.length > 1
-        ? "選擇已儲存的 EBD 地圖版本。"
-        : "先在「地圖版本」儲存 EBD 路網。";
+        ? "選擇已儲存的 場域地圖版本。"
+        : "先在「地圖版本」儲存 場域路網。";
     }
   }
 

@@ -103,7 +103,7 @@ safetyRingToggle.onclick=()=>{
 const speedSwitch=document.createElement('div');
 speedSwitch.className='speed-switch';
 speedSwitch.id='sim-speed-switch';
-speedSwitch.title='模擬行駛速度倍率（僅 EBD 模擬）';
+speedSwitch.title='模擬行駛速度倍率（場域模擬）';
 speedSwitch.hidden=true;
 const speedButtons=new Map();
 for(const mult of [1,2,4]){
@@ -522,7 +522,7 @@ requestAnimationFrame(()=>sizeFactoryMap(true));
 function showFactoryMapVersion(graph){
   const badge=$('factory-active-map');
   if(!badge)return;
-  const ebdSuffix=graph?.units==='mm'?'（EBD 地圖）':'';
+  const ebdSuffix=graph?.units==='mm'?'（場域地圖）':'';
   const text=graph&&Number.isInteger(graph.version_id)
     ? '派車地圖 · 版本 '+graph.version_id+' · '+(graph.version_name||'未命名')+ebdSuffix
     : badge.dataset.lastVersion
@@ -611,7 +611,7 @@ function buildFactoryStations(graph){
     select.value=stations.some(n=>n.id===selected)?selected:defaultId;
   }
   updateTaskKind();
-  $('factory-count').textContent=stations.length+' 個站點 · '+graph.nodes.filter(n=>n.kind==='junction').length+' 個路徑點 · '+graph.edges.length+' 條道路'+(isEbd?'（EBD mm 座標）':'');
+  $('factory-count').textContent=stations.length+' 個站點 · '+graph.nodes.filter(n=>n.kind==='junction').length+' 個路徑點 · '+graph.edges.length+' 條道路'+(isEbd?'（mm 實座標）':'');
 }
 
 const factorySvgNS='http://www.w3.org/2000/svg';

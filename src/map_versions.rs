@@ -1,4 +1,4 @@
-pub(crate) mod ebd_sim;
+pub(crate) mod map_sim;
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -191,7 +191,7 @@ impl Version {
     fn eligibility(&self, baseline: &Graph) -> Result<(), &'static str> {
         if self.ebd {
             let spawns = self.effective_spawns();
-            return if spawns.contains_key(ebd_sim::VEHICLE)
+            return if spawns.contains_key(map_sim::VEHICLE)
                 && self
                     .stations
                     .by_tag
@@ -200,7 +200,7 @@ impl Version {
             {
                 Ok(())
             } else {
-                Err("EBD 地圖需在「模擬設定」指定 CT-SIM-01 起始 Tag，並設定至少一個取放料站。")
+                Err("匯入地圖需在「模擬設定」指定 CT-SIM-01 起始 Tag，並設定至少一個取放料站。")
             };
         }
         self.graph.eligibility(baseline)
@@ -218,25 +218,25 @@ impl Maps {
         self.versions.iter().find(|version| version.id == id)
     }
 
-    pub fn has_ebd_vehicle(&self, id: u64) -> bool {
+    pub fn has_custom_map_vehicle(&self, id: u64) -> bool {
         self.find(id)
-            .is_some_and(|version| version.ebd && version.effective_spawns().contains_key(ebd_sim::VEHICLE))
+            .is_some_and(|version| version.ebd && version.effective_spawns().contains_key(map_sim::VEHICLE))
     }
 
-    fn active_ebd(&self) -> Option<&Version> {
+    fn active_custom_map(&self) -> Option<&Version> {
         self.find(self.active).filter(|version| version.ebd)
     }
 
-    pub(crate) fn active_ebd_clone(&self) -> Option<Version> {
-        self.active_ebd().cloned()
+    pub(crate) fn active_custom_map_clone(&self) -> Option<Version> {
+        self.active_custom_map().cloned()
     }
 
-    pub(crate) fn ebd_id(&self) -> Option<u64> {
-        self.active_ebd().map(|version| version.id)
+    pub(crate) fn custom_map_id(&self) -> Option<u64> {
+        self.active_custom_map().map(|version| version.id)
     }
 
     pub(crate) fn operating(&self, auto_dispatch: bool) -> Value {
-        json!({"active":self.active,"ebd":self.ebd_id().is_some(),"auto_dispatch":auto_dispatch})
+        json!({"active":self.active,"custom_map":self.custom_map_id().is_some(),"ebd":self.custom_map_id().is_some(),"auto_dispatch":auto_dispatch})
     }
 
     pub fn directions(&self) -> Option<&Directions> {
@@ -256,7 +256,7 @@ impl Maps {
     }
 
     pub fn graph(&self) -> Value {
-        if let Some(version) = self.active_ebd() {
+        if let Some(version) = self.active_custom_map() {
             let graph = &version.graph;
             let nodes = graph.nodes.iter().map(|(id,(x,y))| {
                 let mapping = version.stations.by_tag.get(id);
@@ -364,9 +364,9 @@ fn switch_blocker(state: &RcsState) -> Option<&'static str> {
     {
         return Some("仍有任務、作業鎖定、路權或充電保留，請先完成或處理。");
     }
-    if let Some(active_ebd) = state.maps.active_ebd() {
-        if ebd_sim::any_moving(active_ebd) {
-            return Some("請先確認所有 EBD 模擬車皆已停止。");
+    if let Some(active_ebd) = state.maps.active_custom_map() {
+        if map_sim::any_moving(active_ebd) {
+            return Some("請先確認所有模擬車皆已停止。");
         }
         return None;
     }
@@ -440,7 +440,7 @@ struct Switch {
     expected_active: u64,
 }
 
-fn request_targets_ebd(shared: &Shared<RcsState>, r: &Request) -> bool {
+fn request_targets_custom_map(shared: &Shared<RcsState>, r: &Request) -> bool {
     if r.method != "POST" || r.path != "/api/maps/activate" {
         return false;
     }
@@ -450,11 +450,11 @@ fn request_targets_ebd(shared: &Shared<RcsState>, r: &Request) -> bool {
     let state = shared.lock().unwrap();
     state.maps.active == change.expected_active
         && state.maps.active != change.version
-        && state.maps.has_ebd_vehicle(change.version)
+        && state.maps.has_custom_map_vehicle(change.version)
 }
 
 pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
-    if request_targets_ebd(shared, r) {
+    if request_targets_custom_map(shared, r) {
         if let Err(reason) = wcs_idle() {
             return error(409, reason);
         }
@@ -462,8 +462,8 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
     let mut s = shared.lock().unwrap();
     match (r.method.as_str(), r.path.as_str()) {
         ("GET", "/api/maps/operating") => ok(s.maps.operating(s.auto_dispatch)),
-        ("GET", "/api/maps/active-stations") => s.maps.active_ebd().map_or_else(
-            || error(404, "目前沒有啟用的 EBD 地圖。"),
+        ("GET", "/api/maps/active-stations") => s.maps.active_custom_map().map_or_else(
+            || error(404, "目前沒有啟用的場域地圖。"),
             |version| ok(json!({"id":version.id,"name":version.name,"graph":version.graph,"stations":version.stations})),
         ),
         ("GET", "/api/maps/versions") => ok(json!({
@@ -517,7 +517,7 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                         .is_none_or(|n| n.to_string() != *id)
                 })
             {
-                return error(400, "EBD Tag 必須是有效的正整數。");
+                return error(400, "地圖 Tag 必須是有效的正整數。");
             }
             if let Err(reason) = graph.validate() {
                 return error(400, reason);
@@ -557,10 +557,10 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
         }
         ("GET", "/api/maps/stations") => {
             let Some(id) = r.query.strip_prefix("id=").and_then(|id| id.parse().ok()) else {
-                return error(400, "請指定 EBD 地圖版本。");
+                return error(400, "請指定場域地圖版本。");
             };
             let Some(version) = s.maps.find(id).filter(|v| v.ebd) else {
-                return error(404, "找不到指定的 EBD 地圖版本。");
+                return error(404, "找不到指定的場域地圖版本。");
             };
             ok(
                 json!({"id": id, "name": version.name, "graph": version.graph, "stations": version.stations, "equipment": version.equipment, "sim_spawns": version.effective_spawns(), "sim_models": version.sim_models}),
@@ -594,19 +594,19 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
             if let Some(reason) = switch_blocker(&s) {
                 return error(409, reason);
             }
-            if let Some(active_ebd) = s.maps.active_ebd() {
-                if ebd_sim::any_moving(active_ebd) {
-                    return error(409, "請先確認所有 EBD 模擬車皆已停止。");
+            if let Some(active_ebd) = s.maps.active_custom_map() {
+                if map_sim::any_moving(active_ebd) {
+                    return error(409, "請先確認所有模擬車皆已停止。");
                 }
             }
             if let Some(version) = s.maps.find(change.version).filter(|version| version.ebd) {
-                if let Err(reason) = ebd_sim::initialize(version) { return error(409, &reason); }
+                if let Err(reason) = map_sim::initialize(version) { return error(409, &reason); }
             }
             let events = s.events.clone();
             s.maps.active = change.version;
             let switch_ts = now();
             for task in s.tasks.iter_mut() {
-                if task.id.starts_with("EBD-") && task.status == "QUEUED" {
+                if is_map_task_id(&task.id) && task.status == "QUEUED" {
                     task.status = "CANCELED".into();
                     task.phase = "派車地圖已切換，自動取消舊地圖排隊任務".into();
                     task.wait_reason = None;
@@ -759,15 +759,15 @@ fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
         .iter()
         .position(|v| v.id == update.version && v.ebd)
     else {
-        return error(404, "找不到指定的 EBD 地圖版本。");
+        return error(404, "找不到指定的場域地圖版本。");
     };
     let editing_active = state.maps.active == update.version;
     if editing_active {
         if state.auto_dispatch {
             return error(409, "請先暫停新任務派發，再修改啟用中版本的模擬起始位置。");
         }
-        if ebd_sim::any_moving(&state.maps.versions[index]) {
-            return error(409, "請等候所有 EBD 模擬車停止後，再修改模擬起始位置。");
+        if map_sim::any_moving(&state.maps.versions[index]) {
+            return error(409, "請等候所有模擬車停止後，再修改模擬起始位置。");
         }
     }
     let mut next_spawns = BTreeMap::new();
@@ -835,7 +835,7 @@ fn update_sim_spawns(state: &mut RcsState, request: &Request) -> Response {
         return error(503, "模擬設定儲存失敗，已保留原資料。");
     }
     if editing_active {
-        let _ = ebd_sim::initialize(&state.maps.versions[index]);
+        let _ = map_sim::initialize(&state.maps.versions[index]);
     }
     ok(json!({
         "sim_spawns": state.maps.versions[index].effective_spawns(),
@@ -940,15 +940,15 @@ fn update_station(state: &mut RcsState, request: &Request) -> Response {
         .iter()
         .position(|v| v.id == update.version && v.ebd)
     else {
-        return error(404, "找不到指定的 EBD 地圖版本。");
+        return error(404, "找不到指定的場域地圖版本。");
     };
     let editing_active = state.maps.active == update.version;
     if editing_active {
         if state.auto_dispatch {
             return error(409, "請先暫停新任務派發，再修改啟用中版本的站點對照。");
         }
-        if ebd_sim::any_moving(&state.maps.versions[index]) {
-            return error(409, "請等候所有 EBD 模擬車停止後，再修改站點對照。");
+        if map_sim::any_moving(&state.maps.versions[index]) {
+            return error(409, "請等候所有模擬車停止後，再修改站點對照。");
         }
     }
     let version = &mut state.maps.versions[index];
@@ -1006,7 +1006,7 @@ fn update_station(state: &mut RcsState, request: &Request) -> Response {
         return error(503, "站點對照儲存失敗，已保留原資料。");
     }
     if editing_active {
-        let _ = ebd_sim::initialize(&state.maps.versions[index]);
+        let _ = map_sim::initialize(&state.maps.versions[index]);
     }
     ok(json!({"stations": &state.maps.versions[index].stations}))
 }

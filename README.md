@@ -1,11 +1,11 @@
 # AGV Fleet Studio — 車隊調度與作業流程模擬工作台
 
-> **最新進度（2026-12）**：已完整實作 EBD 真實座標 2D／3D 多車調度工作台（Astryx Neutral 介面）、EBD ↔ WCS ↔ ECS 完整生命週期同步與雙邊防雙料握手、載貨狀態追蹤與人工確認空車、RCS 自動選車／自動讓位／充電站換手／急單優先權／建單前路徑可達性驗證、操作員權限登入（`operators.json`）與服務間 `X-Internal-Token` 驗證，以及 Linux 車載 Agent 部署腳本（`deploy/linux/`）。
+> **最新進度（2026-12）**：已完整實作 mm 真實座標 2D／3D 場域多車調度工作台（Astryx Neutral 介面）、RCS ↔ WCS ↔ ECS 完整生命週期同步與雙邊防雙料握手、載貨狀態追蹤與人工確認空車、RCS 自動選車／自動讓位／充電站換手／急單優先權／建單前路徑可達性驗證、操作員權限登入（`operators.json`）與服務間 `X-Internal-Token` 驗證，以及 Linux 車載 Agent 部署腳本（`deploy/linux/`）。
 
 - 新版標準上游介接：[使用說明](API_V1.md) · [本機整合工作台](http://127.0.0.1:8210/v1) · [OpenAPI](docs/openapi-v1.json) · [WCS 人工確認頁](http://127.0.0.1:8215/v1-review)
 - 自動化測試：
   - Rust 單元測試：`powershell -NoProfile -File .\build.ps1 -Action test`（30 項）
-  - EBD 全流程 E2E 測試（須先執行 `.\stop.ps1`）：`python .\tests\ebd_e2e.py`（7 大核心場景，使用獨立 `run/tests/` 隔離資料，不影響 `data/`）
+  - 場域地圖全流程 E2E 測試（須先執行 `.\stop.ps1`）：`python .\tests\map_sim_e2e.py`（7 大核心場景，使用獨立 `run/tests/` 隔離資料，不影響 `data/`）
 
 
 GitHub：https://github.com/wkltueserc20/agv-fleet-studio

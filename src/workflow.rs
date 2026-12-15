@@ -66,7 +66,7 @@ pub fn vehicle_lock(s: &Shared<RcsState>, r: &Request, release: bool) -> Respons
     };
     let fleet = fleet_states();
     let mut state = s.lock().unwrap();
-    if !release && state.maps.ebd_id().is_some() {return error(409,"EBD 單車模式暫停 WCS 車輛鎖定。");}
+    if !release && state.maps.custom_map_id().is_some() {return error(409,"場域地圖模式暫停舊版 WCS 車輛鎖定。");}
     if state.storage_error.is_some() { return error(503, "RCS 儲存異常"); }
     if release {
         let Some(lock) = state.job_locks.iter().find(|l| l.job_id == job).cloned() else {
@@ -315,7 +315,7 @@ fn device_ready(job: &Job, station: &str, pick: bool) -> Result<bool,String> {
     Ok(ready)
 }
 fn step(job: &mut Job) {
-    if job.id.starts_with("EBD-") || operating_ebd().is_some() { return; }
+    if is_map_task_id(&job.id) || operating_custom_map().is_some() { return; }
     let result=(||->Result<(),String>{
         match job.step.as_str() {
             "WAIT_SOURCE" => {
@@ -454,7 +454,7 @@ fn jobs_handler(r: &Request) -> Response {
         let t = now();
         let mut canceled = 0usize;
         for job in s.jobs.iter_mut() {
-            if job.id.starts_with("EBD-") && job.status == "QUEUED" {
+            if is_map_task_id(&job.id) && job.status == "QUEUED" {
                 job.status = "CANCELED".into();
                 job.canceled_at = Some(t);
                 job.wait_reason = None;
@@ -467,9 +467,9 @@ fn jobs_handler(r: &Request) -> Response {
         if canceled > 0 { save_jobs(&mut s); }
         return ok(json!({"ok": true, "canceled": canceled}));
     }
-    if r.method=="POST" && r.path=="/api/ebd-job-sync" {
+    if r.method=="POST" && matches!(r.path.as_str(), "/api/map-job-sync" | "/api/ebd-job-sync") {
         #[derive(Deserialize)]
-        struct EbdSync {
+        struct MapJobSync {
             job_id: String,
             request_id: String,
             from: String,
@@ -484,7 +484,7 @@ fn jobs_handler(r: &Request) -> Response {
             wait_reason: Option<String>,
             message: String,
         }
-        let v: EbdSync = match parse(r) { Ok(v) => v, Err(e) => return e };
+        let v: MapJobSync = match parse(r) { Ok(v) => v, Err(e) => return e };
         let mut s = shared.lock().unwrap();
         if s.storage_error.is_some() { return error(503, "WCS 儲存異常"); }
         let t = now();
@@ -545,7 +545,7 @@ fn jobs_handler(r: &Request) -> Response {
         let s=shared.lock().unwrap();return ok(json!({"role":"wcs","jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
     }
     if r.method=="POST" && r.path=="/api/jobs" {
-        if operating_ebd().is_some() {return error(409,"EBD 單車模式支援點到點模擬，搬運作業目前暫停接單。");}
+        if operating_custom_map().is_some() {return error(409,"場域地圖模式請由 /api/maps/move 提交搬運或移動任務。");}
         #[derive(Deserialize)] struct NewJob {request_id:String,from:String,to:String,#[serde(default)]requested_vehicle:Option<String>}
         let n:NewJob=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if n.request_id.is_empty()||n.request_id.len()>100||n.from==n.to||!equipment_station(&n.from)||!equipment_station(&n.to)
@@ -586,16 +586,16 @@ fn jobs_handler(r: &Request) -> Response {
 }
 fn equipment_handler(r: &Request) -> Response {
     if r.method=="GET" && matches!(r.path.as_str(),"/api/equipment"|"/api/state") {
-        let mut ebd_mode=false;
+        let mut custom_map_mode=false;
         let mut active_map_id: u64 = 0;
         let mut active_map_name = "預設模擬地圖".to_string();
-        let mut ebd_ids:Vec<String>=Vec::new();
+        let mut map_station_ids:Vec<String>=Vec::new();
         let mut station_labels=serde_json::Map::new();
         if let Ok(active)=http(RCS,"GET","/api/maps/active-stations",Value::Null) {
             if let Some(by_tag)=active["stations"]["by_tag"].as_object() {
-                ebd_mode=true;
+                custom_map_mode=true;
                 active_map_id = active["id"].as_u64().unwrap_or(0);
-                active_map_name = active["name"].as_str().unwrap_or("EBD 地圖").to_string();
+                active_map_name = active["name"].as_str().unwrap_or("場域地圖").to_string();
                 let mut sorted: Vec<(&String, &Value)> = by_tag.iter().collect();
                 sorted.sort_by_key(|(tag, _)| tag.parse::<u64>().unwrap_or(u64::MAX));
                 for (tag, st) in sorted {
@@ -603,8 +603,8 @@ fn equipment_handler(r: &Request) -> Response {
                     if matches!(purpose,"transfer"|"machine") {
                         let code=st["code"].as_str().filter(|c|!c.is_empty()).unwrap_or(tag);
                         let label=st["label"].as_str().filter(|l|!l.is_empty()).unwrap_or(code);
-                        if !code.is_empty() && !ebd_ids.iter().any(|x|x==code) {
-                            ebd_ids.push(code.to_string());
+                        if !code.is_empty() && !map_station_ids.iter().any(|x|x==code) {
+                            map_station_ids.push(code.to_string());
                             let display = if label == code {
                                 format!("{code} (Tag {tag})")
                             } else {
@@ -617,22 +617,23 @@ fn equipment_handler(r: &Request) -> Response {
             }
         }
         let mut s=EQUIPMENT.get().unwrap().lock().unwrap();
-        let view_devices:Vec<Device>=if ebd_mode {
+        let view_devices:Vec<Device>=if custom_map_mode {
             let mut added=false;
-            for id in &ebd_ids {
+            for id in &map_station_ids {
                 if !s.devices.iter().any(|d|d.id==*id) {
                     s.devices.push(Device{id:id.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
                     added=true;
                 }
             }
             if added { save_equipment(&mut s); }
-            ebd_ids.iter().filter_map(|id|s.devices.iter().find(|d|d.id==*id).cloned()).collect()
+            map_station_ids.iter().filter_map(|id|s.devices.iter().find(|d|d.id==*id).cloned()).collect()
         } else {
             s.devices.iter().filter(|d|equipment_station(&d.id)).cloned().collect()
         };
         return ok(json!({
             "role":"ecs",
-            "ebd_mode":ebd_mode,
+            "custom_map_mode":custom_map_mode,
+            "ebd_mode":custom_map_mode,
             "active_map_id":active_map_id,
             "active_map_name":active_map_name,
             "station_labels":station_labels,
@@ -676,10 +677,10 @@ fn equipment_handler(r: &Request) -> Response {
         save_equipment(&mut s);
         return if s.storage_error.is_none(){ok(json!({"ok":true,"material_ready":v.material_ready}))}else{error(503,"批次信號保存失敗")};
     }
-    if r.method=="POST" && r.path=="/api/ebd-handshake" {
-        #[derive(Deserialize)]struct EbdOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String,#[serde(default)]vehicle_loaded:Option<bool>}
-        let v:EbdOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
-        if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效 EBD 設備交接資料");}
+    if r.method=="POST" && matches!(r.path.as_str(), "/api/map-handshake" | "/api/ebd-handshake") {
+        #[derive(Deserialize)]struct MapOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String,#[serde(default)]vehicle_loaded:Option<bool>}
+        let v:MapOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
+        if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效設備交接資料");}
         if v.action=="PICK" && v.vehicle_loaded==Some(true) {
             return error(409,"防雙料碰撞：車端回報已載貨，拒絕取料握手");
         }
@@ -694,26 +695,26 @@ fn equipment_handler(r: &Request) -> Response {
         }
         if let Some(dev)=s.devices.iter().find(|d|d.id==v.station) {
             if dev.fault {
-                return error(409,&format!("EBD 機台 {} 目前為模擬故障狀態，拒絕交接",v.station));
+                return error(409,&format!("機台 {} 目前為模擬故障狀態，拒絕交接",v.station));
             }
             if v.action=="PICK" && !dev.material_ready {
-                return error(409,&format!("EBD 機台 {} 目前無待取料（material_ready=false）",v.station));
+                return error(409,&format!("機台 {} 目前無待取料（material_ready=false）",v.station));
             }
             if v.action=="DROP" && !dev.can_receive {
-                return error(409,&format!("EBD 機台 {} 目前不可收料（can_receive=false）",v.station));
+                return error(409,&format!("機台 {} 目前不可收料（can_receive=false）",v.station));
             }
             if v.action=="DROP" && dev.material_ready {
-                return error(409,&format!("防疊料保護：EBD 機台 {} 目前已有料（material_ready=true），拒絕放料",v.station));
+                return error(409,&format!("防疊料保護：機台 {} 目前已有料（material_ready=true），拒絕放料",v.station));
             }
         }
         if let Some(dev)=s.devices.iter_mut().find(|d|d.id==v.station) {
             dev.material_ready = v.action == "DROP";
         }
         let t=now();
-        let op=Interaction{command_id:v.command_id,job_id:v.job_id,vehicle_id:v.vehicle_id,station:v.station,action:v.action.clone(),status:"COMPLETED".into(),requested_at:t,allowed_at:Some(t),completed_at:Some(t),phase:if v.action=="PICK"{"EBD 模擬取料交接完成".into()}else{"EBD 模擬放料交接完成".into()},canceled_at:None,timeout_policy:s.policy.clone(),allow_deadline_at:None,completion_deadline_at:None,alarm:None};
+        let op=Interaction{command_id:v.command_id,job_id:v.job_id,vehicle_id:v.vehicle_id,station:v.station,action:v.action.clone(),status:"COMPLETED".into(),requested_at:t,allowed_at:Some(t),completed_at:Some(t),phase:if v.action=="PICK"{"模擬取料交接完成".into()}else{"模擬放料交接完成".into()},canceled_at:None,timeout_policy:s.policy.clone(),allow_deadline_at:None,completion_deadline_at:None,alarm:None};
         s.interactions.push(op.clone());
         save_equipment(&mut s);
-        return if s.storage_error.is_none(){ok(json!({"interaction":op,"duplicate":false}))}else{error(503,"EBD 設備交接保存失敗")};
+        return if s.storage_error.is_none(){ok(json!({"interaction":op,"duplicate":false}))}else{error(503,"設備交接保存失敗")};
     }
     if r.method=="POST" && r.path=="/api/interactions" {
         #[derive(Deserialize)]struct Command{command_id:String,job_id:String,vehicle_id:String,station:String,action:String}

@@ -26,7 +26,7 @@
         <h2>儲存版本</h2>
         <label for="version-source">路網來源</label>
         <select id="version-source">
-          <option value="ebd">匯入的 EBD 路網</option>
+          <option value="ebd">匯入的場域路網</option>
           <option value="dispatch">目前的模擬派車路網</option>
         </select>
         <div id="version-closure" hidden>
@@ -34,7 +34,7 @@
           <select id="version-close"><option value="">保留全部通行方向</option></select>
         </div>
         <label for="version-name">版本名稱</label>
-        <input id="version-name" type="text" maxlength="60" required placeholder="例如 EBD 11 月路網">
+        <input id="version-name" type="text" maxlength="60" required placeholder="例如 廠區地圖 11 月路網">
         <button type="submit" id="version-save" disabled>儲存版本</button>
         <p>儲存點位座標與通行方向。掃描、設備及文字圖層可從原始檔重新載入。</p>
       </form>
@@ -66,7 +66,7 @@
     <div class="source-form">
       <p>選擇同一版本的 <code>.json</code>、<code>.agvmap</code>、<code>.agvlayout</code>。原始檔在瀏覽器內讀取，可另行儲存路網版本。</p>
       <div>
-        <label for="map-files">EBD 地圖檔案（可多選）</label>
+        <label for="map-files">場域地圖檔案（可多選）</label>
         <input type="file" id="map-files" accept=".json,.agvmap,.agvlayout" multiple>
       </div>
     </div>
@@ -93,7 +93,7 @@
       <p id="mapping-mode" hidden>站點設定模式。點選地圖上的 Tag 可帶入站點表單。</p>
       <p id="map-starting-vehicles" hidden></p>
       <div class="map-canvas-wrap">
-        <canvas id="map-preview-canvas" role="img" aria-label="EBD 地圖。可在路徑試算以起訖選單選取地圖點位。" aria-describedby="map-starting-vehicles"></canvas>
+        <canvas id="map-preview-canvas" role="img" aria-label="場域地圖。可在路徑試算以起訖選單選取地圖點位。" aria-describedby="map-starting-vehicles"></canvas>
         <div id="map-vehicle-markers" aria-hidden="true"></div>
       </div>
       <p class="map-key">箭頭代表單行，橘色點位屬於獨立路網，藍色線為試算路徑。拖曳可平移。鍵盤可聚焦「全圖」後按方向鍵平移。</p>
@@ -102,10 +102,10 @@
       <details class="map-panel mapping-panel" id="station-mapping">
         <summary><strong>站點與 Tag 對照</strong> <span id="mapping-count"></span></summary>
         <div class="mapping-version">
-          <label for="mapping-version">EBD 地圖版本</label>
+          <label for="mapping-version">場域地圖版本</label>
           <select id="mapping-version" disabled><option value="">選擇已儲存的版本</option></select>
         </div>
-        <p id="mapping-context">先在「地圖版本」儲存 EBD 路網。</p>
+        <p id="mapping-context">先在「地圖版本」儲存匯入的場域路網。</p>
         <button type="button" id="mapping-show" hidden>顯示選取版本</button>
         <form id="mapping-form">
           <fieldset id="mapping-controls" disabled>
