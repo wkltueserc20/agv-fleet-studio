@@ -88,7 +88,7 @@ function renderJobs(){
   jobs.forEach(job=>{
     const card=txt('article','',list,'service-job');card.dataset.job=job.id;
     const head=txt('div','',card,'service-job-head'),identity=txt('div','',head);
-    txt('div',(stationNames[job.from]||job.from)+' → '+(stationNames[job.to]||job.to),identity,'job-route');
+    const routeEl=txt('div','',identity,'job-route');txt('span','搬運',routeEl,'kind-pill kind-transport');routeEl.append(document.createTextNode((stationNames[job.from]||job.from)+' → '+(stationNames[job.to]||job.to)));
     txt('div',job.id,identity,'mono');const badges=txt('div','',head,'job-badges');pill(badges,job.status);if(job.paused)pill(badges,'PAUSED');
     const body=txt('div','',card,'service-job-body');
     txt('div',job.status==='COMPLETED'?'移動與設備交接均已完成':job.status==='CANCELED'?'取消已確認，未執行後續作業':job.status==='RESUMING'?'核對原車與設備後接續原作業':job.status==='RECOVERING'?'人工確認已保存，核對車況與設備後解除保留':job.status==='CANCELING'?'取消處理中，正在確認停止與資源狀態':job.status==='INTERRUPTED'?'保留用車與進度，等待人工確認':(job.paused?'流程暫停於：':job.status==='WAITING'?'正在等待：':'目前步驟：')+(steps[job.step]||job.step),body,'job-stage-caption');

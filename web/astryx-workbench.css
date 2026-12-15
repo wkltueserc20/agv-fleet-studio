@@ -731,16 +731,81 @@ html[data-astryx-theme="neutral"] {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-[data-astryx-theme] .job-kind {
+[data-astryx-theme] .job-kind,
+[data-astryx-theme] .kind-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
-  border-radius: 4px;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-default, #d4dfd4);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.35;
   background: var(--color-background-muted, #eaf0e8);
   color: var(--muted);
   white-space: nowrap;
+  vertical-align: middle;
+}
+[data-astryx-theme] .kind-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+[data-astryx-theme] .kind-pill.kind-transport {
+  background: #e8f1fb;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+[data-astryx-theme] .kind-pill.kind-move {
+  background: #e6f6f0;
+  border-color: #a7f3d0;
+  color: #0f766e;
+}
+[data-astryx-theme] .kind-pill.kind-subtask {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+}
+[data-astryx-theme] .kind-pill.kind-yield {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #b45309;
+}
+[data-astryx-theme] .kind-pill.kind-charge {
+  background: #ecfdf5;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+[data-astryx-theme] .kind-inline-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+[data-astryx-theme] .task-kind-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+[data-astryx-theme] .task-kind-head label {
+  margin: 0;
+}
+[data-astryx-theme] #scn-reset-env {
+  grid-column: 1 / -1;
+}
+[data-astryx-theme] .workflow-non-wcs-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-emphasized, #cbd5e1);
+  background: var(--surface-alt, #f6f8f5);
+  color: var(--muted);
+  font-size: 12px;
 }
 [data-astryx-theme] .job-card-sub {
   font-size: 12px;

@@ -1,0 +1,81 @@
+# AGV Fleet Studio — Caddy HTTPS/TLS Reverse Proxy (Factory LAN)
+#
+# Usage:
+#   1. Replace `agv-fleet.factory.local` with your factory LAN hostname or IP.
+#   2. For private factory LANs without public DNS, `tls internal` automatically
+#      issues and rotates certificates signed by Caddy's local CA.
+#      Install Caddy's root CA certificate on operator workstations to remove browser warnings.
+#   3. Or replace `tls internal` with: `tls /etc/agv-fleet/tls/server.crt /etc/agv-fleet/tls/server.key`
+#   4. Keep the 7 Rust services bound to 127.0.0.1 (or private management VLAN with RCS_INTERNAL_TOKEN).
+
+agv-fleet.factory.local {
+    tls internal
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # Integration Service (External MES/ERP API & Central Workbench)
+    handle_path /central/* {
+        reverse_proxy 127.0.0.1:8210 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    # WCS Operator Review & Job Workflow
+    handle_path /wcs/* {
+        reverse_proxy 127.0.0.1:8215 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    # ECS Equipment Handshake Console
+    handle_path /ecs/* {
+        reverse_proxy 127.0.0.1:8216 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    # Default root -> RCS Fleet Workbench
+    handle {
+        reverse_proxy 127.0.0.1:8211 {
+            header_up X-Forwarded-Proto https
+        }
+    }
+}
+
+# Optional dedicated HTTPS ports matching the 4 control-plane services directly:
+# :8440 -> integration-service (:8210)
+# :8441 -> RCS (:8211)
+# :8445 -> WCS (:8215)
+# :8446 -> ECS (:8216)
+:8440 {
+    tls internal
+    reverse_proxy 127.0.0.1:8210 {
+        header_up X-Forwarded-Proto https
+    }
+}
+
+:8441 {
+    tls internal
+    reverse_proxy 127.0.0.1:8211 {
+        header_up X-Forwarded-Proto https
+    }
+}
+
+:8445 {
+    tls internal
+    reverse_proxy 127.0.0.1:8215 {
+        header_up X-Forwarded-Proto https
+    }
+}
+
+:8446 {
+    tls internal
+    reverse_proxy 127.0.0.1:8216 {
+        header_up X-Forwarded-Proto https
+    }
+}

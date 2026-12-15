@@ -95,6 +95,7 @@ enum Action {
     ClearCargo,
     PrepEcs { ready: Vec<String>, empty: Vec<String> },
     UnlockDeadlock,
+    ResetEnv,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -133,6 +134,8 @@ struct Run {
     start_battery: f64,
     charging_tags: BTreeSet<String>,
     initial_loaded: bool,
+    covered_offset_mm: f64,
+    charge_offset_secs: f64,
 }
 
 static MOTION: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
@@ -165,22 +168,43 @@ impl Run {
             start_battery,
             charging_tags,
             initial_loaded,
+            covered_offset_mm: 0.0,
+            charge_offset_secs: 0.0,
         }
+    }
+
+    fn freeze_progress(&mut self) {
+        self.freeze_progress_with_mult(sim_speed());
+    }
+
+    fn freeze_progress_with_mult(&mut self, mult: f64) {
+        let total = *self.cumulative.last().unwrap();
+        let speed = SPEED_MM_PER_SECOND * mult;
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let covered = (self.covered_offset_mm + elapsed * speed).min(total);
+        if covered >= total {
+            let rem_mm = (total - self.covered_offset_mm).max(0.0);
+            let travel_secs = rem_mm / speed;
+            self.charge_offset_secs += (elapsed - travel_secs).max(0.0) * mult;
+        }
+        self.covered_offset_mm = covered;
+        self.started = Instant::now();
     }
 
     fn current_battery(&self) -> (f64, bool) {
         let total = *self.cumulative.last().unwrap();
         let speed = effective_speed();
         let elapsed = self.started.elapsed().as_secs_f64();
-        let covered = (elapsed * speed).min(total);
+        let covered = (self.covered_offset_mm + elapsed * speed).min(total);
         let drained = covered * BATTERY_DRAIN_PER_MM;
         let base = (self.start_battery - drained).clamp(0.0, 100.0);
         let complete = covered >= total;
         if complete {
             if let Some(last) = self.command.path.last() {
                 if self.charging_tags.contains(&last.0) {
-                    let travel_secs = total / speed;
-                    let charge_secs = (elapsed - travel_secs).max(0.0) * sim_speed();
+                    let rem_mm = (total - self.covered_offset_mm).max(0.0);
+                    let travel_secs = rem_mm / speed;
+                    let charge_secs = self.charge_offset_secs + (elapsed - travel_secs).max(0.0) * sim_speed();
                     let charged = (base + charge_secs * BATTERY_CHARGE_PER_SEC).clamp(0.0, 100.0);
                     return (charged, charged < 99.9);
                 }
@@ -193,7 +217,7 @@ impl Run {
         let path = &self.command.path;
         let total = *self.cumulative.last().unwrap();
         let speed = effective_speed();
-        let covered = (self.started.elapsed().as_secs_f64() * speed).min(total);
+        let covered = (self.covered_offset_mm + self.started.elapsed().as_secs_f64() * speed).min(total);
         let complete = covered >= total;
         let current = self
             .cumulative
@@ -305,6 +329,9 @@ pub(crate) fn vehicle(request: &Request) -> Response {
     };
     // Lightweight simulation tuning commands: speed multiplier or battery override.
     if let Some(mult) = command.speed_multiplier {
+        if let Some(current) = motion.as_mut() {
+            current.freeze_progress();
+        }
         let applied = set_sim_speed(mult);
         return ok(json!({"sim_speed":applied,"simulation":motion.as_ref().map(Run::sample)}));
     }
@@ -799,7 +826,7 @@ fn submit(
             Action::Cancel => current["status"] == "CANCELED",
             Action::Fault { .. } => current["status"] == "FAULTED",
             Action::Recover => current["status"] == "READY",
-            Action::Speed { .. } | Action::SetBattery { .. } | Action::ClearCargo | Action::PrepEcs { .. } | Action::UnlockDeadlock => true,
+            Action::Speed { .. } | Action::SetBattery { .. } | Action::ClearCargo | Action::PrepEcs { .. } | Action::UnlockDeadlock | Action::ResetEnv => true,
         };
         return if synced(&current, version) && same_action {
             ok(json!({"simulation":current}))
@@ -905,7 +932,7 @@ fn submit(
                 },
             );
         }
-        Action::Speed { .. } | Action::PrepEcs { .. } | Action::UnlockDeadlock => {
+        Action::Speed { .. } | Action::PrepEcs { .. } | Action::UnlockDeadlock | Action::ResetEnv => {
             return ok(json!({"ok":true}));
         }
         Action::Reset => {
@@ -967,7 +994,8 @@ fn submit(
         | Action::SetBattery { .. }
         | Action::ClearCargo
         | Action::PrepEcs { .. }
-        | Action::UnlockDeadlock => unreachable!(),
+        | Action::UnlockDeadlock
+        | Action::ResetEnv => unreachable!(),
     };
     let clearance = clearance_radius_mm(&version.graph);
     let mut blocked = BTreeSet::new();
@@ -1730,6 +1758,25 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
                 let tc = station_code_of(version, &to_tag);
                 sync_wcs_ebd_job(&tid, &req_id, &fc, &tc, Some(&vid), "TO_SOURCE", "RUNNING", false, None, &format!("讓位完成，{vid} 前往 {fc} 取料"));
             }
+        } else if reply.code == 400 {
+            let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+            let err_msg = err_body["error"].as_str().unwrap_or("任務參數無效").to_owned();
+            let mut state = shared.lock().unwrap();
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
+                task.status = "FAILED".into();
+                task.phase = err_msg.clone();
+                task.note = err_msg.clone();
+                task.wait_reason = None;
+                task.wait_since = None;
+                task.updated_at = now();
+                log_event(&mut state, &tid, &format!("任務中止（參數無效）：{err_msg}"));
+                save(&mut state);
+            }
+            if kind == "TRANSPORT" {
+                let fc = station_code_of(version, &from_tag);
+                let tc = station_code_of(version, &to_tag);
+                sync_wcs_ebd_job(&tid, &req_id, &fc, &tc, Some(&vid), "FAILED", "FAILED", false, None, &err_msg);
+            }
         } else if reply.code == 409 {
             let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
             let err_msg = err_body["error"].as_str().unwrap_or("等待路權與讓位").to_owned();
@@ -1771,6 +1818,7 @@ pub(crate) fn tick_ebd(shared: &Shared<RcsState>, version: &Version) {
                     task.wait_reason = Some(next_reason.clone());
                     task.phase = next_reason;
                     task.updated_at = now();
+                    save(&mut state);
                 }
             }
         }
@@ -2418,6 +2466,68 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         }
         return ok(json!({"ok": true, "ready": ready_list.len(), "empty": empty_list.len()}));
     }
+    if matches!(movement.action, Action::ResetEnv) {
+        let version_clone = version.clone();
+        drop(state);
+        let _dispatch_lock = dispatch_guard();
+        let canceled_list: Vec<(String, String, String, String, bool)> = {
+            let mut s = shared.lock().unwrap();
+            let t = now();
+            let mut list = Vec::new();
+            for task in s.tasks.iter_mut() {
+                if task.id.starts_with("EBD-") && !terminal(&task.status) {
+                    task.status = "CANCELED".into();
+                    task.phase = "已由操作員重置測試環境".into();
+                    task.wait_reason = None;
+                    task.wait_since = None;
+                    task.updated_at = t;
+                    task.timing.canceled_at = Some(t);
+                    list.push((
+                        task.id.clone(),
+                        task.request_id.clone(),
+                        task.from.clone(),
+                        task.to.clone(),
+                        task.kind == "TRANSPORT",
+                    ));
+                }
+            }
+            if !list.is_empty() {
+                save(&mut s);
+            }
+            list
+        };
+        for (tid, req_id, from_t, to_t, is_tr) in &canceled_list {
+            if *is_tr {
+                let fc = station_code_of(&version_clone, from_t);
+                let tc = station_code_of(&version_clone, to_t);
+                sync_wcs_ebd_job(tid, req_id, &fc, &tc, None, "CANCELED", "CANCELED", false, None, "操作員一鍵重置測試環境");
+            }
+        }
+        let mut reset_count = 0usize;
+        for (vid, spawn_tag) in configured_vehicles(&version_clone) {
+            if let Ok(cur) = vehicle_state_for(vid) {
+                let r = reset_vehicle(&version_clone, vid, &spawn_tag, &cur, uuid::Uuid::new_v4().to_string());
+                if r.code == 200 {
+                    reset_count += 1;
+                }
+            }
+        }
+        let _ = http(workflow::ECS, "POST", "/api/equipment/sim/batch-material", json!({"material_ready": false}));
+        {
+            let mut s = shared.lock().unwrap();
+            log_event(
+                &mut s,
+                "SYSTEM",
+                &format!(
+                    "操作員一鍵重置測試環境：取消 {} 筆未完成任務、{} 台模擬車歸位並清空 ECS 物料狀態",
+                    canceled_list.len(),
+                    reset_count
+                ),
+            );
+            save(&mut s);
+        }
+        return ok(json!({"ok": true, "canceled": canceled_list.len(), "reset_vehicles": reset_count}));
+    }
     if matches!(movement.action, Action::UnlockDeadlock) {
         let version_clone = version.clone();
         drop(state);
@@ -2479,7 +2589,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
     let task_meta = match &movement.action {
         Action::Move { target } => Some(("MOVE", None, target.clone())),
         Action::Transport { from, to } => Some(("TRANSPORT", Some(from.clone()), to.clone())),
-        Action::Reset | Action::Cancel | Action::Fault { .. } | Action::Recover | Action::Speed { .. } | Action::SetBattery { .. } | Action::ClearCargo | Action::PrepEcs { .. } | Action::UnlockDeadlock => None,
+        Action::Reset | Action::Cancel | Action::Fault { .. } | Action::Recover | Action::Speed { .. } | Action::SetBattery { .. } | Action::ClearCargo | Action::PrepEcs { .. } | Action::UnlockDeadlock | Action::ResetEnv => None,
     };
     let is_cancel = matches!(movement.action, Action::Cancel);
     let is_fault = matches!(movement.action, Action::Fault { .. });
@@ -2490,6 +2600,9 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
     drop(state);
     let _dispatch_lock = dispatch_guard();
     if let Some((kind, ref from_opt, ref tgt)) = task_meta {
+        if uuid::Uuid::parse_str(&req_id_copy).is_err() {
+            return error(400, "請提供有效的模擬任務編號（UUID 格式）。");
+        }
         if let Err(reason) = validate_ebd_route_reachable(
             &version_clone,
             kind,
@@ -2501,6 +2614,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         }
     }
     let chg_tags = charging_tags_of(&version_clone);
+    let auto_selected = requested_vid.is_none();
     let vid = if let Some(v) = requested_vid {
         v
     } else if let Some((kind, ref from_opt, ref tgt)) = task_meta {
@@ -2564,6 +2678,14 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                     }
                 }
                 return yield_resp;
+            }
+            if auto_selected {
+                let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+                let err_msg = err_body["error"].as_str().unwrap_or("");
+                if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
+                    let f_tag = from_opt.as_deref().unwrap_or(to_tag.as_str());
+                    return queue_unassigned_ebd(shared, &version_clone, &req_id_copy, kind, f_tag, to_tag, &req_priority);
+                }
             }
         }
     }
@@ -2733,6 +2855,9 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         .map(str::to_owned);
     drop(state);
     let _dispatch_lock = dispatch_guard();
+    if uuid::Uuid::parse_str(&req_id_copy).is_err() {
+        return error(400, "請提供有效的模擬任務編號（UUID 格式）。");
+    }
     let kind_str = if is_transport { "TRANSPORT" } else { "MOVE" };
     if let Err(reason) = validate_ebd_route_reachable(
         &version_clone,
@@ -2829,6 +2954,11 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
     );
     if reply.code == 409 {
         let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
+        let prio = if input.priority.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("URGENT")) {
+            "URGENT"
+        } else {
+            "NORMAL"
+        };
         if let Some(yield_resp) = try_auto_yield_and_queue(
             shared,
             &version_clone,
@@ -2838,7 +2968,21 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             if is_transport { Some(from_owned.as_str()) } else { None },
             &to_owned,
         ) {
+            if prio == "URGENT" {
+                let mut s = shared.lock().unwrap();
+                if let Some(t) = s.tasks.iter_mut().find(|tk| tk.request_id == req_id_copy) {
+                    t.priority = "URGENT".into();
+                    save(&mut s);
+                }
+            }
             return yield_resp;
+        }
+        if explicit_vid.is_none() {
+            let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+            let err_msg = err_body["error"].as_str().unwrap_or("");
+            if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
+                return queue_unassigned_ebd(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio);
+            }
         }
     }
     if reply.code == 200 {
@@ -3106,5 +3250,35 @@ mod tests {
         assert_eq!(s["loaded"], true);
         run.initial_loaded = false;
         assert_eq!(run.sample()["loaded"], false);
+    }
+
+    #[test]
+    fn ebd_speed_change_never_rewinds_distance() {
+        let cmd = Command {
+            id: "speed-test".into(),
+            version: 1,
+            revision: 1,
+            expected: None,
+            path: vec![("1".into(), 0.0, 0.0), ("2".into(), 2000.0, 0.0)],
+            reset: false,
+            map: None,
+            pickup_index: None,
+            charging_tags: None,
+            cancel: false,
+            fault: None,
+            speed_multiplier: None,
+            set_battery: None,
+            carry_loaded: false,
+            clear_cargo: false,
+        };
+        let mut run = Run::new(cmd, None, 90.0, BTreeSet::new());
+        // 1.5s at 4x (2000 mm/s) -> 3000mm >= 2000mm -> freeze_progress_with_mult(4.0) pins covered_offset_mm = 2000.0
+        run.started -= Duration::from_millis(1500);
+        run.freeze_progress_with_mult(4.0);
+        assert_eq!(run.covered_offset_mm, 2000.0);
+        // After lowering speed to 1x, vehicle must stay ARRIVED and never rewind!
+        let after = run.sample();
+        assert_eq!(after["status"], "ARRIVED");
+        assert_eq!(after["x"], 2000.0);
     }
 }

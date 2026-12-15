@@ -1,6 +1,19 @@
-let selectedWorkflow=null,workflowSnapshot=null,lastWorkflowTask=null;
+let selectedWorkflow=null,workflowSnapshot=null,lastWorkflowTask=null,nonWcsTaskNotice='';
 const workflowSteps={WAIT_SOURCE:'來源就緒',RESERVE:'保留用車',TO_SOURCE:'前往取料',PICK:'取料握手',WAIT_DEST:'目的地就緒',TO_DEST:'送往終點',DROP:'放料握手',RELEASE:'解除用車',DONE:'完成'};
 function trackWorkflow(id){selectedWorkflow=id;refreshWorkflow();}
+function syncWorkflowForTask(taskId,jobId,taskObj){
+  if(!taskId)return;
+  const match=workflowSnapshot?.jobs?.find(j=>j.id===taskId||(jobId&&j.id===jobId)||(Array.isArray(j.task_ids)&&j.task_ids.includes(taskId)));
+  if(match){
+    nonWcsTaskNotice='';
+    if(selectedWorkflow!==match.id){selectedWorkflow=match.id;lastWorkflowTask=taskId;}
+    if(workflowSnapshot)renderWorkflow(workflowSnapshot);
+    return;
+  }
+  const kLabel=taskObj&&typeof taskKindLabel==='function'?taskKindLabel(taskObj.kind,taskObj.job_id,taskObj.charge_move):'非搬運任務';
+  nonWcsTaskNotice='目前點選的 RCS 任務（'+taskId+'）為「'+kLabel+'」，不經過 WCS 搬運流程；以下維持顯示原選取的搬運作業。';
+  if(workflowSnapshot)renderWorkflow(workflowSnapshot);
+}
 function renderWorkflow(v){
   const attention=$('workflow-attention');if(attention){const a=v.attention;attention.hidden=!a?.summary?.total;attention.textContent=a?'待人工處理／核對中 '+a.summary.total+' 張（紅 '+a.summary.critical+' ／ 黃 '+a.summary.warning+'）→ 到 WCS 處理清單':'';}
   workflowSnapshot=v;const list=v.jobs||[];const select=$('workflow-job');
@@ -8,9 +21,11 @@ function renderWorkflow(v){
   if(select.dataset.ids!==list.map(j=>j.id).join('|')){select.replaceChildren();[...list].reverse().forEach(j=>{const o=document.createElement('option');o.value=j.id;o.textContent=j.from+' → '+j.to+' · '+j.id;select.append(o);});select.dataset.ids=list.map(j=>j.id).join('|');}
   selectedWorkflow=list.some(j=>j.id===previous)?previous:list[list.length-1]?.id||null;select.value=selectedWorkflow||'';
   $('workflow-status').textContent=v.storage_error?'WCS 儲存異常：'+v.storage_error:v.equipment_error?'ECS 未連線：'+v.equipment_error:v.equipment?.storage_error?'ECS 儲存異常：'+v.equipment.storage_error:'WCS 已連線 · ECS '+(v.equipment?'已連線':'未連線')+' · '+list.length+' 張作業';
-  const detail=$('workflow-detail');const historyOpen=detail.querySelector('details')?.open;detail.replaceChildren();const j=list.find(j=>j.id===selectedWorkflow);if(!j){detail.textContent='選擇「整張搬運作業」下單後，在此追蹤設備等待與車輛任務。';return;}
-  const child=j.task_ids[j.task_ids.length-1];if(child&&child!==lastWorkflowTask){lastWorkflowTask=child;trackTask(child);}
-  const title=document.createElement('h3');title.textContent=j.from+' → '+j.to+' · '+(j.paused?'流程暫停':j.status==='COMPLETED'?'作業完成':j.status==='CANCELED'?'已取消':j.status==='RESUMING'?'接續核對中':j.status==='RECOVERING'?'人工復歸中':j.status==='CANCELING'?'取消中':j.status==='INTERRUPTED'?'待人工確認':(j.status==='WAITING'?'等待：':'')+(workflowSteps[j.step]||j.step));detail.append(title);
+  const detail=$('workflow-detail');const historyOpen=detail.querySelector('details')?.open;detail.replaceChildren();
+  if(nonWcsTaskNotice){const note=document.createElement('p');note.className='sub workflow-non-wcs-note';note.textContent=nonWcsTaskNotice;detail.append(note);}
+  const j=list.find(j=>j.id===selectedWorkflow);if(!j){const empty=document.createElement('p');empty.className='sub';empty.textContent='選擇「整張搬運作業」下單後，在此追蹤設備等待與車輛任務。';detail.append(empty);return;}
+  const child=j.task_ids[j.task_ids.length-1];if(child&&child!==lastWorkflowTask){lastWorkflowTask=child;if(typeof trackedTask==='undefined'||trackedTask!==child)trackTask(child);}
+  const title=document.createElement('h3');title.className='kind-inline-row';if(typeof taskKindPill==='function')title.append(taskKindPill('TRANSPORT',null,false));title.append(document.createTextNode(j.from+' → '+j.to+' · '+(j.paused?'流程暫停':j.status==='COMPLETED'?'作業完成':j.status==='CANCELED'?'已取消':j.status==='RESUMING'?'接續核對中':j.status==='RECOVERING'?'人工復歸中':j.status==='CANCELING'?'取消中':j.status==='INTERRUPTED'?'待人工確認':(j.status==='WAITING'?'等待：':'')+(workflowSteps[j.step]||j.step))));detail.append(title);
   const stages=document.createElement('div');stages.className='workflow-stages';const current=Object.keys(workflowSteps).indexOf(j.step);Object.entries(workflowSteps).forEach(([key,label],i)=>{const e=document.createElement('span');e.className='workflow-stage'+(key===j.step?(['CANCELED','INTERRUPTED'].includes(j.status)?' stopped':' current'):i<current?' done':'');e.textContent=label;stages.append(e);});detail.append(stages);
   const info=document.createElement('p');info.textContent='整張作業用車：'+(j.vehicle_id||'尚未指派')+' ｜ '+(j.status==='INTERRUPTED'?'載貨與交接結果待人工確認':j.loaded?'WCS 最近紀錄：模擬已取料':'WCS 最近紀錄：模擬未載貨');detail.append(info);
   if(j.alarm){const a=j.alarm,p=document.createElement('p');p.className='workflow-wait';p.textContent='異常：'+a.owner+' ／ '+a.code+' ／ '+a.station+' ／ '+labTime(a.occurred_at)+' — '+a.message;detail.append(p);}
@@ -27,5 +42,5 @@ function renderWorkflow(v){
   const history=document.createElement('details');history.open=!!historyOpen;const summary=document.createElement('summary');summary.textContent='流程時間點（台北時間）';history.append(summary);j.events.forEach(e=>{const p=document.createElement('small');p.textContent=labTime(e.at)+' · '+e.message;history.append(p);});detail.append(history);
 }
 async function refreshWorkflow(){if(role==='agv')return;try{const v=await api('/api/workflow');renderWorkflow(v);document.dispatchEvent(new CustomEvent('workflow-snapshot',{detail:v}));}catch(e){$('workflow-status').textContent='WCS 服務未連線：'+e.message;}}
-$('workflow-job').onchange=()=>{selectedWorkflow=$('workflow-job').value;if(workflowSnapshot)renderWorkflow(workflowSnapshot);};
+$('workflow-job').onchange=()=>{nonWcsTaskNotice='';selectedWorkflow=$('workflow-job').value;if(workflowSnapshot)renderWorkflow(workflowSnapshot);};
 async function pollWorkflow(){await refreshWorkflow();if(role!=='agv')setTimeout(pollWorkflow,1000);}pollWorkflow();

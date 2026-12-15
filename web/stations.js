@@ -18,6 +18,6 @@ function renderStations(s){
 
   $('yield-tasks').replaceChildren();
   const children=tasks.filter(t=>t.kind==='YIELD').slice(-8).reverse();
-  children.forEach(t=>{const row=document.createElement('div');row.className='station-wait';const heading=document.createElement('strong');heading.textContent=(t.assigned_vehicle||t.requested_vehicle)+'：'+stationDisplayName(t.from)+' → '+stationDisplayName(t.to)+' · '+(labels[t.status]||t.status);const info=document.createElement('small');info.textContent='讓位 '+t.id+' ／ 原搬運 '+t.parent_task+' ／ '+t.progress+'%';row.append(heading,info);$('yield-tasks').append(row);});
+  children.forEach(t=>{const row=document.createElement('div');row.className='station-wait';const heading=document.createElement('strong');heading.className='kind-inline-row';if(typeof taskKindPill==='function')heading.append(taskKindPill('YIELD',null,false));heading.append(document.createTextNode((t.assigned_vehicle||t.requested_vehicle)+'：'+stationDisplayName(t.from)+' → '+stationDisplayName(t.to)+' · '+(labels[t.status]||t.status)));const info=document.createElement('small');info.textContent='讓位 '+t.id+' ／ 原搬運 '+t.parent_task+' ／ '+t.progress+'%';row.append(heading,info);$('yield-tasks').append(row);});
   if(!children.length){const p=document.createElement('p');p.className='sub';p.textContent='目前沒有讓位任務；發生點位占用時，RCS 會自動判斷。';$('yield-tasks').append(p);}
 }

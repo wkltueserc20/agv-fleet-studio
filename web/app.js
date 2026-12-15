@@ -21,6 +21,13 @@ function stationDisplayName(id){
 const coordinates={"A": [15, 25], "B": [80, 25], "C": [15, 78], "WIP": [80, 78], "HOME": [48, 52], "P1": [30, 55], "P2": [48, 64], "P3": [65, 55], "CUT": [15, 7], "CNC": [36, 7], "OVEN": [58, 7], "PACK": [80, 7], "CHG1": [96, 38], "CHG2": [96, 64], "S1": [15, 94], "S2": [36, 94], "I1": [58, 94], "I2": [80, 94]};
 const taskKindLabel=(kind,jobId,chargeMove)=>chargeMove?'回充移動':kind==='MOVE' && jobId ? '作業移動子任務'
   : ({TRANSPORT:'搬運',MOVE:'點到點移動',YIELD:'自動讓位'}[kind]||kind);
+const taskKindKey=(kind,jobId,chargeMove)=>chargeMove?'charge':kind==='MOVE'&&jobId?'subtask':({TRANSPORT:'transport',MOVE:'move',YIELD:'yield'}[kind]||'move');
+function taskKindPill(kind,jobId,chargeMove){
+  const el=document.createElement('span');
+  el.className='kind-pill kind-'+taskKindKey(kind,jobId,chargeMove);
+  el.textContent=taskKindLabel(kind,jobId,chargeMove);
+  return el;
+}
 const labels={QUEUED:'等待派車',DISPATCHING:'交付車端',RUNNING:'執行中',COMPLETED:'已完成',CANCELED:'已取消',FAILED:'失敗',INTERRUPTED:'待確認'};
 const fleetConfig=[{id:'CT-SIM-01',port:8212,color:'#266549'},{id:'CT-SIM-02',port:8213,color:'#326b95'},{id:'CT-SIM-03',port:8214,color:'#865a1e'}];
 let snapshot=null,requestId=null,busy=false,observed=role==='agv'?ownVehicle:'CT-SIM-01';
@@ -196,10 +203,12 @@ function renderFleet(s){
       ? (v.paused?'已暫停 · ':'')+(context?.historical?'最近紀錄 · ':'')+(context?.phase||v.phase||'待命')
       : '車端未連線，RCS 不會派單';
     const task=document.createElement('div');
-    task.className='sub';
-    task.textContent=v.active
-      ? `${taskKindLabel(v.active.kind,context?.jobId,v.active.charge_move)} · ${v.active.task_id} ｜ ${stationDisplayName(v.active.from)} → ${stationDisplayName(v.active.to)}`
-      : '目前沒有執行中的車端任務';
+    task.className='sub kind-inline-row';
+    if(v.active){
+      task.append(taskKindPill(v.active.kind,context?.jobId,v.active.charge_move),document.createTextNode(`${v.active.task_id} ｜ ${stationDisplayName(v.active.from)} → ${stationDisplayName(v.active.to)}`));
+    }else{
+      task.textContent='目前沒有執行中的車端任務';
+    }
     const progress=document.createElement('div');progress.className='bar';const fill=document.createElement('div');fill.style.width=(v.progress||0)+'%';fill.style.background=cfg.color;progress.append(fill);
     const link=document.createElement('a');link.href=workbenchUrls[cfg.port];link.dataset.fleetAction='vehicle';link.textContent='開啟此車操作頁 ↗';
     card.append(head);
@@ -583,7 +592,7 @@ function render(s){
     historyFilter==='all'?true:historyFilter==='active'?isActive(t):historyFilter==='completed'?t.status==='COMPLETED':isProblem(t)
   );
   [...filteredTasks].reverse().slice(0,50).forEach(t=>{
-    const tr=document.createElement('tr');const id=document.createElement('td');id.textContent=t.id;if(t.priority==='URGENT'){const ub=document.createElement('span');ub.className='badge urgent';ub.textContent='急單';id.append(ub);}const when=document.createElement('small');when.textContent=labTime(t.created_at);id.append(when);const kind=document.createElement('small');kind.textContent=t.kind==='YIELD'?'自動讓位 · 原任務 '+t.parent_task:t.kind==='MOVE'&&t.job_id?taskKindLabel(t.kind,t.job_id)+' · '+t.job_id:taskKindLabel(t.kind,null,t.charge_move)+'任務';id.append(kind);
+    const tr=document.createElement('tr');const id=document.createElement('td');id.textContent=t.id;if(t.priority==='URGENT'){const ub=document.createElement('span');ub.className='badge urgent';ub.textContent='急單';id.append(ub);}const when=document.createElement('small');when.textContent=labTime(t.created_at);id.append(when);const kindRow=document.createElement('div');kindRow.className='kind-inline-row';kindRow.append(taskKindPill(t.kind,t.job_id,t.charge_move));if(t.kind==='YIELD'&&t.parent_task){const pm=document.createElement('small');pm.textContent='原任務 '+t.parent_task;kindRow.append(pm);}else if(t.kind==='MOVE'&&t.job_id){const jm=document.createElement('small');jm.textContent=t.job_id;kindRow.append(jm);}id.append(kindRow);
     const route=document.createElement('td');route.textContent=stationDisplayName(t.from)+' → '+stationDisplayName(t.to);
     const car=document.createElement('td');car.textContent=t.assigned_vehicle||'尚未指派／舊版未記錄';
     const state=document.createElement('td');const badge=document.createElement('span');badge.className='badge '+t.status;badge.textContent=labels[t.status]||t.status;const phase=document.createElement('small');phase.textContent=(t.wait_reason||(t.kind==='MOVE'&&t.job_id&&t.status==='COMPLETED'?'作業移動子任務到站':t.phase))+' · '+t.progress+'%';state.append(badge,phase);if(t.note){const n=document.createElement('small');n.textContent=t.note;state.append(n);}
@@ -675,6 +684,8 @@ function updateTaskKind(){
   const workflowOpt=$('task-kind').querySelector('option[value="WORKFLOW"]');
   if(workflowOpt){workflowOpt.disabled=false;workflowOpt.hidden=false;}
   const move=$('task-kind').value==='MOVE';
+  const kindPill=$('task-kind-pill');
+  if(kindPill){kindPill.className='kind-pill '+(move?'kind-move':'kind-transport');kindPill.textContent=move?'點到點移動':'搬運';}
   $('submit').textContent=ebd?(move?'派車移動（EBD） →':'派車搬運（EBD） →'):move?'建立移動任務 →':'建立搬運作業 →';
   for(const id of ['from','to']){
     for(const option of $(id).options){
@@ -870,6 +881,19 @@ if(role==='rcs'){
       await pollOnce();
     }catch(e){showToast(e.message,true);}
     finally{scnFault.disabled=false;}
+  };
+  const scnResetEnv=$('scn-reset-env');
+  if(scnResetEnv)scnResetEnv.onclick=async()=>{
+    const g=snapshot?.rcs?.roads?.graph;
+    if(!g||g.units!=='mm'){showToast('請先啟用 EBD 地圖。',true);return;}
+    scnResetEnv.disabled=true;
+    try{
+      const r=await api('/api/maps/simulation',{version:g.version_id,revision:g.revision,request_id:crypto.randomUUID(),action:'reset_env'});
+      showToast(`測試環境已重置：取消 ${r.canceled||0} 筆任務、${r.reset_vehicles||0} 台模擬車歸位並重設 ECS。`);
+      await pollOnce();
+      if(typeof refreshWorkflow==='function')await refreshWorkflow();
+    }catch(e){showToast(e.message,true);}
+    finally{scnResetEnv.disabled=false;}
   };
 }
 
