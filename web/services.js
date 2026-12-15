@@ -1,5 +1,17 @@
 const el=id=>document.getElementById(id);
-const stationNames={A:'組裝機 A',B:'檢測機 B',C:'清洗機 C',WIP:'立庫出入庫',CUT:'雷射切割機',CNC:'CNC 加工機',OVEN:'烘烤爐',PACK:'包裝機'};
+const defaultStationNames={A:'組裝機 A',B:'檢測機 B',C:'清洗機 C',WIP:'立庫出入庫',CUT:'雷射切割機',CNC:'CNC 加工機',OVEN:'烘烤爐',PACK:'包裝機'};
+const stationNames={...defaultStationNames};
+let lastSyncedMapKey='';
+function syncStationNamesFromEquipment(){
+  const eq=equipment();
+  if(!eq)return;
+  const mapKey=String(eq.active_map_id??0)+':'+JSON.stringify(eq.station_labels||{});
+  if(mapKey===lastSyncedMapKey)return;
+  lastSyncedMapKey=mapKey;
+  for(const k of Object.keys(stationNames))delete stationNames[k];
+  Object.assign(stationNames,defaultStationNames,eq.station_labels||{});
+  deviceKey='';jobKey='';interactionKey='';
+}
 const steps={WAIT_SOURCE:'來源就緒',RESERVE:'保留用車',TO_SOURCE:'前往取料',PICK:'取料握手',WAIT_DEST:'目的地就緒',TO_DEST:'送往終點',DROP:'放料握手',RELEASE:'解除用車',DONE:'完成'};
 const stateNames={RESUMING:'接續核對中',TIMED_OUT:'交接逾時',FAILED:'設備交接異常',RECOVERING:'人工復歸中',CANCELING:'取消中',CANCELED:'已取消',QUEUED:'等待處理',RUNNING:'處理中',WAITING:'等待條件',COMPLETED:'已完成',INTERRUPTED:'待人工確認',REQUESTED:'等待設備允許',ALLOWED:'已允許，交接中',PAUSED:'流程暫停'};
 let snapshot=null,activePanel=service==='wcs'?'jobs':'devices',loading=false,actionError='';
@@ -64,6 +76,7 @@ function renderMetrics(){
 }
 function renderJobs(){
   if(!snapshot)return;
+  syncStationNamesFromEquipment();
   const query=el('job-search').value.trim().toLowerCase(),filter=el('job-filter').value;
   const jobs=(snapshot.jobs||[]).filter(job=>{
     const match=filter==='all'||(filter==='paused'?job.paused:filter==='open'?!['COMPLETED','CANCELED','INTERRUPTED'].includes(job.status):job.status===filter);
@@ -101,14 +114,26 @@ function renderJobs(){
   });
 }
 function renderDevices(){
-  const eq=equipment(),query=el('device-search').value.trim().toLowerCase(),filter=el('device-filter').value,operations=eq?.interactions||[];
+  syncStationNamesFromEquipment();
+  const eq=equipment();
+  const query=el('device-search').value.trim().toLowerCase(),filter=el('device-filter').value,operations=eq?.interactions||[];
   const devices=(eq?.devices||[]).filter(device=>{
     const related=operations.filter(op=>op.station===device.id);
     return (filter==='all'||(filter==='attention'?device.fault||related.some(op=>uncertainStatuses.includes(op.status)&&!reviewed(op,eq)):related.some(op=>['REQUESTED','ALLOWED'].includes(op.status))))
       &&[device.id,stationNames[device.id]].join(' ').toLowerCase().includes(query);
   });
-  el('device-count').textContent='符合 '+devices.length+' 個設備';
-  const key=JSON.stringify([devices,operations.filter(op=>uncertainStatuses.includes(op.status)).map(op=>op.station),eq?.storage_error,eq?.reconciliations,eq?.confirmed_results]);if(deviceKey===key)return;deviceKey=key;
+  const mapTag=eq?.active_map_name?('地圖：'+(eq.active_map_id?('版本 '+eq.active_map_id+' · '):'')+eq.active_map_name+' ｜ '):'';
+  el('device-count').textContent=mapTag+'符合 '+devices.length+' 個設備';
+  if(service==='ecs'&&!el('ecs-batch-empty')){
+    const bar=el('device-count').parentElement;
+    if(bar){
+      const bEmpty=txt('button','全部設為無料',bar,'button');bEmpty.id='ecs-batch-empty';bEmpty.type='button';
+      bEmpty.onclick=async()=>{bEmpty.disabled=true;try{await api('/api/equipment/sim/batch-material',{material_ready:false});deviceKey='';await refresh();}finally{bEmpty.disabled=false;}};
+      const bFull=txt('button','全部設為有料',bar,'button');bFull.id='ecs-batch-full';bFull.type='button';
+      bFull.onclick=async()=>{bFull.disabled=true;try{await api('/api/equipment/sim/batch-material',{material_ready:true});deviceKey='';await refresh();}finally{bFull.disabled=false;}};
+    }
+  }
+  const key=JSON.stringify([eq?.active_map_id,eq?.active_map_name,devices,operations.filter(op=>uncertainStatuses.includes(op.status)).map(op=>op.station),eq?.storage_error,eq?.reconciliations,eq?.confirmed_results]);if(deviceKey===key)return;deviceKey=key;
   const list=el('devices');list.replaceChildren();if(!devices.length){empty(list,eq?'沒有符合條件的設備。':'ECS 尚未連線，暫無設備資料。');return;}
   devices.forEach(device=>{
     const uncertain=operations.some(op=>op.station===device.id&&uncertainStatuses.includes(op.status)&&!reviewed(op,eq));

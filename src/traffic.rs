@@ -359,6 +359,7 @@ pub fn demo(s: &Shared<RcsState>) -> Response {
         allow_loaded: false,
         job_id: None,
         kind: "TRANSPORT".into(),
+        priority: "NORMAL".into(),
         parent_task: None,
         id: format!("CT-{ts}-{}", s.tasks.len() + 1),
         request_id: format!("station-demo-{ts}"),

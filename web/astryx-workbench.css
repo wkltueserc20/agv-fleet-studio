@@ -566,7 +566,219 @@ html[data-astryx-theme="neutral"] {
 [data-astryx-theme] #factory-iso .iso-station {
   cursor: pointer;
 }
+[data-astryx-theme] .scenario-grid {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+[data-astryx-theme] .order-panel details.workbench-details .help,
+[data-astryx-theme] .order-panel details.workbench-details .api-path {
+  display: block;
+  margin-top: 8px;
+}
+[data-astryx-theme] .scenario-grid .button {
+  width: 100%;
+  min-height: 34px;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+[data-astryx-theme] .deadlock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-inline-start-color: var(--color-border-error, #b91c1c);
+  background: var(--agv-danger-bg, #fef2f2);
+  color: var(--color-text-red, #991b1b);
+}
+[data-astryx-theme] .deadlock-banner .button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+[data-astryx-theme] .kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+[data-astryx-theme] .kpi-strip > div {
+  background: var(--color-background-surface, #fff);
+  border: 1px solid var(--color-border-default, var(--line));
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+[data-astryx-theme] .kpi-strip span {
+  display: block;
+  font-size: 11px;
+  color: var(--color-text-secondary, var(--muted));
+}
+[data-astryx-theme] .kpi-strip strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-text-primary, var(--ink));
+  font-variant-numeric: tabular-nums;
+}
+[data-astryx-theme] .badge.urgent {
+  background: var(--agv-danger-bg, #fee2e2);
+  color: var(--color-text-red, #b91c1c);
+  border: 1px solid var(--color-border-error, #fca5a5);
+  margin-inline-start: 4px;
+}
+[data-astryx-theme] .speed-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--color-background-muted, #eaf0e8);
+  border: 1px solid var(--color-border-default, #d4dfd4);
+  border-radius: 7px;
+}
+[data-astryx-theme] .speed-switch button {
+  border-color: transparent;
+  background: transparent;
+  min-height: 27px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+[data-astryx-theme] .speed-switch button[aria-pressed="true"] {
+  background: var(--color-accent, var(--green));
+  color: var(--color-on-accent, #fff);
+}
+[data-astryx-theme] .agv-2d-safety-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border: 1.5px dashed rgba(217, 119, 6, 0.72);
+  background: rgba(245, 158, 11, 0.08);
+  border-radius: 50%;
+  pointer-events: none;
+}
+[data-astryx-theme] .iso-safety-ring {
+  fill: rgba(245, 158, 11, 0.09);
+  stroke: rgba(217, 119, 6, 0.78);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
+}
+[data-astryx-theme] .fleet-readings dd.cargo-loaded {
+  color: #b45309;
+  font-weight: 700;
+}
+[data-astryx-theme] #factory-iso .iso-vehicle.loaded .iso-car-battery {
+  fill: #b45309;
+  font-weight: 700;
+}
+[data-astryx-theme] .current-job-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+[data-astryx-theme] .current-job-list .job-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+[data-astryx-theme] .current-job-list .job-card:hover {
+  background: var(--surface-alt, #f6f8f5);
+  border-color: var(--color-border-emphasized);
+}
+[data-astryx-theme] .current-job-list .job-card.active {
+  border-inline-start-color: var(--color-border-info);
+}
+[data-astryx-theme] .current-job-list .job-card.waiting {
+  border-inline-start-color: var(--color-border-warning);
+}
+[data-astryx-theme] .current-job-list .job-card.selected {
+  border-color: var(--color-accent, var(--green));
+  border-inline-start-color: var(--color-accent, var(--green));
+  background: var(--agv-info-bg, #f1f6f1);
+}
+[data-astryx-theme] .job-card-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+[data-astryx-theme] .job-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+[data-astryx-theme] .job-card-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+[data-astryx-theme] .job-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--color-background-muted, #eaf0e8);
+  color: var(--muted);
+  white-space: nowrap;
+}
+[data-astryx-theme] .job-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-astryx-theme] .job-card-meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+[data-astryx-theme] .job-vehicle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+[data-astryx-theme] .job-progress {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 34px;
+  text-align: right;
+}
 @media (max-width: 760px) {
+  [data-astryx-theme] .current-job-list .job-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  [data-astryx-theme] .job-card-meta {
+    justify-content: space-between;
+  }
+  [data-astryx-theme] .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-astryx-theme] .kpi-strip > button { grid-column: 1 / -1; }
   [data-astryx-theme] body:not(.role-rcs) #fleet-overview .fleet-cards {
     grid-template-columns: 1fr !important;
   }

@@ -82,7 +82,7 @@ isoAngleLabel.onclick=resetFactoryIsoCamera;
 isoRotateBox.append(isoOrbitBtn,isoAngleLabel);
 const isoLabelToggle=document.createElement('button');
 isoLabelToggle.type='button';isoLabelToggle.id='map-labels-toggle';isoLabelToggle.textContent='隱藏標籤';isoLabelToggle.title='切換顯示或隱藏點位與設備標籤';isoLabelToggle.setAttribute('aria-pressed','false');
-let hideMapLabels=false;
+let hideMapLabels=false,showSafetyRings=false;
 isoLabelToggle.onclick=()=>{
   hideMapLabels=!hideMapLabels;
   isoLabelToggle.setAttribute('aria-pressed',String(hideMapLabels));
@@ -90,9 +90,43 @@ isoLabelToggle.onclick=()=>{
   $('factory-map').classList.toggle('hide-map-labels',hideMapLabels);
   isoMap.classList.toggle('hide-map-labels',hideMapLabels);
 };
+const safetyRingToggle=document.createElement('button');
+safetyRingToggle.type='button';safetyRingToggle.id='safety-ring-toggle';safetyRingToggle.textContent='安全圈';safetyRingToggle.title='顯示每台 AGV 的 1,250 mm 安全防撞包絡圈';safetyRingToggle.setAttribute('aria-pressed','false');
+safetyRingToggle.onclick=()=>{
+  showSafetyRings=!showSafetyRings;
+  safetyRingToggle.setAttribute('aria-pressed',String(showSafetyRings));
+  safetyRingToggle.style.background=showSafetyRings?'#d97706':'';
+  safetyRingToggle.style.color=showSafetyRings?'#fff':'';
+  safetyRingToggle.style.borderColor=showSafetyRings?'#d97706':'';
+  if(snapshot){refresh2dVehicleSizes();renderFactoryIso(snapshot);}
+};
+const speedSwitch=document.createElement('div');
+speedSwitch.className='speed-switch';
+speedSwitch.id='sim-speed-switch';
+speedSwitch.title='模擬行駛速度倍率（僅 EBD 模擬）';
+speedSwitch.hidden=true;
+const speedButtons=new Map();
+for(const mult of [1,2,4]){
+  const btn=document.createElement('button');
+  btn.type='button';btn.textContent=mult+'×';
+  btn.setAttribute('aria-pressed',String(mult===1));
+  btn.onclick=async()=>{
+    const g=snapshot?.rcs?.roads?.graph;
+    if(!g||g.units!=='mm')return;
+    try{
+      await api('/api/maps/simulation',{version:g.version_id,revision:g.revision,request_id:crypto.randomUUID(),action:'speed',speed:mult});
+      for(const [m,b] of speedButtons)b.setAttribute('aria-pressed',String(m===mult));
+      if(typeof showToast==='function')showToast('模擬速度已切換為 '+mult+'×');
+    }catch(e){if(typeof showToast==='function')showToast(e.message,true);}
+  };
+  speedButtons.set(mult,btn);
+  speedSwitch.append(btn);
+}
 if(role!=='agv'){
   viewSwitch.after(isoRotateBox);
   isoRotateBox.after(isoLabelToggle);
+  isoLabelToggle.after(safetyRingToggle);
+  if(role==='rcs')safetyRingToggle.after(speedSwitch);
 }
 
 function activeFactoryMap(){return $(factoryView==='3d'?'factory-iso':'factory-map');}
@@ -305,6 +339,17 @@ function render2dVehicleMarker(cfg,index,v,graph){
   }
   const bodySvg=marker.querySelector('.agv-2d-body');
   if(bodySvg)bodySvg.style.transform=`rotate(${(worldYaw*180/Math.PI).toFixed(1)}deg)`;
+  let ringEl=marker.querySelector('.agv-2d-safety-ring');
+  if(showSafetyRings&&graph?.units==='mm'&&t&&mapEl&&mapEl.offsetWidth>0&&mapEl.offsetHeight>0){
+    if(!ringEl){ringEl=document.createElement('span');ringEl.className='agv-2d-safety-ring';marker.prepend(ringEl);}
+    const dX=(2500*t.scale/100)*mapEl.offsetWidth;
+    const dY=(2500*t.scale/100)*mapEl.offsetHeight;
+    ringEl.style.width=dX.toFixed(1)+'px';
+    ringEl.style.height=dY.toFixed(1)+'px';
+    ringEl.hidden=false;
+  }else if(ringEl){
+    ringEl.hidden=true;
+  }
   const degLabel=Math.round(((-worldYaw*180/Math.PI)%360+360)%360);
   marker.title=`${cfg.id}（${modelId} · ${spec.length}×${spec.width} mm · 車頭 ${degLabel}°）`;
 }
@@ -1282,13 +1327,14 @@ function factoryIsoCar(vehicle,graph){
   const label=isoLabel(0,-height,id.replace('CT-SIM-','CT-'),'iso-car-label');
   const battery=isoLabel(0,-height+13,'','iso-car-battery');
   const ring=factoryShape('ellipse',{cx:0,cy:0,rx:24,ry:11,class:'iso-car-ring'});
+  const safetyRing=factoryShape('ellipse',{cx:0,cy:0,rx:42,ry:20,class:'iso-safety-ring',visibility:'hidden'});
   group.append(title,factoryShape('rect',{x:-22,y:-68,width:44,height:76,fill:'transparent'}),
-    ring,body,label,battery);
+    safetyRing,ring,body,label,battery);
   group.addEventListener('click',()=>observe(id));
   group.addEventListener('keydown',event=>{
     if(event.key==='Enter'||event.key===' '){event.preventDefault();observe(id);}
   });
-  marker={group,title,battery,label,ring,body,kind,yaw:-1,scale:1};
+  marker={group,title,battery,label,ring,safetyRing,body,kind,yaw:-1,scale:1};
   updateIsoVehicleSprite(marker,kind,0,1);
   isoVehicles.set(id,marker);
   isoCars.append(group);
@@ -1345,7 +1391,23 @@ function renderFactoryIso(state){
     if(!Number.isFinite(vehicle.x)||!Number.isFinite(vehicle.y))continue;
     visible.add(vehicle.vehicle_id);
     const marker=factoryIsoCar(vehicle,graph);
-    const {group,title,battery,label,ring}=marker;
+    const {group,title,battery,label,ring,safetyRing}=marker;
+    if(safetyRing){
+      if(showSafetyRings&&graph.units==='mm'&&vehicle.online){
+        const tr=getSceneTransform(graph);
+        const rUnits=tr?1250*tr.scale:4;
+        const [p0x,p0y]=projectFactory(50,50,0);
+        const [px1,py1]=projectFactory(50+rUnits,50,0);
+        const [px2,py2]=projectFactory(50,50+rUnits,0);
+        const rx=Math.max(24,Math.hypot(px1-p0x,px2-p0x)*0.95);
+        const ry=Math.max(12,Math.hypot(py1-p0y,py2-p0y)*0.95);
+        safetyRing.setAttribute('rx',rx.toFixed(1));
+        safetyRing.setAttribute('ry',ry.toFixed(1));
+        safetyRing.setAttribute('visibility','visible');
+      }else{
+        safetyRing.setAttribute('visibility','hidden');
+      }
+    }
     const nextKind=vehicleModelKind(vehicle.vehicle_id,graph);
     const kindChanged=nextKind!==marker.kind;
     if(kindChanged)marker.kind=nextKind;
@@ -1391,8 +1453,9 @@ function renderFactoryIso(state){
     group.setAttribute('aria-pressed',String(selected));
     group.classList.toggle('selected',selected);
     group.classList.toggle('offline',!vehicle.online);
+    group.classList.toggle('loaded',Boolean(vehicle.loaded));
     const charge=Number.isFinite(vehicle.battery)?vehicle.battery+'%':'—';
-    battery.textContent=vehicle.online?charge:phase;
+    battery.textContent=vehicle.online?(charge+(vehicle.loaded?' · 有貨':'')):phase;
     title.textContent=[vehicle.vehicle_id,phase,vehicle.active?.task_id,vehicle.dispatch_reason].filter(Boolean).join(' · ');
     group.setAttribute('aria-label',title.textContent);
     group.style.display='';

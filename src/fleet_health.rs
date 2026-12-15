@@ -111,6 +111,7 @@ pub fn observe(s: &mut RcsState, fleet: &[Value]) {
         let mut interrupted = vec![];
         for task in &mut s.tasks {
             if task.assigned_vehicle.as_deref() == Some(id)
+                && !task.id.starts_with("EBD-")
                 && matches!(task.status.as_str(), "DISPATCHING" | "RUNNING")
             {
                 task.status = "INTERRUPTED".into();

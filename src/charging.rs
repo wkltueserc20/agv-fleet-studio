@@ -410,6 +410,7 @@ fn add_move(state: &mut RcsState, cycle: &Cycle, from: &str, to: &str, phase: &s
     state.tasks.push(Task {
         id: id.clone(),
         kind: "MOVE".into(),
+        priority: "URGENT".into(),
         request_id: id.clone(),
         from: from.into(),
         to: to.into(),

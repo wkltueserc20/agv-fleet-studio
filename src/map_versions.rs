@@ -604,6 +604,16 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
             }
             let events = s.events.clone();
             s.maps.active = change.version;
+            let switch_ts = now();
+            for task in s.tasks.iter_mut() {
+                if task.id.starts_with("EBD-") && task.status == "QUEUED" {
+                    task.status = "CANCELED".into();
+                    task.phase = "派車地圖已切換，自動取消舊地圖排隊任務".into();
+                    task.wait_reason = None;
+                    task.updated_at = switch_ts;
+                    task.timing.canceled_at = Some(switch_ts);
+                }
+            }
             log_event(
                 &mut s,
                 "SYSTEM",
@@ -615,7 +625,13 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 s.events = events;
                 return error(503, "無法保存地圖切換，已保留原派車版本。");
             }
-            ok(json!({"active":s.maps.active}))
+            let active_id = s.maps.active;
+            drop(s);
+            thread::spawn(|| {
+                let _ = http(workflow::WCS, "POST", "/api/map-switched", json!({}));
+                let _ = http(workflow::ECS, "GET", "/api/equipment", Value::Null);
+            });
+            ok(json!({"active":active_id}))
         }
         _ => error(404, "找不到地圖版本 API。"),
     }

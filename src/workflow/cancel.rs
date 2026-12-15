@@ -10,12 +10,32 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
     if state.storage_error.is_some(){return error(503,"WCS 儲存異常，無法保存取消要求");}
     let Some(job)=state.jobs.iter_mut().find(|j|j.id==id)else{return error(404,"找不到作業");};
     if job.status=="COMPLETED" {return error(409,"整張作業已完成，不能以取消撤銷已完成的交接");}
+    let timestamp=now();
+    if job.id.starts_with("EBD-") {
+        let jid=job.id.clone();
+        let reason=value.reason.filter(|s|!s.trim().is_empty()).unwrap_or_else(||"操作員從待人工確認清單取消結案".into());
+        job.cancel_requested_at.get_or_insert(timestamp);
+        job.canceled_at=Some(timestamp);
+        job.cancel_reason=Some(reason.clone());
+        job.cancel_phase=Some("DONE".into());
+        job.cancel_requires_review=false;
+        job.status="CANCELED".into();
+        job.paused=false;
+        job.wait_reason=None;
+        job.attention_since=None;
+        job.updated_at=timestamp;
+        job.events.push(json!({"kind":"CANCELED","at":timestamp,"step":job.step,"message":format!("EBD 作業已取消並移出待確認清單：{reason}")}));
+        let response_job=job.clone();
+        save_jobs(&mut state);
+        drop(state);
+        let _=http(RCS,"POST",&format!("/api/cancel/{jid}"),json!({}));
+        return ok(json!({"job":response_job,"accepted":true,"canceled":true}));
+    }
     if job.cancel_requested_at.is_some() {
         let mut response=ok(json!({"job":job,"duplicate":true,"accepted":true}));
         if job.status=="CANCELING"{response.code=202;}
         return response;
     }
-    let timestamp=now();
     let timeout=std::env::var("WCS_CANCEL_TIMEOUT_MS").ok().and_then(|s|s.parse::<u64>().ok()).unwrap_or(60_000).clamp(1000,300_000);
     job.cancel_requires_review=job.status=="INTERRUPTED";
     job.cancel_requested_at=Some(timestamp);job.cancel_deadline_at=Some(timestamp+timeout);

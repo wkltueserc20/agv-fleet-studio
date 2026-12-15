@@ -190,8 +190,21 @@ fn persist<T: Serialize>(name: &str, state: &T) -> Result<(), String> {
     let p=path(name);
     fs::create_dir_all(p.parent().unwrap()).map_err(|e|e.to_string())?;
     let temporary=p.with_extension("tmp");
-    fs::write(&temporary,serde_json::to_vec_pretty(state).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    fs::rename(temporary,p).map_err(|e|e.to_string())
+    let payload=serde_json::to_vec_pretty(state).map_err(|e|e.to_string())?;
+    fs::write(&temporary,&payload).map_err(|e|e.to_string())?;
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&temporary,&p) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e.to_string());
+                if attempt < 3 {
+                    thread::sleep(Duration::from_millis(60 * (attempt + 1) as u64));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "persist rename failed".into()))
 }
 fn save_jobs(state: &mut Jobs) { state.storage_error=persist("wcs.json",state).err(); }
 fn save_equipment(state: &mut Equipment) { state.storage_error=persist("ecs.json",state).err(); }
@@ -272,8 +285,11 @@ pub fn start(role: &str) -> Result<(),String> {
         });
     } else if role=="ecs" {
         let mut state: Equipment=read("ecs.json")?;
-        if state.devices.is_empty(){state.devices=NODES.iter().filter(|n|equipment_station(n.0)).map(|n|Device{id:n.0.into(),material_ready:true,can_receive:true,fault:false,auto_complete:true}).collect();}
-        state.devices.retain(|d|equipment_station(&d.id));
+        for n in NODES.iter().filter(|n|equipment_station(n.0)) {
+            if !state.devices.iter().any(|d|d.id==n.0) {
+                state.devices.push(Device{id:n.0.into(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+            }
+        }
         for op in &mut state.interactions {
             if matches!(op.status.as_str(),"REQUESTED"|"ALLOWED") {limits::fail_interaction(op,"ECS_RESTART","ECS 重啟，交接結果待確認","INTERRUPTED");}
         }
@@ -299,6 +315,7 @@ fn device_ready(job: &Job, station: &str, pick: bool) -> Result<bool,String> {
     Ok(ready)
 }
 fn step(job: &mut Job) {
+    if job.id.starts_with("EBD-") || operating_ebd().is_some() { return; }
     let result=(||->Result<(),String>{
         match job.step.as_str() {
             "WAIT_SOURCE" => {
@@ -431,6 +448,99 @@ fn jobs_handler(r: &Request) -> Response {
         if let Ok(v)=http(ECS,"GET","/api/traces",Value::Null){if let Some(items)=v["traces"].as_array(){traces.extend(items.iter().cloned());}}
         return ok(json!({"jobs":jobs["jobs"],"policy":jobs["policy"],"storage_error":jobs["storage_error"],"equipment":equipment.as_ref().ok(),"equipment_error":equipment.as_ref().err(),"traffic":traces,"attention":attention::snapshot(shared)}));
     }
+    if r.method=="POST" && r.path=="/api/map-switched" {
+        let mut s = shared.lock().unwrap();
+        if s.storage_error.is_some() { return error(503, "WCS 儲存異常"); }
+        let t = now();
+        let mut canceled = 0usize;
+        for job in s.jobs.iter_mut() {
+            if job.id.starts_with("EBD-") && job.status == "QUEUED" {
+                job.status = "CANCELED".into();
+                job.canceled_at = Some(t);
+                job.wait_reason = None;
+                job.attention_since = None;
+                job.updated_at = t;
+                job.events.push(json!({"at": t, "step": job.step, "message": "派車地圖已切換，自動取消舊地圖排隊作業"}));
+                canceled += 1;
+            }
+        }
+        if canceled > 0 { save_jobs(&mut s); }
+        return ok(json!({"ok": true, "canceled": canceled}));
+    }
+    if r.method=="POST" && r.path=="/api/ebd-job-sync" {
+        #[derive(Deserialize)]
+        struct EbdSync {
+            job_id: String,
+            request_id: String,
+            from: String,
+            to: String,
+            #[serde(default)]
+            vehicle_id: Option<String>,
+            step: String,
+            status: String,
+            #[serde(default)]
+            loaded: bool,
+            #[serde(default)]
+            wait_reason: Option<String>,
+            message: String,
+        }
+        let v: EbdSync = match parse(r) { Ok(v) => v, Err(e) => return e };
+        let mut s = shared.lock().unwrap();
+        if s.storage_error.is_some() { return error(503, "WCS 儲存異常"); }
+        let t = now();
+        if let Some(job) = s.jobs.iter_mut().find(|j| j.id == v.job_id) {
+            let step_changed = job.step != v.step || job.status != v.status;
+            job.step = v.step.clone();
+            job.status = v.status.clone();
+            if v.vehicle_id.is_some() { job.vehicle_id = v.vehicle_id; }
+            job.loaded = v.loaded;
+            job.wait_reason = v.wait_reason;
+            job.updated_at = t;
+            if v.status == "CANCELED" && job.canceled_at.is_none() { job.canceled_at = Some(t); }
+            if v.status == "INTERRUPTED" && job.attention_since.is_none() { job.attention_since = Some(t); }
+            if step_changed && !v.message.is_empty() {
+                job.events.push(json!({"at": t, "step": v.step, "message": v.message}));
+            }
+            let out = job.clone();
+            save_jobs(&mut s);
+            return ok(json!({"job": out}));
+        }
+        let job = Job {
+            id: v.job_id.clone(),
+            request_id: v.request_id,
+            from: v.from,
+            to: v.to,
+            requested_vehicle: v.vehicle_id.clone(),
+            vehicle_id: v.vehicle_id,
+            status: v.status.clone(),
+            step: v.step.clone(),
+            paused: false,
+            loaded: v.loaded,
+            created_at: t,
+            updated_at: t,
+            wait_reason: v.wait_reason,
+            task_ids: vec![v.job_id],
+            events: vec![json!({"at": t, "step": v.step, "message": v.message})],
+            cancel_requested_at: None,
+            cancel_deadline_at: None,
+            canceled_at: (v.status == "CANCELED").then_some(t),
+            cancel_reason: None,
+            cancel_phase: None,
+            cancel_requires_review: false,
+            cancel_evidence: Value::Null,
+            cancel_verify_since: None,
+            recovery: None,
+            continuations: vec![],
+            timeout_policy: s.policy.clone(),
+            wait_started_at: None,
+            wait_deadline_at: None,
+            alarm: None,
+            attention_since: (v.status == "INTERRUPTED").then_some(t),
+        };
+        s.jobs.push(job.clone());
+        save_jobs(&mut s);
+        return ok(json!({"job": job}));
+    }
     if r.method=="GET" && matches!(r.path.as_str(),"/api/jobs"|"/api/state") {
         let s=shared.lock().unwrap();return ok(json!({"role":"wcs","jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
     }
@@ -475,8 +585,67 @@ fn jobs_handler(r: &Request) -> Response {
     error(404,"未知 WCS API")
 }
 fn equipment_handler(r: &Request) -> Response {
+    if r.method=="GET" && matches!(r.path.as_str(),"/api/equipment"|"/api/state") {
+        let mut ebd_mode=false;
+        let mut active_map_id: u64 = 0;
+        let mut active_map_name = "預設模擬地圖".to_string();
+        let mut ebd_ids:Vec<String>=Vec::new();
+        let mut station_labels=serde_json::Map::new();
+        if let Ok(active)=http(RCS,"GET","/api/maps/active-stations",Value::Null) {
+            if let Some(by_tag)=active["stations"]["by_tag"].as_object() {
+                ebd_mode=true;
+                active_map_id = active["id"].as_u64().unwrap_or(0);
+                active_map_name = active["name"].as_str().unwrap_or("EBD 地圖").to_string();
+                let mut sorted: Vec<(&String, &Value)> = by_tag.iter().collect();
+                sorted.sort_by_key(|(tag, _)| tag.parse::<u64>().unwrap_or(u64::MAX));
+                for (tag, st) in sorted {
+                    let purpose=st["purpose"].as_str().unwrap_or("");
+                    if matches!(purpose,"transfer"|"machine") {
+                        let code=st["code"].as_str().filter(|c|!c.is_empty()).unwrap_or(tag);
+                        let label=st["label"].as_str().filter(|l|!l.is_empty()).unwrap_or(code);
+                        if !code.is_empty() && !ebd_ids.iter().any(|x|x==code) {
+                            ebd_ids.push(code.to_string());
+                            let display = if label == code {
+                                format!("{code} (Tag {tag})")
+                            } else {
+                                format!("{code} · {label} (Tag {tag})")
+                            };
+                            station_labels.insert(code.to_string(),json!(display));
+                        }
+                    }
+                }
+            }
+        }
+        let mut s=EQUIPMENT.get().unwrap().lock().unwrap();
+        let view_devices:Vec<Device>=if ebd_mode {
+            let mut added=false;
+            for id in &ebd_ids {
+                if !s.devices.iter().any(|d|d.id==*id) {
+                    s.devices.push(Device{id:id.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+                    added=true;
+                }
+            }
+            if added { save_equipment(&mut s); }
+            ebd_ids.iter().filter_map(|id|s.devices.iter().find(|d|d.id==*id).cloned()).collect()
+        } else {
+            s.devices.iter().filter(|d|equipment_station(&d.id)).cloned().collect()
+        };
+        return ok(json!({
+            "role":"ecs",
+            "ebd_mode":ebd_mode,
+            "active_map_id":active_map_id,
+            "active_map_name":active_map_name,
+            "station_labels":station_labels,
+            "policy":s.policy,
+            "devices":view_devices,
+            "interactions":s.interactions,
+            "reconciliations":s.reconciliations,
+            "confirmed_results":s.confirmed_results,
+            "canceled_jobs":s.canceled_jobs,
+            "storage_error":s.storage_error
+        }));
+    }
     let mut s=EQUIPMENT.get().unwrap().lock().unwrap();
-    if r.method=="GET" && matches!(r.path.as_str(),"/api/equipment"|"/api/state") {return ok(json!({"role":"ecs","policy":s.policy,"devices":s.devices,"interactions":s.interactions,"reconciliations":s.reconciliations,"confirmed_results":s.confirmed_results,"canceled_jobs":s.canceled_jobs,"storage_error":s.storage_error}));}
     if s.storage_error.is_some(){return error(503,"ECS 儲存異常");}
     if matches!(r.method.as_str(),"GET"|"POST")&&r.path=="/api/policy"{return limits::ecs_policy(&mut s,r);}
     if r.method=="POST" && r.path=="/api/interactions/confirm-result" {return continuation::equipment(&mut s,r);}
@@ -489,20 +658,56 @@ fn equipment_handler(r: &Request) -> Response {
     if r.method=="POST" && r.path=="/api/equipment/sim/signals" {
         #[derive(Deserialize)]struct Signals{id:String,material_ready:bool,can_receive:bool,fault:bool,auto_complete:bool}
         let v:Signals=match parse(r){Ok(v)=>v,Err(e)=>return e};
-        let Some(d)=s.devices.iter_mut().find(|d|d.id==v.id)else{return error(404,"找不到模擬設備");};
-        *d=Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete};
+        if v.id.trim().is_empty() || v.id.len() > 64 { return error(400, "無效設備代號"); }
+        if let Some(d)=s.devices.iter_mut().find(|d|d.id==v.id) {
+            *d=Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete};
+        } else {
+            s.devices.push(Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete});
+        }
         save_equipment(&mut s);
         return if s.storage_error.is_none(){ok(json!({"ok":true,"simulation":true}))}else{error(503,"信號保存失敗")};
     }
+    if r.method=="POST" && r.path=="/api/equipment/sim/batch-material" {
+        #[derive(Deserialize)]struct BatchMat{material_ready:bool}
+        let v:BatchMat=match parse(r){Ok(v)=>v,Err(e)=>return e};
+        for d in &mut s.devices {
+            d.material_ready = v.material_ready;
+        }
+        save_equipment(&mut s);
+        return if s.storage_error.is_none(){ok(json!({"ok":true,"material_ready":v.material_ready}))}else{error(503,"批次信號保存失敗")};
+    }
     if r.method=="POST" && r.path=="/api/ebd-handshake" {
-        #[derive(Deserialize)]struct EbdOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String}
+        #[derive(Deserialize)]struct EbdOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String,#[serde(default)]vehicle_loaded:Option<bool>}
         let v:EbdOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效 EBD 設備交接資料");}
+        if v.action=="PICK" && v.vehicle_loaded==Some(true) {
+            return error(409,"防雙料碰撞：車端回報已載貨，拒絕取料握手");
+        }
+        if v.action=="DROP" && v.vehicle_loaded==Some(false) {
+            return error(409,"防空放保護：車端回報空車，拒絕放料握手");
+        }
         if let Some(op)=s.interactions.iter().find(|op|op.command_id==v.command_id){
             return ok(json!({"interaction":op,"duplicate":true}));
         }
         if !s.devices.iter().any(|d|d.id==v.station){
             s.devices.push(Device{id:v.station.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+        }
+        if let Some(dev)=s.devices.iter().find(|d|d.id==v.station) {
+            if dev.fault {
+                return error(409,&format!("EBD 機台 {} 目前為模擬故障狀態，拒絕交接",v.station));
+            }
+            if v.action=="PICK" && !dev.material_ready {
+                return error(409,&format!("EBD 機台 {} 目前無待取料（material_ready=false）",v.station));
+            }
+            if v.action=="DROP" && !dev.can_receive {
+                return error(409,&format!("EBD 機台 {} 目前不可收料（can_receive=false）",v.station));
+            }
+            if v.action=="DROP" && dev.material_ready {
+                return error(409,&format!("防疊料保護：EBD 機台 {} 目前已有料（material_ready=true），拒絕放料",v.station));
+            }
+        }
+        if let Some(dev)=s.devices.iter_mut().find(|d|d.id==v.station) {
+            dev.material_ready = v.action == "DROP";
         }
         let t=now();
         let op=Interaction{command_id:v.command_id,job_id:v.job_id,vehicle_id:v.vehicle_id,station:v.station,action:v.action.clone(),status:"COMPLETED".into(),requested_at:t,allowed_at:Some(t),completed_at:Some(t),phase:if v.action=="PICK"{"EBD 模擬取料交接完成".into()}else{"EBD 模擬放料交接完成".into()},canceled_at:None,timeout_policy:s.policy.clone(),allow_deadline_at:None,completion_deadline_at:None,alarm:None};

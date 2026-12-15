@@ -47,6 +47,9 @@ fn vehicle_id() -> &'static str {
 fn default_kind() -> String {
     "TRANSPORT".into()
 }
+fn default_priority() -> String {
+    "NORMAL".into()
+}
 fn default_vehicle_id() -> String {
     "CT-SIM-01".into()
 }
@@ -155,6 +158,8 @@ struct Task {
     id: String,
     #[serde(default = "default_kind")]
     kind: String,
+    #[serde(default = "default_priority")]
+    priority: String,
     #[serde(default)]
     parent_task: Option<String>,
     #[serde(default)]
@@ -325,6 +330,8 @@ struct Mission {
     task_id: String,
     #[serde(default = "default_kind")]
     kind: String,
+    #[serde(default = "default_priority")]
+    priority: String,
     #[serde(default)]
     parent_task: Option<String>,
     from: String,
@@ -828,7 +835,9 @@ fn rcs_state_json(state: &Shared<RcsState>) -> Value {
         }
     }
     let stations = map_versions::ebd_sim::stations_view(&s).unwrap_or_else(|| s.traffic.view());
-    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":stations,"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries})
+    let sim_speed = map_versions::ebd_sim::sim_speed();
+    let deadlocks = map_versions::ebd_sim::deadlocks(&s);
+    json!({"role":"rcs","tasks":s.tasks,"events":s.events,"auto_dispatch":s.auto_dispatch,"storage_error":s.storage_error,"stations":stations,"roads":roads,"charging":s.charging.view(),"job_locks":s.job_locks,"job_cancellations":s.job_cancellations,"job_recoveries":s.job_recoveries,"sim_speed":sim_speed,"deadlocks":deadlocks})
 }
 
 fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<Response> {
@@ -997,6 +1006,8 @@ struct NewTask {
     request_id: String,
     #[serde(default = "default_kind")]
     kind: String,
+    #[serde(default = "default_priority")]
+    priority: String,
     #[serde(default)]
     job_id: Option<String>,
     from: String,
@@ -1098,9 +1109,15 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 return error(409, "模擬任務已達 10000 筆上限。");
             }
             let ts = now();
+            let prio = if n.priority.eq_ignore_ascii_case("URGENT") {
+                "URGENT".into()
+            } else {
+                "NORMAL".into()
+            };
             let t = Task {
                 charge_move: false,
                 kind: n.kind,
+                priority: prio,
                 job_id: n.job_id,
                 allow_loaded: n.allow_loaded,
                 parent_task: None,
@@ -1479,8 +1496,11 @@ fn dispatch_loop(s: Shared<RcsState>) {
         let general=check_general&&charging::demand_clear();
         let ebd_sync = {
             let mut state = s.lock().unwrap();
-            fleet_health::observe(&mut state, &fleet);
-            state.maps.active_ebd_clone()
+            let active_ebd = state.maps.active_ebd_clone();
+            if active_ebd.is_none() {
+                fleet_health::observe(&mut state, &fleet);
+            }
+            active_ebd
         };
         if let Some(version) = ebd_sync {
             map_versions::ebd_sim::tick_ebd(&s, &version);

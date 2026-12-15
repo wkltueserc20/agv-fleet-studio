@@ -93,6 +93,7 @@ pub fn plan(s: &mut RcsState, parent: usize, target: &str, requester: &str) -> S
             id: format!("YIELD-{ts}-{}", s.tasks.len() + 1),
             request_id: format!("yield-{parent_id}-{id}-{ts}"),
             kind: "YIELD".into(),
+            priority: "URGENT".into(),
             parent_task: Some(parent_id.clone()),
             from: target.into(),
             to: (*park).into(),

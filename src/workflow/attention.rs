@@ -515,11 +515,12 @@ pub(super) fn snapshot(shared: &Shared<Jobs>) -> Value {
                     j.from.clone()
                 }
             });
+            let is_ebd = j.id.starts_with("EBD-");
             json!({"job_id":j.id,"status":j.status,"step":j.step,"from":j.from,"to":j.to,"vehicle_id":j.vehicle_id,"loaded":j.loaded,
                 "station":station,"reason":j.wait_reason,"alarm":j.alarm,"attention_since":since,"waiting_ms":age,"severity":severity(age,&policy),"resources":resources,
                 "claim":claims.get(&j.id),
-                "can_continue":j.status=="INTERRUPTED"&&j.cancel_requested_at.is_none()&&j.recovery.is_none()&&matches!(j.step.as_str(),"WAIT_SOURCE"|"WAIT_DEST"|"PICK"|"DROP"),
-                "can_recover":j.status=="INTERRUPTED"&&j.cancel_requested_at.is_some(),"can_cancel":j.cancel_requested_at.is_none()})
+                "can_continue":!is_ebd&&j.status=="INTERRUPTED"&&j.cancel_requested_at.is_none()&&j.recovery.is_none()&&matches!(j.step.as_str(),"WAIT_SOURCE"|"WAIT_DEST"|"PICK"|"DROP"),
+                "can_recover":!is_ebd&&j.status=="INTERRUPTED"&&j.cancel_requested_at.is_some(),"can_cancel":is_ebd||j.cancel_requested_at.is_none()})
         })
         .collect();
     let mut v1_items = protocol::attention_items(

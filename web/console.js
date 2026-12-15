@@ -77,8 +77,32 @@ function renderConsole(s){
   }
   $('flow-note').textContent=note;$('flow-note').className='flow-note'+(t?.wait_reason||['CANCELED','FAILED','INTERRUPTED'].includes(t?.status)?' warning':'');
   $('current-jobs').replaceChildren();
-  const active=ordered.filter(t=>!['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(t.status));
-  const recent=[...active,...ordered.filter(t=>!active.includes(t))].slice(0,6);
-  recent.forEach(task=>{const b=document.createElement('button');b.type='button';b.className='job-card'+(trackedTask===task.id?' selected':'');b.dataset.task=task.id;b.setAttribute('aria-pressed',String(trackedTask===task.id));const route=document.createElement('strong');route.textContent=(taskKindLabel(task.kind,task.job_id,task.charge_move)+' · ')+stationDisplayName(task.from)+' → '+stationDisplayName(task.to);const status=document.createElement('span');status.textContent=(task.assigned_vehicle||'尚未派車')+' · '+(task.wait_reason?'等待進站':labels[task.status]||task.status)+' · '+task.progress+'%';const id=document.createElement('small');id.textContent=task.id;b.append(route,status,id);b.onclick=()=>{trackTask(task.id);$('dispatch-flow').scrollIntoView({block:'nearest'});};$('current-jobs').append(b);});
+  const recent=[...ordered].sort((a,b)=>(b.created_at||0)-(a.created_at||0)).slice(0,10);
+  recent.forEach(task=>{
+    const isActive=!['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(task.status);
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='job-card'+(trackedTask===task.id?' selected':'')+(isActive?' active':'')+(task.wait_reason?' waiting':'');
+    b.dataset.task=task.id;
+    b.setAttribute('aria-pressed',String(trackedTask===task.id));
+    const main=document.createElement('div');main.className='job-card-main';
+    const title=document.createElement('div');title.className='job-card-title';
+    const kind=document.createElement('span');kind.className='job-kind';kind.textContent=taskKindLabel(task.kind,task.job_id,task.charge_move);
+    title.append(kind);
+    if(task.priority==='URGENT'){const pri=document.createElement('span');pri.className='badge URGENT';pri.textContent='急單';title.append(pri);}
+    const route=document.createElement('strong');route.textContent=stationDisplayName(task.from)+' → '+stationDisplayName(task.to);
+    title.append(route);
+    const sub=document.createElement('small');sub.className='job-card-sub';
+    sub.textContent=task.id+' · '+shortTime(task.created_at)+(task.wait_reason?' · '+task.wait_reason:'');
+    main.append(title,sub);
+    const meta=document.createElement('div');meta.className='job-card-meta';
+    const car=document.createElement('span');car.className='job-vehicle';car.textContent=task.assigned_vehicle||'尚未派車';
+    const st=document.createElement('span');st.className='badge '+(task.status||'');st.textContent=task.wait_reason?'等待進站':(labels[task.status]||task.status);
+    const pct=document.createElement('span');pct.className='job-progress';pct.textContent=task.progress+'%';
+    meta.append(car,st,pct);
+    b.append(main,meta);
+    b.onclick=()=>{trackTask(task.id);$('dispatch-flow').scrollIntoView({block:'nearest'});};
+    $('current-jobs').append(b);
+  });
   if(!recent.length){const p=document.createElement('p');p.className='sub';p.textContent=s.rcs?'還沒有任務，從上方提出第一張搬運需求。':'等待 RCS 連線。';$('current-jobs').append(p);}
 }

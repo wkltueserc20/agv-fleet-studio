@@ -31,7 +31,9 @@ if ($DeploymentFile) {
 $runDir = Join-Path $projectDir 'run'
 $pidFile = Join-Path $runDir 'pids.json'
 if (Test-Path -LiteralPath $pidFile) {
-    foreach ($entry in (Get-Content -LiteralPath $pidFile -Raw | ConvertFrom-Json)) {
+    $existingPids = @()
+    try { $existingPids = @(Get-Content -LiteralPath $pidFile -Raw | ConvertFrom-Json) } catch { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+    foreach ($entry in $existingPids) {
         $process = Get-Process -Id $entry.process_id -ErrorAction SilentlyContinue
         if ($process -and $process.Path -and $process.Path -eq $entry.binary) {
             throw 'Services from this project folder are already running. Use stop.ps1 before changing the service selection.'
@@ -96,7 +98,9 @@ try {
         $process = Start-Process -FilePath $binary -ArgumentList $arguments -WorkingDirectory $projectDir -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runDir "$($service.name).log") -RedirectStandardError (Join-Path $runDir "$($service.name).error.log")
         $started += [pscustomobject]@{ role=$service.role; name=$service.name; vehicle_id=$service.vehicle_id; port=$service.listen_port; health_url=$service.health_url; web_url=$service.web_url; process_id=$process.Id; binary=$binary; data_dir=$env:RCS_DATA_DIR }
     }
-    ConvertTo-Json -InputObject @($started) | Set-Content -LiteralPath $pidFile -Encoding UTF8
+    $tmpPidFile = Join-Path $runDir 'pids.tmp'
+    ConvertTo-Json -InputObject @($started) | Set-Content -LiteralPath $tmpPidFile -Encoding UTF8
+    Move-Item -LiteralPath $tmpPidFile -Destination $pidFile -Force
     foreach ($entry in $started) {
         $ready = $false
         for ($attempt=0; $attempt -lt 20; $attempt++) {
