@@ -313,6 +313,7 @@ def main():
         _, resp = sim_post(ver, rev, 'transport', {'from': p_tag, 'to': d_tag})
         assert resp.get('queued') is True, f'Expected queued when dest has material, got {resp}'
         tid = resp['task_id']
+        assert tid.startswith('RCS-'), f'Expected RCS- prefix for RCS dispatch, got {tid}'
         t_obj = task_by_id(tid)
         assert t_obj and t_obj['status'] == 'QUEUED', t_obj
         wait(
@@ -374,11 +375,31 @@ def main():
         sim_post(ver, rev, 'speed', {'speed': 4.0})
         print('PASS 3/7: Cargo persists across cancel, double-pick blocked (409), CLEAR_CARGO clears', flush=True)
 
-        # ── 4. Auto-yield when idle blocker occupies corridor ──────────────────
+        # ── 4. Auto-yield (including one-way ring-loop forward yield) ─────────
         reset_clean(ver, rev)
         v1 = vehicle_by_id('CT-SIM-01')
         v3 = vehicle_by_id('CT-SIM-03')
-        if v1['current_node'] != v3['current_node'] and bfs_reachable(graph, v1['current_node'], v3['current_node']):
+        # If map has STOP01 (2005) & STOP02 (1003) and CT-SIM-01 is at 1 while CT-SIM-03 is at 13,
+        # test the exact one-way ring-loop hybrid yield: CT-SIM-01 -> 2005 yields CT-SIM-03 -> 1003!
+        if v1['current_node'] == '1' and v3['current_node'] == '13' and '2005' in by_tag and '1003' in by_tag:
+            before_yields = sum(1 for t in tasks() if t['kind'] == 'YIELD')
+            _, resp4 = sim_post(ver, rev, 'move', {'target': '2005', 'vehicle_id': 'CT-SIM-01'})
+            assert resp4.get('queued') is True, f'Expected hybrid yield queue, got {resp4}'
+            tid4 = resp4['task_id']
+            wait(
+                lambda: sum(1 for t in tasks() if t['kind'] == 'YIELD') > before_yields,
+                'YLD task created for CT-SIM-03 -> STOP02 (1003)',
+                seconds=15,
+            )
+            wait(
+                lambda: (task_by_id(tid4) or {}).get('status') == 'COMPLETED'
+                and vehicle_by_id('CT-SIM-01')['current_node'] == '2005'
+                and vehicle_by_id('CT-SIM-03')['current_node'] == '1003',
+                'CT-SIM-01 arrives at STOP01 (2005) and CT-SIM-03 arrives at STOP02 (1003)',
+                seconds=45,
+            )
+            print('PASS 4/7: Hybrid ring-loop yield verified (CT-SIM-03->STOP02, CT-SIM-01->STOP01)', flush=True)
+        elif v1['current_node'] != v3['current_node'] and bfs_reachable(graph, v1['current_node'], v3['current_node']):
             before_yields = sum(1 for t in tasks() if t['kind'] == 'YIELD')
             code4, resp4 = sim_post(
                 ver, rev, 'move',
@@ -442,6 +463,7 @@ def main():
                 expected=200,
             )
             if bresp.get('task_id'):
+                assert bresp['task_id'].startswith('EXT-'), f"Expected EXT- prefix for external order, got {bresp['task_id']}"
                 bulk_ids.append(bresp['task_id'])
         urgent_tasks = [t for t in tasks() if t.get('priority') == 'URGENT']
         assert urgent_tasks, 'Expected URGENT priority task to be recorded'

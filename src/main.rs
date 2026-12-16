@@ -940,6 +940,17 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
             extra_headers: vec![],
         });
     }
+    if r.method == "GET" && r.path == "/traffic-guide" {
+        return Some(Response {
+            code: 200,
+            body: include_str!("../web/traffic-guide.html")
+                .replace("<!-- APP-THEME -->", APP_THEME)
+                .replace("<!-- APP-SHELL -->", &app_shell(role))
+                .into_bytes(),
+            content_type: "text/html; charset=utf-8",
+            extra_headers: vec![],
+        });
+    }
     if r.method == "GET" && r.path == "/health" {
         return Some(ok(
             json!({"ok":true,"role":role,"service_name":if role=="central"{"integration-service"}else{role},"vehicle_id":if role=="agv"{Some(vehicle_id())}else{None},"mode":"simulation","time":now()}),
@@ -1456,7 +1467,12 @@ fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
     }
 }
 pub(crate) fn is_map_task_id(id: &str) -> bool {
-    id.starts_with("MAP-") || id.starts_with("EBD-")
+    id.starts_with("EXT-")
+        || id.starts_with("RCS-")
+        || id.starts_with("YLD-")
+        || (id.starts_with("CHG-") && id.len() == 12)
+        || id.starts_with("MAP-")
+        || id.starts_with("EBD-")
 }
 
 fn operating_custom_map() -> Option<u64> {
@@ -1792,7 +1808,7 @@ fn serve(
                 Err(e) => error(400, e),
             };
             if r.content_type.starts_with("text/html")
-                && request.as_ref().is_ok_and(|req| matches!(req.path.as_str(), "/" | "/v1" | "/v1-review" | "/customer-api" | "/map-management"))
+                && request.as_ref().is_ok_and(|req| matches!(req.path.as_str(), "/" | "/v1" | "/v1-review" | "/customer-api" | "/map-management" | "/traffic-guide"))
             {
                 r.body = deployment::page(&String::from_utf8_lossy(&r.body)).into_bytes();
             }

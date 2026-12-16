@@ -454,13 +454,15 @@ fn jobs_handler(r: &Request) -> Response {
         let t = now();
         let mut canceled = 0usize;
         for job in s.jobs.iter_mut() {
-            if is_map_task_id(&job.id) && job.status == "QUEUED" {
+            if is_map_task_id(&job.id) && matches!(job.status.as_str(), "QUEUED" | "WAITING") {
                 job.status = "CANCELED".into();
                 job.canceled_at = Some(t);
                 job.wait_reason = None;
+                job.wait_started_at = None;
+                job.wait_deadline_at = None;
                 job.attention_since = None;
                 job.updated_at = t;
-                job.events.push(json!({"at": t, "step": job.step, "message": "派車地圖已切換，自動取消舊地圖排隊作業"}));
+                job.events.push(json!({"at": t, "step": job.step, "message": "派車地圖已切換，自動取消舊地圖排隊／等待作業"}));
                 canceled += 1;
             }
         }

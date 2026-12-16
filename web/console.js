@@ -105,5 +105,5 @@ function renderConsole(s){
     b.onclick=()=>{trackTask(task.id);};
     $('current-jobs').append(b);
   });
-  if(!recent.length){const p=document.createElement('p');p.className='sub';p.textContent=s.rcs?'還沒有任務，從上方提出第一張搬運需求。':'等待 RCS 連線。';$('current-jobs').append(p);}
+  if(!recent.length){const p=document.createElement('p');p.className='sub';p.textContent=s.rcs?'還沒有任務，從「即時調度」頁左側提出第一張搬運需求。':'等待 RCS 連線。';$('current-jobs').append(p);}
 }

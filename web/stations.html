@@ -2,7 +2,7 @@
   <div class="panel-head"><div><h2>點位占用與進站等待</h2><p class="sub">車輛先申請、RCS 預留後才進站。有人占用時，自動調度空閒車讓位，確認完成後再放行。</p></div><span class="badge" id="station-wait-count">讀取中</span></div>
   <div class="station-grid" id="station-grid"></div>
   <div class="station-waits" id="station-waits" aria-live="polite"></div>
-  <div class="station-demo" id="auto-yield"><h3>RCS 自動讓位</h3>
+  <div class="station-demo" id="auto-yield"><h3>RCS 自動讓位 <a class="button" href="/traffic-guide" style="margin-left:8px;font-size:12px;padding:3px 9px;font-weight:500">交管細則與排除手冊 ↗</a></h3>
     <p>正常建立搬運任務即可。取料站或目的地被空閒車占用時，RCS 自動預留最近的可用等待點，派出讓位任務；等讓位車到達後，再放行原搬運車。</p>
     <div id="yield-tasks" aria-live="polite"></div>
     <p class="sub">忙碌、暫停、離線或狀態待確認的車不強制移動。沒有空等待點時持續等待；已接受的讓位任務會執行到等待點。取消讓位會讓原任務保持等待。</p>

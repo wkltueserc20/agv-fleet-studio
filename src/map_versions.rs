@@ -349,12 +349,12 @@ impl Maps {
     }
 }
 
-fn switch_blocker(state: &RcsState) -> Option<&'static str> {
+fn switch_blocker(state: &RcsState) -> Option<String> {
     if state.storage_error.is_some() {
-        return Some("RCS 儲存異常，請先排除。");
+        return Some("RCS 儲存異常，請先排除。".into());
     }
     if state.auto_dispatch {
-        return Some("請先在 RCS 暫停新任務派發。");
+        return Some("請先在 RCS 暫停新任務派發。".into());
     }
     if state.tasks.iter().any(|task| !terminal(&task.status))
         || !state.job_locks.is_empty()
@@ -362,13 +362,10 @@ fn switch_blocker(state: &RcsState) -> Option<&'static str> {
         || !state.traffic.leases.is_empty()
         || VEHICLES.iter().any(|(id, _)| state.charging.reserved(id))
     {
-        return Some("仍有任務、作業鎖定、路權或充電保留，請先完成或處理。");
+        return Some("仍有任務、作業鎖定、路權或充電保留，請先完成或處理。".into());
     }
-    if let Some(active_ebd) = state.maps.active_custom_map() {
-        if map_sim::any_moving(active_ebd) {
-            return Some("請先確認所有模擬車皆已停止。");
-        }
-        return None;
+    if let Some(active_map) = state.maps.active_custom_map() {
+        return map_sim::switch_blocker(active_map);
     }
     if VEHICLES.iter().any(|(id, _)| {
         !state.traffic.observations.iter().any(|car| {
@@ -387,7 +384,7 @@ fn switch_blocker(state: &RcsState) -> Option<&'static str> {
                     .is_some_and(|id| navigation::xy(id).is_some())
         })
     }) {
-        return Some("請確認每台模擬車皆已連線、停在點位，而且沒有任務、故障或待送回報。");
+        return Some("請確認每台模擬車皆已連線、停在點位，而且沒有任務、故障或待送回報。".into());
     }
     None
 }
@@ -592,11 +589,11 @@ pub(super) fn handle(shared: &Shared<RcsState>, r: &Request) -> Response {
                 }
             }
             if let Some(reason) = switch_blocker(&s) {
-                return error(409, reason);
+                return error(409, &reason);
             }
-            if let Some(active_ebd) = s.maps.active_custom_map() {
-                if map_sim::any_moving(active_ebd) {
-                    return error(409, "請先確認所有模擬車皆已停止。");
+            if let Some(active_map) = s.maps.active_custom_map() {
+                if let Some(reason) = map_sim::switch_blocker(active_map) {
+                    return error(409, &reason);
                 }
             }
             if let Some(version) = s.maps.find(change.version).filter(|version| version.ebd) {

@@ -1,0 +1,205 @@
+<!doctype html><html lang="zh-Hant" data-astryx-theme><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AGV 交管細則與現場操作手冊｜AGV 調度工作台</title>
+<style><!-- APP-THEME -->
+body{margin:0;background:var(--bg,#f4f5f2);color:var(--ink,#1d2e26);font:14px/1.65 "Segoe UI","Microsoft JhengHei",sans-serif}
+.tg-wrap{max-width:1080px;margin:0 auto;padding:22px 20px 56px}
+.tg-hero{background:var(--surface,#fff);border:1px solid var(--line,#d8e0d6);border-radius:12px;padding:22px 24px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.tg-hero h1{margin:4px 0 6px;font-size:22px;letter-spacing:-.2px}
+.tg-hero p{margin:0;color:var(--muted,#5a6b61);max-width:720px}
+.tg-eyebrow{font-size:11px;font-weight:600;color:var(--green,#246346);letter-spacing:.6px;text-transform:uppercase}
+.tg-back{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:8px;border:1px solid var(--line,#d8e0d6);background:var(--surface-alt,#f6f8f5);color:var(--ink,#1d2e26);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+.tg-back:hover{border-color:var(--green,#246346);color:var(--green,#246346)}
+.tg-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.tg-kpi{background:var(--surface,#fff);border:1px solid var(--line,#d8e0d6);border-radius:10px;padding:14px 16px}
+.tg-kpi small{display:block;color:var(--muted,#5a6b61);font-size:12px;margin-bottom:4px}
+.tg-kpi strong{display:block;font-size:16px;color:var(--ink,#1d2e26)}
+.tg-kpi span{display:block;font-size:12px;color:var(--muted,#5a6b61);margin-top:4px}
+.tg-card{background:var(--surface,#fff);border:1px solid var(--line,#d8e0d6);border-radius:12px;margin-bottom:18px;overflow:hidden}
+.tg-card-head{padding:15px 22px;border-bottom:1px solid var(--line,#d8e0d6);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.tg-card-head h2{margin:0;font-size:16px}
+.tg-card-head span{font-size:12px;color:var(--muted,#5a6b61)}
+.tg-card-body{padding:18px 22px}
+.tg-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tg-step{border:1px solid var(--line,#d8e0d6);border-top:3px solid var(--green,#246346);border-radius:8px;padding:13px 14px;background:var(--surface-alt,#fafcf9)}
+.tg-step-num{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--green,#246346);color:#fff;font-size:12px;font-weight:700;margin-right:6px}
+.tg-step h3{margin:0 0 6px;font-size:14px;display:flex;align-items:center}
+.tg-step p{margin:0;font-size:12.5px;color:var(--muted,#5a6b61)}
+.tg-table-wrap{overflow-x:auto}
+table.tg-table{width:100%;border-collapse:collapse;font-size:13px}
+table.tg-table th,table.tg-table td{text-align:left;padding:10px 12px;border-top:1px solid var(--line,#d8e0d6);vertical-align:top}
+table.tg-table thead th{border-top:0;background:var(--surface-alt,#f6f8f5);font-size:12px;color:var(--muted,#5a6b61);font-weight:600}
+table.tg-table tbody th{font-weight:600;white-space:nowrap;width:190px}
+.tg-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:5px;font-size:11.5px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.tg-pill.blue{background:#e8f1fb;border-color:#bfdbfe;color:#1d4ed8}
+.tg-pill.teal{background:#e6f6f0;border-color:#a7f3d0;color:#0f766e}
+.tg-pill.amber{background:#fef3c7;border-color:#fde68a;color:#b45309}
+.tg-pill.green{background:#ecfdf5;border-color:#bbf7d0;color:#15803d}
+.tg-pill.red{background:#fee2e2;border-color:#fecaca;color:#b91c1c}
+.tg-callout{padding:12px 15px;border-radius:8px;border:1px solid #fde68a;background:#fffbeb;color:#78350f;font-size:13px;margin-top:14px}
+.tg-callout strong{color:#92400e}
+code{font:12px Consolas,monospace;background:#eef2ec;padding:1px 5px;border-radius:4px}
+@media(max-width:840px){.tg-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.tg-flow{grid-template-columns:1fr}}
+@media(max-width:520px){.tg-kpis{grid-template-columns:1fr}.tg-wrap{padding:14px 12px 40px}}
+</style></head>
+<body>
+<!-- APP-SHELL -->
+<main class="tg-wrap">
+  <section class="tg-hero">
+    <div>
+      <span class="tg-eyebrow">RCS Traffic Control &amp; Operator SOP</span>
+      <h1>AGV 交通管制細則與現場操作手冊</h1>
+      <p>本頁彙整 RCS 目前實際執行的派車、安全距離、混合自動讓位、低電量回充換手、ECS 防雙料握手與現場卡關排除步驟，供產線與調度人員快速查閱。</p>
+    </div>
+    <a class="tg-back" href="/#road-traffic">← 返回即時調度與交管</a>
+  </section>
+
+  <section class="tg-kpis" aria-label="交管核心參數">
+    <div class="tg-kpi">
+      <small>靜態安全包絡半徑</small>
+      <strong>1,250 mm</strong>
+      <span>涵蓋車體尺寸＋安全餘裕；相距 &lt; 1,250 mm 的相鄰站點同一時間僅允許 1 台車靠站</span>
+    </div>
+    <div class="tg-kpi">
+      <small>同向動態防撞間距</small>
+      <strong>≥ 1,500 mm</strong>
+      <span>單向環線同時行駛前，以每 125 mm 採樣驗證整趟時空距離（1.2× 安全半徑）</span>
+    </div>
+    <div class="tg-kpi">
+      <small>讓位優先順序</small>
+      <strong>避讓 &gt; 待命 &gt; 空閒停車</strong>
+      <span>優先退離主幹道支線；無支線時自動啟用單向環線前推讓位（不走走停停）</span>
+    </div>
+    <div class="tg-kpi">
+      <small>異常／斷線原則</small>
+      <strong>保守鎖定原位</strong>
+      <span>斷線、故障或取消皆保留最後已知位置與載貨標記，絕不猜測車已離開或空車</span>
+    </div>
+  </section>
+
+  <section class="tg-card">
+    <div class="tg-card-head">
+      <h2>一、任務從下單到完成的 6 道交管關卡</h2>
+      <span>所有外部介接（:8210）與 RCS 操作台（:8211）任務皆依序通過以下檢查</span>
+    </div>
+    <div class="tg-card-body">
+      <div class="tg-flow">
+        <article class="tg-step">
+          <h3><span class="tg-step-num">1</span>建單前路徑可達性驗證</h3>
+          <p>檢查任務編號（UUID）與地圖有向道路：若「取料站 → 放料站」無合法路徑，或車隊皆無法抵達起點，<strong>直接拒絕建單（HTTP 400）</strong>，絕不寫入佇列卡住。</p>
+        </article>
+        <article class="tg-step">
+          <h3><span class="tg-step-num">2</span>RCS 自動選車與排隊</h3>
+          <p>自動排除「行駛中、故障、斷線、低於強制電量、搬運時車上已載貨」車輛，挑選距離起點最近者。若全忙則自動排入 <code>QUEUED</code>（<code>急單 URGENT</code> 優先插隊），外部高並發下單不漏單。</p>
+        </article>
+        <article class="tg-step">
+          <h3><span class="tg-step-num">3</span>ECS 雙邊防雙料握手</h3>
+          <p>搬運任務出發前先向 ECS（:8216）確認：<strong>取料站須有料且無故障</strong>、<strong>放料站須無料（防疊料）且允許收料</strong>。不符條件則進入 <code>WAITING</code>，待訊號就緒自動起跑；完成取放後自動翻轉物料信號。</p>
+        </article>
+        <article class="tg-step">
+          <h3><span class="tg-step-num">4</span>路權、安全包絡與時空防撞</h3>
+          <p>先以靜態 <code>1,250 mm</code> 包絡計算淨空路徑。若僅與「移動中車輛」重疊且不與靜止／故障車衝突，則進行全程 <code>≥ 1,500 mm</code> 時空軌跡驗證；通過即一次發放完整路徑，流暢行駛不中停。</p>
+        </article>
+        <article class="tg-step">
+          <h3><span class="tg-step-num">5</span>混合自動讓位（Tier 1 → Tier 2）</h3>
+          <p>路徑被空閒車擋住時：<strong>Tier 1</strong> 優先派擋路車退至主幹道外的支線避讓點；若無可用支線，<strong>Tier 2</strong> 驗證時空安全後將前車沿單向環線前推至後方待命點，主車再同向順開跟進。</p>
+        </article>
+        <article class="tg-step">
+          <h3><span class="tg-step-num">6</span>逐段釋放與自動回充換手</h3>
+          <p>車輛通過的節點立即自 <code>remaining_path</code> 釋放路權。閒置車低於「一般回充門檻」或「強制回充門檻」時自動前往充電站；若充電站停著已無需充電的空閒車，RCS 自動將其讓位換手。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="tg-card">
+    <div class="tg-card-head">
+      <h2>二、任務單號前綴與類型色標對照</h2>
+      <span>從單號前綴看「誰建立的單」，從色標看「任務做什麼」</span>
+    </div>
+    <div class="tg-card-body">
+      <div class="tg-table-wrap">
+        <table class="tg-table">
+          <thead><tr><th>單號前綴</th><th>建單來源</th><th>常見任務色標</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><th><code>EXT-xxxxxxxx</code></th><td>外部介接入口（:8210）</td><td><span class="tg-pill blue">搬運</span> <span class="tg-pill teal">點到點移動</span></td><td>由外部 MES／ERP 或介接入口送入的正式訂單</td></tr>
+            <tr><th><code>RCS-xxxxxxxx</code></th><td>RCS 操作台（:8211）</td><td><span class="tg-pill blue">搬運</span> <span class="tg-pill teal">點到點移動</span></td><td>由現場操作員在 RCS 調度畫面手動派發的任務</td></tr>
+            <tr><th><code>YLD-xxxxxxxx</code></th><td>RCS 自動讓位</td><td><span class="tg-pill amber">自動讓位</span></td><td>空閒車擋住其他車輛路線或充電站時，系統自動建立的讓道移動</td></tr>
+            <tr><th><code>CHG-xxxxxxxx</code></th><td>RCS 自動回充</td><td><span class="tg-pill green">回充移動</span></td><td>電量低於門檻時，系統自動派往充電站（具最高優先權）</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="tg-card">
+    <div class="tg-card-head">
+      <h2>三、地圖站點用途設定與避讓規則</h2>
+      <span>在地圖管理（/map-management）設定站點用途後，交管立即生效</span>
+    </div>
+    <div class="tg-card-body">
+      <div class="tg-table-wrap">
+        <table class="tg-table">
+          <thead><tr><th>站點用途</th><th>交管角色</th><th>現場設定建議</th></tr></thead>
+          <tbody>
+            <tr><th>避讓（第 1 優先）</th><td>擋路空閒車最優先退讓目標（無設備）</td><td><strong>強烈建議設在主幹道以外的支線</strong>，可讓主線 100% 淨空、零跟車風險</td></tr>
+            <tr><th>待命（第 2 優先）</th><td>產線熱區待命點；無可用避讓點時次優先讓位（無設備）</td><td>可設於環線熱區旁，兼作單向環線前推讓位（Tier 2）目標點</td></tr>
+            <tr><th>空閒停車（第 3 優先）</th><td>長時停放區；避讓與待命皆滿時才使用（無設備）</td><td>設於廠區角落，避免閒置車佔據產線主幹道</td></tr>
+            <tr><th>取放料站</th><td>搬運任務起終點，與 ECS 機台信號連動（有設備）</td><td>相距 <code>&lt; 1,250 mm</code> 的雙埠設備同一時間僅允許 1 台車靠站（防撞保護）</td></tr>
+            <tr><th>充電</th><td>自動回充目的地（有充電站）</td><td>充電門檻須滿足 <code>0 &lt; 強制 &lt; 一般 &lt; 目標 ≤ 100</code>；滿電車占站會自動讓出</td></tr>
+            <tr><th>路徑（預設）</th><td>純通行節點（無設備）</td><td>未設定用途的 Tag 預設皆為路徑，不可當作讓位停車點</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tg-callout">
+        <strong>相鄰站點安全提醒：</strong>若同台設備的上下料埠或相鄰機台 Tag 距離小於 <code>1,250 mm</code>（例如 1,000～1,200 mm），當 A 車停靠其中一個埠口時，B 車無法同時靠進隔壁埠口——這是 RCS 的防撞安全鎖定，並非系統當機；待 A 車離開或讓位後 B 車即自動進站。
+      </div>
+    </div>
+  </section>
+
+  <section class="tg-card">
+    <div class="tg-card-head">
+      <h2>四、現場常見「等待／卡住」狀況排除 SOP</h2>
+      <span>遇到車輛沒有動或出現提示訊息時，請對照下表處理</span>
+    </div>
+    <div class="tg-card-body">
+      <div class="tg-table-wrap">
+        <table class="tg-table">
+          <thead><tr><th>畫面顯示狀態／訊息</th><th>原因說明</th><th>現場操作員排除步驟</th></tr></thead>
+          <tbody>
+            <tr>
+              <th><span class="tg-pill amber">等待目標站清空移料（防疊料）</span></th>
+              <td>ECS 顯示放料站目前「已有料」，為防撞毀雙料而暫停派車</td>
+              <td>前往 <a href="http://127.0.0.1:8216/">ECS（:8216）</a> 或現場確認目標機台是否已移走物料；清空後系統自動起跑。</td>
+            </tr>
+            <tr>
+              <th><span class="tg-pill red">車上已載貨，禁止重複取料</span></th>
+              <td>該車前次搬運中途取消或異常，車上載貨標記仍為「有貨」</td>
+              <td>先至現場目視確認貨物已移除，再於該車車況卡點擊「<strong>人工確認空車</strong>」解除鎖定。</td>
+            </tr>
+            <tr>
+              <th><span class="tg-pill amber">沒有可達的空閒避讓點</span></th>
+              <td>擋路車找不到主幹道外空閒避讓點，且環線前推亦無法滿足 1,500 mm 安全距離</td>
+              <td>① 檢查所有避讓／待命點是否已被其他車停滿；② 手動移開其中一台閒置車；③ 長期建議於地圖管理增設支線避讓點。</td>
+            </tr>
+            <tr>
+              <th><span class="tg-pill red">偵測到互鎖／長時等待任務</span></th>
+              <td>排隊任務非因 ECS 等料而超過 15 秒無法推進（例如多車互卡）</td>
+              <td>確認現場無故障車堵路後，點擊頂部紅色告警橫幅的「<strong>一鍵解除互鎖</strong>」，取消卡住的排隊單並重新派車。</td>
+            </tr>
+            <tr>
+              <th><span class="tg-pill red">車端異常（FAULTED）或離線</span></th>
+              <td>車輛回報故障或心跳中斷；RCS 保守鎖定該車最後位置不放行他車</td>
+              <td>排除現場異常、確認人員安全後，於車況卡點擊「<strong>解除故障並復歸</strong>」；若屬 WCS 異常單請至 <a href="http://127.0.0.1:8215/#attention">WCS 待確認清單</a> 結案。</td>
+            </tr>
+            <tr>
+              <th><span class="tg-pill red">無法從取料站前往放料站</span></th>
+              <td>依目前啟用地圖的單向道路方向，無法從起點開往終點</td>
+              <td>屬建單前直接攔截（不會進入佇列）。請確認站點是否選反，或至 <a href="/map-management">地圖管理</a> 確認道路方向設定。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+</body></html>

@@ -36,7 +36,6 @@ pub(crate) fn deadlocks(state: &RcsState) -> Vec<Value> {
         .filter(|tk| {
             is_map_task_id(&tk.id)
                 && tk.status == "QUEUED"
-                && tk.assigned_vehicle.is_some()
                 && !tk
                     .wait_reason
                     .as_deref()
@@ -51,10 +50,11 @@ pub(crate) fn deadlocks(state: &RcsState) -> Vec<Value> {
         .filter_map(|tk| {
             let since = tk.wait_since.unwrap_or(tk.created_at);
             let wait_ms = t.saturating_sub(since);
-            if wait_ms >= 15_000 {
+            let threshold = if tk.assigned_vehicle.is_some() { 15_000 } else { 30_000 };
+            if wait_ms >= threshold {
                 Some(json!({
                     "task_id": tk.id,
-                    "vehicle_id": tk.assigned_vehicle,
+                    "vehicle_id": tk.assigned_vehicle.as_deref().unwrap_or("尚未派車"),
                     "from": tk.from,
                     "to": tk.to,
                     "priority": tk.priority,
@@ -608,6 +608,28 @@ fn configured_vehicles(version: &Version) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+pub(super) fn switch_blocker(version: &Version) -> Option<String> {
+    for (vid, _) in configured_vehicles(version) {
+        match vehicle_state_for(vid) {
+            Ok(sample) => {
+                if sample["status"] == "MOVING" {
+                    return Some(format!("切換地圖前請先等候 {vid} 停止移動。"));
+                }
+                if sample["status"] == "FAULTED" {
+                    return Some(format!("切換地圖前請先解除 {vid} 車端故障。"));
+                }
+                if sample["loaded"] == true {
+                    return Some(format!("切換地圖前請先卸料或於車況卡確認 {vid} 已空車。"));
+                }
+            }
+            Err(_) => {
+                return Some(format!("切換地圖前請先確認 {vid} 已連線且停止。"));
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn any_moving(version: &Version) -> bool {
     configured_vehicles(version).into_iter().any(|(vid, _)| {
         match vehicle_state_for(vid) {
@@ -662,6 +684,9 @@ pub(super) fn initialize(version: &Version) -> Result<(), String> {
     if list.is_empty() {
         return Err("請先設定 AGV 起始 Tag。".into());
     }
+    if let Ok(mut map) = LAST_KNOWN_NODE.get_or_init(|| Mutex::new(BTreeMap::new())).lock() {
+        map.clear();
+    }
     for (vid, _) in list {
         initialize_vehicle(version, vid)?;
     }
@@ -669,6 +694,101 @@ pub(super) fn initialize(version: &Version) -> Result<(), String> {
 }
 
 const MAP_CLEARANCE_MM: f64 = 1250.0;
+
+fn point_at_distance(path: &[Point], dist_mm: f64) -> (f64, f64) {
+    if path.is_empty() {
+        return (0.0, 0.0);
+    }
+    if path.len() == 1 || dist_mm <= 0.0 {
+        return (path[0].1, path[0].2);
+    }
+    let mut acc = 0.0;
+    for pair in path.windows(2) {
+        let seg = distance(&pair[0], &pair[1]);
+        if acc + seg >= dist_mm && seg > 1e-6 {
+            let frac = ((dist_mm - acc) / seg).clamp(0.0, 1.0);
+            return (
+                pair[0].1 + (pair[1].1 - pair[0].1) * frac,
+                pair[0].2 + (pair[1].2 - pair[0].2) * frac,
+            );
+        }
+        acc += seg;
+    }
+    let last = path.last().unwrap();
+    (last.1, last.2)
+}
+
+fn paths_space_time_clear(path_a: &[Point], path_b: &[Point], min_sep_mm: f64) -> bool {
+    let len_a = path_length_mm(path_a);
+    let len_b = path_length_mm(path_b);
+    let max_len = len_a.max(len_b);
+    let step = 125.0;
+    let steps = (max_len / step).ceil() as usize + 1;
+    for i in 0..=steps {
+        let d = (i as f64 * step).min(max_len);
+        let (ax, ay) = point_at_distance(path_a, d.min(len_a));
+        let (bx, by) = point_at_distance(path_b, d.min(len_b));
+        if (ax - bx).hypot(ay - by) < min_sep_mm {
+            return false;
+        }
+    }
+    for d in [len_a, len_b] {
+        let (ax, ay) = point_at_distance(path_a, d.min(len_a));
+        let (bx, by) = point_at_distance(path_b, d.min(len_b));
+        if (ax - bx).hypot(ay - by) < min_sep_mm {
+            return false;
+        }
+    }
+    true
+}
+
+fn moving_polyline(graph: &Graph, other: &Value) -> Option<Vec<Point>> {
+    let x = other["x"].as_f64()?;
+    let y = other["y"].as_f64()?;
+    let active_nodes = other["remaining_path"]
+        .as_array()
+        .or_else(|| other["path"].as_array())?;
+    let mut pts: Vec<Point> = Vec::with_capacity(active_nodes.len() + 1);
+    let cur_tag = other["current_node"].as_str().unwrap_or("").to_owned();
+    pts.push((cur_tag, x, y));
+    for node in active_nodes.iter().skip(1).filter_map(Value::as_str) {
+        if let Some(&(nx, ny)) = graph.nodes.get(node) {
+            pts.push((node.to_owned(), nx, ny));
+        }
+    }
+    Some(pts)
+}
+
+fn plan_path_with_avoid(
+    graph: &Graph,
+    start: &str,
+    leg_from: Option<&str>,
+    target: &str,
+    avoid: &BTreeSet<String>,
+) -> Option<(Vec<Point>, Option<usize>)> {
+    if avoid.contains(target) {
+        return None;
+    }
+    if let Some(pickup) = leg_from {
+        if avoid.contains(pickup) {
+            return None;
+        }
+        let leg1 = if start == pickup {
+            let &(x, y) = graph.nodes.get(start)?;
+            vec![(start.to_owned(), x, y)]
+        } else {
+            shortest_avoiding(graph, start, pickup, avoid)?
+        };
+        let leg2 = shortest_avoiding(graph, pickup, target, avoid)?;
+        let pi = leg1.len() - 1;
+        let mut combined = leg1;
+        combined.extend(leg2.into_iter().skip(1));
+        Some((combined, Some(pi)))
+    } else {
+        let p = shortest_avoiding(graph, start, target, avoid)?;
+        Some((p, None))
+    }
+}
 
 fn clearance_radius_mm(graph: &Graph) -> f64 {
     let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -701,7 +821,7 @@ fn expand_clearance(graph: &Graph, blocked: &mut BTreeSet<String>, center_tag: &
     }
 }
 
-fn yield_candidates(version: &Version) -> Vec<String> {
+fn yield_candidates(version: &Version) -> Vec<(u8, String)> {
     let mut ranked: Vec<(u8, String)> = version
         .stations
         .by_tag
@@ -717,7 +837,11 @@ fn yield_candidates(version: &Version) -> Vec<String> {
         })
         .collect();
     ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    ranked.into_iter().map(|(_, tag)| tag).collect()
+    ranked
+}
+
+fn better_yield_candidate(best: &Option<(u8, f64, String)>, prio: u8, len: f64) -> bool {
+    best.as_ref().is_none_or(|(bp, bl, _)| prio < *bp || (prio == *bp && len < *bl))
 }
 
 fn charging_tags_of(version: &Version) -> BTreeSet<String> {
@@ -999,6 +1123,8 @@ fn submit(
     };
     let clearance = clearance_radius_mm(&version.graph);
     let mut blocked = BTreeSet::new();
+    let mut static_blocked = BTreeSet::new();
+    let mut moving_polylines: Vec<Vec<Point>> = Vec::new();
     for (other_id, spawn_tag) in configured_vehicles(version) {
         if other_id == vid {
             continue;
@@ -1007,11 +1133,13 @@ fn submit(
             // Conservative lock: offline vehicle retains its last known position + clearance envelope.
             let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
             expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
+            expand_clearance(&version.graph, &mut static_blocked, &fallback, clearance);
             continue;
         };
         if !synced(&other, version) {
             let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
             expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
+            expand_clearance(&version.graph, &mut static_blocked, &fallback, clearance);
             continue;
         }
         if other["status"] == "MOVING" {
@@ -1024,58 +1152,72 @@ fn submit(
                     expand_clearance(&version.graph, &mut blocked, node, clearance);
                 }
             }
+            if let Some(poly) = moving_polyline(&version.graph, &other) {
+                moving_polylines.push(poly);
+            }
         } else if let Some(occupied) = other["current_node"].as_str() {
             expand_clearance(&version.graph, &mut blocked, occupied, clearance);
+            expand_clearance(&version.graph, &mut static_blocked, occupied, clearance);
         }
     }
-    if blocked.contains(&target) {
-        return error(
-            409,
-            &format!("目的地 Tag {target} 目前被其他模擬車占用或位於其安全干涉區內。"),
-        );
-    }
-    if let Some(ref pickup) = leg_from {
-        if blocked.contains(pickup) {
-            return error(
-                409,
-                &format!("取料站 Tag {pickup} 目前被其他模擬車占用或位於其安全干涉區內。"),
-            );
-        }
-    }
-    let (path, pickup_index) = if let Some(pickup) = leg_from {
-        let leg1 = if start == pickup {
-            let (x, y) = version.graph.nodes[start];
-            vec![(start.to_owned(), x, y)]
-        } else {
-            let Some(p1) = shortest_avoiding(&version.graph, start, &pickup, &blocked) else {
-                return if shortest_avoiding(&version.graph, start, &pickup, &BTreeSet::new()).is_some() {
-                    error(409, "前往取料站的路徑目前被其他模擬車占用，請稍候再派車。")
-                } else {
-                    error(409, "依此版本的道路方向，無法從目前位置前往取料站。")
-                };
-            };
-            p1
-        };
-        let Some(leg2) = shortest_avoiding(&version.graph, &pickup, &target, &blocked) else {
-            return if shortest_avoiding(&version.graph, &pickup, &target, &BTreeSet::new()).is_some() {
-                error(409, "前往放料站的路徑目前被其他模擬車占用，請稍候再派車。")
+    // Fast path: strict static + remaining_path clearance.
+    // Fallback for one-way ring loops: if blocked ONLY by moving vehicle(s) whose final
+    // destination does not conflict, verify full space-time separation (>= 1.2x clearance)
+    // across the entire simultaneous trip so both vehicles glide smoothly without stuttering.
+    let space_time_sep = clearance * 1.2;
+    let planned = plan_path_with_avoid(&version.graph, start, leg_from.as_deref(), &target, &blocked)
+        .or_else(|| {
+            if moving_polylines.is_empty() {
+                return None;
+            }
+            let (cand_path, cand_pi) =
+                plan_path_with_avoid(&version.graph, start, leg_from.as_deref(), &target, &static_blocked)?;
+            if moving_polylines
+                .iter()
+                .all(|mp| paths_space_time_clear(&cand_path, mp, space_time_sep))
+            {
+                Some((cand_path, cand_pi))
             } else {
-                error(409, "依此版本的道路方向，無法從取料站前往放料站。")
-            };
-        };
-        let pi = leg1.len() - 1;
-        let mut combined = leg1;
-        combined.extend(leg2.into_iter().skip(1));
-        (combined, Some(pi))
-    } else {
-        let Some(p) = shortest_avoiding(&version.graph, start, &target, &blocked) else {
+                None
+            }
+        });
+    let (path, pickup_index) = match planned {
+        Some(ok_plan) => ok_plan,
+        None => {
+            if blocked.contains(&target) {
+                return error(
+                    409,
+                    &format!("目的地 Tag {target} 目前被其他模擬車占用或位於其安全干涉區內。"),
+                );
+            }
+            if let Some(ref pickup) = leg_from {
+                if blocked.contains(pickup) {
+                    return error(
+                        409,
+                        &format!("取料站 Tag {pickup} 目前被其他模擬車占用或位於其安全干涉區內。"),
+                    );
+                }
+                if start != pickup
+                    && shortest_avoiding(&version.graph, start, pickup, &blocked).is_none()
+                {
+                    return if shortest_avoiding(&version.graph, start, pickup, &BTreeSet::new()).is_some() {
+                        error(409, "前往取料站的路徑目前被其他模擬車占用，請稍候再派車。")
+                    } else {
+                        error(409, "依此版本的道路方向，無法從目前位置前往取料站。")
+                    };
+                }
+                return if shortest_avoiding(&version.graph, pickup, &target, &BTreeSet::new()).is_some() {
+                    error(409, "前往放料站的路徑目前被其他模擬車占用，請稍候再派車。")
+                } else {
+                    error(409, "依此版本的道路方向，無法從取料站前往放料站。")
+                };
+            }
             return if shortest_avoiding(&version.graph, start, &target, &BTreeSet::new()).is_some() {
                 error(409, "可行路徑目前被其他模擬車占用或保留，請稍候再派車。")
             } else {
                 error(409, "依此版本的道路方向，無法抵達指定 Tag。")
             };
-        };
-        (p, None)
+        }
     };
     let _ = is_transport;
     send_to(
@@ -1254,13 +1396,14 @@ fn queue_unassigned_task(
     from_tag: &str,
     to_tag: &str,
     priority: &str,
+    source_prefix: &str,
 ) -> Response {
     let reason = "所有可用車輛忙碌中，已排入佇列等待空閒車";
     let tid = {
         let mut state = shared.lock().unwrap();
         let t = now();
         let short = req_id.get(..8).unwrap_or(req_id);
-        let tid = format!("MAP-{short}");
+        let tid = format!("{source_prefix}-{short}");
         if !state.tasks.iter().any(|tk| tk.request_id == req_id) {
             state.tasks.push(Task {
                 id: tid.clone(),
@@ -1317,12 +1460,13 @@ fn queue_for_ecs_wait(
     priority: &str,
     reason: &str,
     wcs_step: &str,
+    source_prefix: &str,
 ) -> Response {
     let tid = {
         let mut state = shared.lock().unwrap();
         let t = now();
         let short = req_id.get(..8).unwrap_or(req_id);
-        let tid = format!("MAP-{short}");
+        let tid = format!("{source_prefix}-{short}");
         if !state.tasks.iter().any(|tk| tk.request_id == req_id) {
             state.tasks.push(Task {
                 id: tid.clone(),
@@ -1387,13 +1531,21 @@ fn record_map_task(
     to: &str,
     charge_move: bool,
     phase: &str,
+    source_prefix: &str,
 ) -> String {
     if let Some(existing) = state.tasks.iter().find(|t| t.request_id == request_id) {
         return existing.id.clone();
     }
     let t = now();
     let short = request_id.get(..8).unwrap_or(request_id);
-    let task_id = format!("MAP-{short}");
+    let prefix = if charge_move {
+        "CHG"
+    } else if kind == "YIELD" {
+        "YLD"
+    } else {
+        source_prefix
+    };
+    let task_id = format!("{prefix}-{short}");
     state.tasks.push(Task {
         id: task_id.clone(),
         kind: kind.to_owned(),
@@ -1648,7 +1800,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 "SYSTEM",
                 &format!("{vid} 電量 {bat}% 低於回充門檻，自動前往充電站 Tag {chg_tag}"),
             );
-            record_map_task(&mut state, &vid, &req_id, "MOVE", &from, &chg_tag, true, "自動前往充電站");
+            record_map_task(&mut state, &vid, &req_id, "MOVE", &from, &chg_tag, true, "自動前往充電站", "CHG");
         } else if reply.code == 409 {
             // Occupied charging station (by a charged AGV) or corridor blocker: auto-yield & queue!
             let _ = try_auto_yield_and_queue(
@@ -1659,6 +1811,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 "MOVE",
                 None,
                 &chg_tag,
+                "CHG",
             );
         }
     }
@@ -1701,11 +1854,40 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 continue;
             }
         }
+        let goal = if kind == "TRANSPORT" { from_tag.as_str() } else { to_tag.as_str() };
+        let allow_low_bat = chg_tags_q.contains(&to_tag);
         let vid = if let Some(v) = vid_opt {
-            v
+            let usable = vehicle_state_for(&v).ok().is_some_and(|cur| {
+                synced(&cur, version)
+                    && cur["status"] != "FAULTED"
+                    && (allow_low_bat
+                        || cur["battery_percent"].as_f64().unwrap_or(DEFAULT_MAP_BATTERY)
+                            >= forced_below_q as f64)
+                    && (kind != "TRANSPORT" || cur["loaded"] != true)
+            });
+            if usable {
+                v
+            } else {
+                match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT") {
+                    Ok(reassigned) => {
+                        let mut state = shared.lock().unwrap();
+                        if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
+                            task.assigned_vehicle = Some(reassigned.clone());
+                            task.updated_at = now();
+                            log_event(
+                                &mut state,
+                                &tid,
+                                &format!("原綁定車輛 {v} 不可用，自動改派給 {reassigned}"),
+                            );
+                            save(&mut state);
+                        }
+                        reassigned
+                    }
+                    Err(_) => continue,
+                }
+            }
         } else {
-            let goal = if kind == "TRANSPORT" { from_tag.as_str() } else { to_tag.as_str() };
-            match select_best_vehicle(version, goal, forced_below_q, chg_tags_q.contains(&to_tag), kind == "TRANSPORT") {
+            match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT") {
                 Ok(chosen) => chosen,
                 Err(_) => continue,
             }
@@ -1872,20 +2054,50 @@ fn yield_blockers_for_corridor(
     if blockers.is_empty() { return None; }
     let candidates = yield_candidates(version);
     if candidates.is_empty() { return None; }
+    let mut endpoint_forbidden = BTreeSet::new();
+    expand_clearance(&version.graph, &mut endpoint_forbidden, to_tag, clearance);
+    if let Some(pickup) = from_opt {
+        expand_clearance(&version.graph, &mut endpoint_forbidden, pickup, clearance);
+    }
     let mut reserved_targets: BTreeSet<String> = occupied_all.clone();
     let mut yielded = Vec::new();
     for (blocker_id, blocker_tag) in blockers {
-        let mut best_yield: Option<(f64, String)> = None;
-        for cand in &candidates {
-            if corridor.contains(cand) || reserved_targets.contains(cand) { continue; }
-            if let Some(p) = shortest_avoiding(&version.graph, &blocker_tag, cand, &BTreeSet::new()) {
-                let len = path_length_mm(&p);
-                if best_yield.as_ref().is_none_or(|(b, _)| len < *b) {
-                    best_yield = Some((len, cand.clone()));
+        let mut blocker_avoid = BTreeSet::new();
+        for (other_id, _) in configured_vehicles(version) {
+            if other_id == blocker_id || other_id == vid { continue; }
+            if let Ok(other) = vehicle_state_for(other_id) {
+                if synced(&other, version) && other["status"] != "MOVING" {
+                    if let Some(occ) = other["current_node"].as_str() {
+                        expand_clearance(&version.graph, &mut blocker_avoid, occ, clearance);
+                    }
                 }
             }
         }
-        let Some((_, y_tag)) = best_yield else { continue; };
+        let mut best_yield: Option<(u8, f64, String)> = None;
+        for (prio, cand) in &candidates {
+            if corridor.contains(cand) || reserved_targets.contains(cand) || blocker_avoid.contains(cand) { continue; }
+            if let Some(p) = shortest_avoiding(&version.graph, &blocker_tag, cand, &blocker_avoid) {
+                let len = path_length_mm(&p);
+                if better_yield_candidate(&best_yield, *prio, len) {
+                    best_yield = Some((*prio, len, cand.clone()));
+                }
+            }
+        }
+        if best_yield.is_none() {
+            let min_sep = clearance * 1.2;
+            for (prio, cand) in &candidates {
+                if endpoint_forbidden.contains(cand) || reserved_targets.contains(cand) || blocker_avoid.contains(cand) { continue; }
+                if let Some(p) = shortest_avoiding(&version.graph, &blocker_tag, cand, &blocker_avoid) {
+                    if paths_space_time_clear(&ideal_path, &p, min_sep) {
+                        let len = path_length_mm(&p);
+                        if better_yield_candidate(&best_yield, *prio, len) {
+                            best_yield = Some((*prio, len, cand.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        let Some((_, _, y_tag)) = best_yield else { continue; };
         reserved_targets.insert(y_tag.clone());
         let y_req = uuid::Uuid::new_v4().to_string();
         let y_reply = submit(
@@ -1904,7 +2116,7 @@ fn yield_blockers_for_corridor(
         );
         if y_reply.code == 200 {
             let mut state = shared.lock().unwrap();
-            let y_tid = record_map_task(&mut state, &blocker_id, &y_req, "YIELD", &blocker_tag, &y_tag, false, &format!("自動讓位至 Tag {y_tag}"));
+            let y_tid = record_map_task(&mut state, &blocker_id, &y_req, "YIELD", &blocker_tag, &y_tag, false, &format!("自動讓位至 Tag {y_tag}"), "YLD");
             if let Some(yt) = state.tasks.iter_mut().find(|t| t.id == y_tid) {
                 yt.parent_task = Some(parent_tid.to_owned());
             }
@@ -1923,6 +2135,7 @@ fn try_auto_yield_and_queue(
     kind: &str,
     from_opt: Option<&str>,
     to_tag: &str,
+    source_prefix: &str,
 ) -> Option<Response> {
     let cur = vehicle_state_for(vid).ok()?;
     if !synced(&cur, version) || cur["status"] == "MOVING" || cur["status"] == "FAULTED" {
@@ -1981,22 +2194,57 @@ fn try_auto_yield_and_queue(
             ),
         ));
     }
+    let mut endpoint_forbidden = BTreeSet::new();
+    expand_clearance(&version.graph, &mut endpoint_forbidden, to_tag, clearance);
+    if let Some(pickup) = from_opt {
+        expand_clearance(&version.graph, &mut endpoint_forbidden, pickup, clearance);
+    }
     let mut yield_plans: Vec<(String, String, String)> = Vec::new();
     let mut reserved_yields = occupied_all.clone();
     for (blocker_id, blocker_tag) in &blockers {
-        let mut best_yield: Option<(f64, String)> = None;
-        for cand in &candidates {
-            if corridor.contains(cand) || reserved_yields.contains(cand) {
-                continue;
-            }
-            if let Some(p) = shortest_avoiding(&version.graph, blocker_tag, cand, &BTreeSet::new()) {
-                let len = path_length_mm(&p);
-                if best_yield.as_ref().is_none_or(|(b, _)| len < *b) {
-                    best_yield = Some((len, cand.clone()));
+        let mut blocker_avoid = BTreeSet::new();
+        for (other_id, _) in configured_vehicles(version) {
+            if other_id == blocker_id || other_id == vid { continue; }
+            if let Ok(other) = vehicle_state_for(other_id) {
+                if synced(&other, version) && other["status"] != "MOVING" {
+                    if let Some(occ) = other["current_node"].as_str() {
+                        expand_clearance(&version.graph, &mut blocker_avoid, occ, clearance);
+                    }
                 }
             }
         }
-        let Some((_, y_tag)) = best_yield else {
+        // Tier 1 (Safest): off-corridor branch yield/standby/idle point, respecting Yield > Standby > Idle.
+        let mut best_yield: Option<(u8, f64, String)> = None;
+        for (prio, cand) in &candidates {
+            if corridor.contains(cand) || reserved_yields.contains(cand) || blocker_avoid.contains(cand) {
+                continue;
+            }
+            if let Some(p) = shortest_avoiding(&version.graph, blocker_tag, cand, &blocker_avoid) {
+                let len = path_length_mm(&p);
+                if better_yield_candidate(&best_yield, *prio, len) {
+                    best_yield = Some((*prio, len, cand.clone()));
+                }
+            }
+        }
+        // Tier 2 (Fallback for one-way ring loops): forward ring yield to a standby point
+        // outside the requester's pickup/drop endpoints, verified by full space-time separation.
+        if best_yield.is_none() {
+            let min_sep = clearance * 1.2;
+            for (prio, cand) in &candidates {
+                if endpoint_forbidden.contains(cand) || reserved_yields.contains(cand) || blocker_avoid.contains(cand) {
+                    continue;
+                }
+                if let Some(p) = shortest_avoiding(&version.graph, blocker_tag, cand, &blocker_avoid) {
+                    if paths_space_time_clear(&ideal_path, &p, min_sep) {
+                        let len = path_length_mm(&p);
+                        if better_yield_candidate(&best_yield, *prio, len) {
+                            best_yield = Some((*prio, len, cand.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        let Some((_, _, y_tag)) = best_yield else {
             return Some(error(
                 409,
                 &format!("路徑被 {blocker_id}（Tag {blocker_tag}）阻擋，且目前沒有可達的空閒避讓點。"),
@@ -2016,7 +2264,7 @@ fn try_auto_yield_and_queue(
         let mut state = shared.lock().unwrap();
         let t = now();
         let short = req_id.get(..8).unwrap_or(req_id);
-        let tid = format!("MAP-{short}");
+        let tid = format!("{source_prefix}-{short}");
         state.tasks.push(Task {
             id: tid.clone(),
             kind: kind.to_owned(),
@@ -2096,6 +2344,7 @@ fn try_auto_yield_and_queue(
                 &y_tag,
                 false,
                 &format!("自動讓位前往 Tag {y_tag}"),
+                "YLD",
             );
             if let Some(tk) = state.tasks.iter_mut().find(|t| t.id == y_tid) {
                 tk.parent_task = Some(parent_tid.clone());
@@ -2623,7 +2872,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
             Ok(chosen) => chosen,
             Err(reason) if reason.contains("目前沒有空閒的模擬車輛") => {
                 let f_tag = from_opt.as_deref().unwrap_or(tgt.as_str());
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, tgt, &req_priority);
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, tgt, &req_priority, "RCS");
             }
             Err(reason) => return error(409, &reason),
         }
@@ -2655,6 +2904,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 &req_priority,
                 &reason,
                 wcs_step,
+                "RCS",
             );
         }
     }
@@ -2669,6 +2919,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 kind,
                 from_opt.as_deref(),
                 to_tag,
+                "RCS",
             ) {
                 if req_priority == "URGENT" {
                     let mut s = shared.lock().unwrap();
@@ -2684,7 +2935,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 let err_msg = err_body["error"].as_str().unwrap_or("");
                 if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
                     let f_tag = from_opt.as_deref().unwrap_or(to_tag.as_str());
-                    return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, to_tag, &req_priority);
+                    return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, to_tag, &req_priority, "RCS");
                 }
             }
         }
@@ -2771,7 +3022,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 .to_owned();
             let chg = charging_tags_of(&version_clone).contains(&to_tag) && kind == "MOVE";
             let mut state = shared.lock().unwrap();
-            let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_tag, &to_tag, chg, &phase);
+            let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_tag, &to_tag, chg, &phase, "RCS");
             if req_priority == "URGENT" {
                 if let Some(t) = state.tasks.iter_mut().find(|tk| tk.id == tid) {
                     t.priority = "URGENT".into();
@@ -2882,7 +3133,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                     "NORMAL"
                 };
                 let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio);
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT");
             }
             Err(reason) => return error(409, &reason),
         }
@@ -2935,6 +3186,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                 prio,
                 &reason,
                 wcs_step,
+                "EXT",
             );
         }
     }
@@ -2967,6 +3219,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             kind,
             if is_transport { Some(from_owned.as_str()) } else { None },
             &to_owned,
+            "EXT",
         ) {
             if prio == "URGENT" {
                 let mut s = shared.lock().unwrap();
@@ -2981,7 +3234,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
             let err_msg = err_body["error"].as_str().unwrap_or("");
             if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio);
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT");
             }
         }
     }
@@ -2994,7 +3247,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
         let chg = charging_tags_of(&version_clone).contains(&to_owned) && !is_transport;
         let mut state = shared.lock().unwrap();
-        let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_owned, &to_owned, chg, &phase);
+        let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_owned, &to_owned, chg, &phase, "EXT");
         drop(state);
         if is_transport {
             let fc = station_code_of(&version_clone, &from_owned);
@@ -3280,5 +3533,42 @@ mod tests {
         let after = run.sample();
         assert_eq!(after["status"], "ARRIVED");
         assert_eq!(after["x"], 2000.0);
+    }
+
+    #[test]
+    fn space_time_clear_allows_ring_loop_and_rejects_head_on() {
+        // Two cars on opposite sides of a 10m x 6m clockwise ring loop:
+        // Car A: (0,0) -> (0,6000) -> (10000,6000) -> (10000,0)
+        // Car B: (10000,0) -> (0,0) -> (0,6000) -> (5000,6000)
+        let path_a: Vec<Point> = vec![
+            ("A0".into(), 0.0, 0.0),
+            ("A1".into(), 0.0, 6000.0),
+            ("A2".into(), 10000.0, 6000.0),
+            ("A3".into(), 10000.0, 0.0),
+        ];
+        let path_b: Vec<Point> = vec![
+            ("B0".into(), 10000.0, 0.0),
+            ("B1".into(), 0.0, 0.0),
+            ("B2".into(), 0.0, 6000.0),
+            ("B3".into(), 5000.0, 6000.0),
+        ];
+        assert!(paths_space_time_clear(&path_a, &path_b, 1500.0));
+
+        // Head-on collision on the same corridor must be rejected!
+        let head_a: Vec<Point> = vec![("H0".into(), 0.0, 0.0), ("H1".into(), 5000.0, 0.0)];
+        let head_b: Vec<Point> = vec![("H1".into(), 5000.0, 0.0), ("H0".into(), 0.0, 0.0)];
+        assert!(!paths_space_time_clear(&head_a, &head_b, 1500.0));
+    }
+
+    #[test]
+    fn yield_priority_beats_shorter_idle_distance() {
+        // Yield (prio 0, 4000mm) must strictly beat Idle (prio 2, 1000mm) and Standby (prio 1, 2000mm).
+        let mut best: Option<(u8, f64, String)> = None;
+        for (prio, len, tag) in [(2u8, 1000.0, "IDLE1"), (1u8, 2000.0, "STBY1"), (0u8, 4000.0, "YLD1"), (0u8, 3000.0, "YLD2")] {
+            if better_yield_candidate(&best, prio, len) {
+                best = Some((prio, len, tag.into()));
+            }
+        }
+        assert_eq!(best.unwrap().2, "YLD2");
     }
 }

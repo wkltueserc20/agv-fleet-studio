@@ -5,6 +5,14 @@ let lastSyncedMapKey='';
 function syncStationNamesFromEquipment(){
   const eq=equipment();
   if(!eq)return;
+  const mapName=eq.active_map_name||'預設模擬地圖';
+  const devCount=(eq.devices||[]).length;
+  const scopeEl=el('page-scope');
+  if(scopeEl){
+    scopeEl.textContent=service==='wcs'
+      ? `目前地圖：${mapName} · 整張搬運作業與 RCS／ECS 同步追蹤`
+      : `目前地圖：${mapName} · ${devCount} 個取放料站 · 信號與交接目前為模擬`;
+  }
   const mapKey=String(eq.active_map_id??0)+':'+JSON.stringify(eq.station_labels||{});
   if(mapKey===lastSyncedMapKey)return;
   lastSyncedMapKey=mapKey;
@@ -59,7 +67,7 @@ el('intro').textContent=service==='wcs'?'追蹤整張搬運作業，協調車輛
 el('devices-title').textContent=service==='wcs'?'ECS 設備狀態':'模擬設備信號';
 el('devices-intro').textContent=service==='wcs'?'此頁唯讀；設備信號統一由 ECS 頁面操作。':'點選信號切換狀態。故障以紅色標示，正常與允許狀態以綠色標示。';
 el('devices-tab').textContent=service==='wcs'?'設備狀態':'設備信號';
-el('page-scope').textContent=service==='wcs'?'整張作業使用同一台車，直到交接完成才解除保留。':'八個機台／倉儲交接站 · 信號與取放料目前為模擬';
+el('page-scope').textContent=service==='wcs'?'整張搬運作業與 RCS／ECS 同步追蹤':'讀取啟用地圖機台清單中 · 信號與交接目前為模擬';
 document.title=el('title').textContent+'｜AGV 調度工作台';
 setPanel(location.hash.slice(1)||activePanel);
 
