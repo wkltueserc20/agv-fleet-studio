@@ -807,6 +807,100 @@ html[data-astryx-theme="neutral"] {
   color: var(--muted);
   font-size: 12px;
 }
+[data-astryx-theme] .wf-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+[data-astryx-theme] .wf-filter-bar input[type="date"],
+[data-astryx-theme] .wf-filter-bar input[type="search"],
+[data-astryx-theme] .wf-filter-bar select {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 12px;
+  margin: 0;
+}
+[data-astryx-theme] .wf-filter-bar input[type="search"] {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+[data-astryx-theme] .wf-filter-bar .button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+[data-astryx-theme] .history-search-bar {
+  padding: 0 16px 10px;
+  margin: 0;
+}
+[data-astryx-theme] .tracking-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.92fr) minmax(0, 1.38fr);
+  gap: 14px;
+  align-items: start;
+}
+[data-astryx-theme] .tracking-list-col {
+  position: sticky;
+  top: 66px;
+}
+[data-astryx-theme] .tracking-list-col .current-job-list {
+  max-height: 72vh;
+}
+[data-astryx-theme] .tracking-detail-col > .panel {
+  margin-bottom: 14px;
+}
+[data-astryx-theme] .flow-events-box {
+  margin: 12px 16px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+[data-astryx-theme] .flow-events-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+[data-astryx-theme] .flow-events-head strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+[data-astryx-theme] .flow-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+[data-astryx-theme] .flow-event-item {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt, #fafcf9);
+  font-size: 12px;
+}
+[data-astryx-theme] .flow-event-item b {
+  display: block;
+  font-weight: 500;
+  color: var(--ink);
+}
+[data-astryx-theme] .flow-event-item small {
+  color: var(--muted);
+  font-size: 11px;
+}
+@media (max-width: 1020px) {
+  [data-astryx-theme] .tracking-grid {
+    grid-template-columns: 1fr;
+  }
+  [data-astryx-theme] .tracking-list-col {
+    position: static;
+  }
+  [data-astryx-theme] .tracking-list-col .current-job-list {
+    max-height: 360px;
+  }
+}
 [data-astryx-theme] .job-card-sub {
   font-size: 12px;
   color: var(--muted);

@@ -475,7 +475,25 @@ def main():
         assert vehicle_by_id('CT-SIM-02')['status'] == 'FAULTED', 'CT-SIM-02 should be FAULTED'
         sim_post(ver, rev, 'recover', {'vehicle_id': 'CT-SIM-02'})
         assert is_idle(vehicle_by_id('CT-SIM-02')), 'CT-SIM-02 should recover to idle'
-        print('PASS 7/7: UNLOCK_DEADLOCK + vehicle FAULT / RECOVER verified', flush=True)
+        print('PASS 7/8: UNLOCK_DEADLOCK + vehicle FAULT / RECOVER verified', flush=True)
+
+        # ── 8. Data-flow cross-check: RCS <-> WCS <-> ECS <-> Daily JSONL Logs ──
+        _, rcs_log = call(8211, '/api/logs?service=rcs')
+        today = rcs_log['date']
+        _, central_log = call(8210, f'/api/logs?service=rcs&date={today}')
+        assert rcs_log['total'] > 0 and rcs_log['total'] == central_log['total'], (rcs_log['total'], central_log['total'])
+        _, filtered_log = call(8211, f'/api/logs?service=rcs&date={today}&q={tid}')
+        assert filtered_log['total'] >= 1, f'Expected task {tid} in daily RCS log'
+        _, ecs_log = call(8211, f'/api/logs?service=ecs&date={today}')
+        assert ecs_log['total'] >= 2, f'Expected ECS signal changes in daily ECS log, got {ecs_log}'
+        # Path-traversal guard must reject invalid date strings with HTTP 400.
+        call(8211, '/api/logs?service=rcs&date=../../etc/passwd', expected=400)
+        # Cross-check: completed transport tid exists consistently across RCS, WCS, ECS interactions, and JSONL logs.
+        assert any(j['id'] == tid and j['status'] == 'COMPLETED' for j in wcs_jobs()), 'WCS missing completed tid'
+        ecs_ops = call(8216, '/api/equipment')[1]['interactions']
+        assert any(op['job_id'] == tid and op['action'] == 'PICK' for op in ecs_ops), 'ECS missing PICK for tid'
+        assert any(op['job_id'] == tid and op['action'] == 'DROP' for op in ecs_ops), 'ECS missing DROP for tid'
+        print(f'PASS 8/8: Cross-service data flow verified (RCS/WCS/ECS/central-proxy/JSONL logs for {today})', flush=True)
         print('ALL MAP-SIM E2E CHECKS PASSED!', flush=True)
     finally:
         for proc in processes.values():

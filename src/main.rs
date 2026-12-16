@@ -260,14 +260,174 @@ fn db_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("data"))
         .join("rcs.json")
 }
+fn taipei_date_str(ms: u64) -> String {
+    let secs = (ms / 1000).saturating_add(8 * 3600);
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn valid_log_date(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn url_decode_param(raw: &str) -> String {
+    let mut out = Vec::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(url_decode_param(v));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn append_daily_log(service: &str, entry: &Value) {
+    if !matches!(service, "rcs" | "ecs") {
+        return;
+    }
+    let ts = entry["at"].as_u64().unwrap_or_else(now);
+    let date = taipei_date_str(ts);
+    let dir = db_path().parent().unwrap().join("logs");
+    let _ = fs::create_dir_all(&dir);
+    let file_path = dir.join(format!("{service}-{date}.jsonl"));
+    if let Ok(mut line) = serde_json::to_string(entry) {
+        line.push('\n');
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(file_path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn query_daily_logs(r: &Request) -> Response {
+    let service = query_param(&r.query, "service").unwrap_or_else(|| "rcs".into());
+    if !matches!(service.as_str(), "rcs" | "ecs") {
+        return error(400, "service 僅支援 rcs 或 ecs");
+    }
+    let date = query_param(&r.query, "date")
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| taipei_date_str(now()));
+    if !valid_log_date(&date) {
+        return error(400, "日期格式須為 YYYY-MM-DD");
+    }
+    let q = query_param(&r.query, "q")
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let limit = query_param(&r.query, "limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(300)
+        .clamp(1, 1000);
+    let dir = db_path().parent().unwrap().join("logs");
+    let prefix = format!("{service}-");
+    let mut available_dates: Vec<String> = fs::read_dir(&dir)
+        .ok()
+        .into_iter()
+        .flat_map(|rd| rd.filter_map(|e| e.ok()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_suffix(".jsonl"))
+                .filter(|d| valid_log_date(d))
+                .map(str::to_owned)
+        })
+        .collect();
+    available_dates.sort();
+    available_dates.reverse();
+    let file_path = dir.join(format!("{service}-{date}.jsonl"));
+    let mut entries: Vec<Value> = Vec::new();
+    if let Ok(text) = fs::read_to_string(&file_path) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                if !q.is_empty() {
+                    let hay = format!(
+                        "{} {} {} {}",
+                        val["task_id"].as_str().unwrap_or(""),
+                        val["vehicle_id"].as_str().unwrap_or(""),
+                        val["station"].as_str().unwrap_or(""),
+                        val["message"].as_str().unwrap_or("")
+                    )
+                    .to_lowercase();
+                    if !hay.contains(&q) {
+                        continue;
+                    }
+                }
+                entries.push(val);
+            }
+        }
+    }
+    entries.reverse();
+    let total = entries.len();
+    entries.truncate(limit);
+    ok(json!({
+        "service": service,
+        "date": date,
+        "total": total,
+        "available_dates": available_dates,
+        "entries": entries,
+    }))
+}
+
 fn log_event(s: &mut RcsState, id: &str, msg: &str) {
+    let ts = now();
     let vehicle_id = s
         .tasks
         .iter()
         .find(|t| t.id == id)
         .and_then(|t| t.assigned_vehicle.clone());
+    append_daily_log(
+        "rcs",
+        &json!({
+            "at": ts,
+            "task_id": id,
+            "vehicle_id": vehicle_id,
+            "message": msg,
+        }),
+    );
     s.events.push_front(Event {
-        at: now(),
+        at: ts,
         task_id: id.into(),
         message: msg.into(),
         vehicle_id,
@@ -1057,6 +1217,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             }
             ok(json!({"vehicles":fleet}))
         }
+        ("GET", "/api/logs") => query_daily_logs(r),
         ("POST", "/api/maps/move") => map_versions::map_sim::external_move(s, r),
         ("GET" | "POST", "/api/maps/simulation") => map_versions::map_sim::rcs(s, r),
         (_, "/api/maps/operating" | "/api/maps/active-stations" | "/api/maps/versions" | "/api/maps/versions/rename" | "/api/maps/versions/delete" | "/api/maps/version" | "/api/maps/activate" | "/api/maps/stations" | "/api/maps/sim-spawns") => map_versions::handle(s, r),
@@ -1481,6 +1642,17 @@ fn operating_custom_map() -> Option<u64> {
 }
 
 fn integration_handler(r: &Request) -> Response {
+    if r.method == "GET" && r.path == "/api/logs" {
+        let target = if r.query.is_empty() {
+            "/api/logs".to_owned()
+        } else {
+            format!("/api/logs?{}", r.query)
+        };
+        return match http(RCS, "GET", &target, Value::Null) {
+            Ok(v) => ok(v),
+            Err(e) => error(502, &e),
+        };
+    }
     if r.method == "GET" && matches!(r.path.as_str(), "/api/map" | "/api/maps/operating" | "/api/maps/active-stations"
         | "/api/maps/simulation" | "/api/maps/sample-preview" | "/api/maps/ebd-preview")
         || r.method == "POST" && r.path == "/api/maps/move"

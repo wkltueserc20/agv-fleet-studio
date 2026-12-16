@@ -662,12 +662,24 @@ fn equipment_handler(r: &Request) -> Response {
         #[derive(Deserialize)]struct Signals{id:String,material_ready:bool,can_receive:bool,fault:bool,auto_complete:bool}
         let v:Signals=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if v.id.trim().is_empty() || v.id.len() > 64 { return error(400, "無效設備代號"); }
+        let station_id = v.id.clone();
+        let mat = v.material_ready;
+        let recv = v.can_receive;
+        let flt = v.fault;
         if let Some(d)=s.devices.iter_mut().find(|d|d.id==v.id) {
             *d=Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete};
         } else {
             s.devices.push(Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete});
         }
         save_equipment(&mut s);
+        append_daily_log("ecs", &json!({
+            "at": now(),
+            "station": station_id,
+            "material_ready": mat,
+            "can_receive": recv,
+            "fault": flt,
+            "message": format!("ECS 機台 {station_id} 信號更新：有料={mat}、可收料={recv}、故障={flt}")
+        }));
         return if s.storage_error.is_none(){ok(json!({"ok":true,"simulation":true}))}else{error(503,"信號保存失敗")};
     }
     if r.method=="POST" && r.path=="/api/equipment/sim/batch-material" {
@@ -676,7 +688,14 @@ fn equipment_handler(r: &Request) -> Response {
         for d in &mut s.devices {
             d.material_ready = v.material_ready;
         }
+        let dev_count = s.devices.len();
         save_equipment(&mut s);
+        append_daily_log("ecs", &json!({
+            "at": now(),
+            "station": "ALL",
+            "material_ready": v.material_ready,
+            "message": format!("ECS 批次設定全部 {dev_count} 台機台為{}", if v.material_ready { "有料" } else { "無料" })
+        }));
         return if s.storage_error.is_none(){ok(json!({"ok":true,"material_ready":v.material_ready}))}else{error(503,"批次信號保存失敗")};
     }
     if r.method=="POST" && matches!(r.path.as_str(), "/api/map-handshake" | "/api/ebd-handshake") {

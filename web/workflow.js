@@ -14,13 +14,37 @@ function syncWorkflowForTask(taskId,jobId,taskObj){
   nonWcsTaskNotice='目前點選的 RCS 任務（'+taskId+'）為「'+kLabel+'」，不經過 WCS 搬運流程；以下維持顯示原選取的搬運作業。';
   if(workflowSnapshot)renderWorkflow(workflowSnapshot);
 }
+function wfMatchesFilter(j){
+  const dateVal=$('workflow-date')?.value||'';
+  if(dateVal&&labTime(j.created_at).slice(0,10)!==dateVal)return false;
+  const st=$('workflow-filter-status')?.value||'all';
+  if(st==='active'&&['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(j.status))return false;
+  if(st==='completed'&&j.status!=='COMPLETED')return false;
+  if(st==='problem'&&!['CANCELED','FAILED','INTERRUPTED'].includes(j.status))return false;
+  const q=($('workflow-search')?.value||'').trim().toLowerCase();
+  if(q){
+    const hay=[j.id,j.from,j.to,j.vehicle_id,j.status,j.wait_reason].join(' ').toLowerCase();
+    if(!hay.includes(q))return false;
+  }
+  return true;
+}
 function renderWorkflow(v){
   const attention=$('workflow-attention');if(attention){const a=v.attention;attention.hidden=!a?.summary?.total;attention.textContent=a?'待人工處理／核對中 '+a.summary.total+' 張（紅 '+a.summary.critical+' ／ 黃 '+a.summary.warning+'）→ 到 WCS 處理清單':'';}
-  workflowSnapshot=v;const list=v.jobs||[];const select=$('workflow-job');
+  workflowSnapshot=v;const allList=v.jobs||[];const list=allList.filter(wfMatchesFilter);const select=$('workflow-job');
+  const countEl=$('workflow-match-count');if(countEl)countEl.textContent='符合 '+list.length+' / '+allList.length+' 筆';
   const previous=selectedWorkflow||select.value;
-  if(select.dataset.ids!==list.map(j=>j.id).join('|')){select.replaceChildren();[...list].reverse().forEach(j=>{const o=document.createElement('option');o.value=j.id;o.textContent=j.from+' → '+j.to+' · '+j.id;select.append(o);});select.dataset.ids=list.map(j=>j.id).join('|');}
+  const key=list.map(j=>j.id).join('|');
+  if(select.dataset.ids!==key){
+    select.replaceChildren();
+    if(!list.length){const o=document.createElement('option');o.value='';o.textContent=allList.length?'無符合篩選條件的作業':'尚無作業';select.append(o);}
+    [...list].reverse().forEach(j=>{const o=document.createElement('option');o.value=j.id;const stamp=j.created_at?labTime(j.created_at).slice(5,16)+' · ':'';o.textContent=stamp+j.from+' → '+j.to+' · '+j.id;select.append(o);});
+    select.dataset.ids=key;
+  }
   selectedWorkflow=list.some(j=>j.id===previous)?previous:list[list.length-1]?.id||null;select.value=selectedWorkflow||'';
-  $('workflow-status').textContent=v.storage_error?'WCS 儲存異常：'+v.storage_error:v.equipment_error?'ECS 未連線：'+v.equipment_error:v.equipment?.storage_error?'ECS 儲存異常：'+v.equipment.storage_error:'WCS 已連線 · ECS '+(v.equipment?'已連線':'未連線')+' · '+list.length+' 張作業';
+  const wcsLight=$('wcs-light'),ecsLight=$('ecs-light');
+  if(wcsLight){wcsLight.hidden=role==='agv';wcsLight.className=v.storage_error?'offline':'online';wcsLight.textContent=v.storage_error?'WCS 儲存異常':'WCS 已連線';}
+  if(ecsLight){ecsLight.hidden=role==='agv';const ecsOk=Boolean(v.equipment)&&!v.equipment_error&&!v.equipment?.storage_error;ecsLight.className=ecsOk?'online':'offline';ecsLight.textContent=ecsOk?'ECS 已連線':'ECS 未連線';}
+  $('workflow-status').textContent=v.storage_error?'WCS 儲存異常：'+v.storage_error:v.equipment_error?'ECS 未連線：'+v.equipment_error:v.equipment?.storage_error?'ECS 儲存異常：'+v.equipment.storage_error:'WCS 已連線 · ECS '+(v.equipment?'已連線':'未連線')+' · '+allList.length+' 張作業';
   const detail=$('workflow-detail');const historyOpen=detail.querySelector('details')?.open;detail.replaceChildren();
   if(nonWcsTaskNotice){const note=document.createElement('p');note.className='sub workflow-non-wcs-note';note.textContent=nonWcsTaskNotice;detail.append(note);}
   const j=list.find(j=>j.id===selectedWorkflow);if(!j){const empty=document.createElement('p');empty.className='sub';empty.textContent='選擇「整張搬運作業」下單後，在此追蹤設備等待與車輛任務。';detail.append(empty);return;}
@@ -41,6 +65,20 @@ function renderWorkflow(v){
   const tasks=document.createElement('small');tasks.textContent='RCS 子任務：'+(j.task_ids.join('、')||'尚未建立；車已在站點時可省略原地移動');detail.append(tasks);
   const history=document.createElement('details');history.open=!!historyOpen;const summary=document.createElement('summary');summary.textContent='流程時間點（台北時間）';history.append(summary);j.events.forEach(e=>{const p=document.createElement('small');p.textContent=labTime(e.at)+' · '+e.message;history.append(p);});detail.append(history);
 }
-async function refreshWorkflow(){if(role==='agv')return;try{const v=await api('/api/workflow');renderWorkflow(v);document.dispatchEvent(new CustomEvent('workflow-snapshot',{detail:v}));}catch(e){$('workflow-status').textContent='WCS 服務未連線：'+e.message;}}
+async function refreshWorkflow(){
+  if(role==='agv'){if($('wcs-light'))$('wcs-light').hidden=true;if($('ecs-light'))$('ecs-light').hidden=true;return;}
+  try{const v=await api('/api/workflow');renderWorkflow(v);document.dispatchEvent(new CustomEvent('workflow-snapshot',{detail:v}));}
+  catch(e){
+    $('workflow-status').textContent='WCS 服務未連線：'+e.message;
+    if($('wcs-light')){$('wcs-light').className='offline';$('wcs-light').textContent='WCS 離線';}
+    if($('ecs-light')){$('ecs-light').className='offline';$('ecs-light').textContent='ECS 未知';}
+  }
+}
 $('workflow-job').onchange=()=>{nonWcsTaskNotice='';selectedWorkflow=$('workflow-job').value;if(workflowSnapshot)renderWorkflow(workflowSnapshot);};
+const rerenderWf=()=>{if(workflowSnapshot)renderWorkflow(workflowSnapshot);};
+if($('workflow-date'))$('workflow-date').onchange=rerenderWf;
+if($('workflow-search'))$('workflow-search').oninput=rerenderWf;
+if($('workflow-filter-status'))$('workflow-filter-status').onchange=rerenderWf;
+if($('workflow-date-today'))$('workflow-date-today').onclick=()=>{if($('workflow-date'))$('workflow-date').value=labTime(Date.now()).slice(0,10);rerenderWf();};
+if($('workflow-date-clear'))$('workflow-date-clear').onclick=()=>{if($('workflow-date'))$('workflow-date').value='';if($('workflow-search'))$('workflow-search').value='';if($('workflow-filter-status'))$('workflow-filter-status').value='all';rerenderWf();};
 async function pollWorkflow(){await refreshWorkflow();if(role!=='agv')setTimeout(pollWorkflow,1000);}pollWorkflow();

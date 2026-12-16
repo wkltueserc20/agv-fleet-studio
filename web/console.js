@@ -78,8 +78,30 @@ function renderConsole(s){
     if(subtask)note+=' 所屬作業：'+t.job_id;
   }
   $('flow-note').textContent=note;$('flow-note').className='flow-note'+(t?.wait_reason||['CANCELED','FAILED','INTERRUPTED'].includes(t?.status)?' warning':'');
+  const flowEventsEl=$('flow-events'),flowEventsCount=$('flow-events-count');
+  if(flowEventsEl){
+    flowEventsEl.replaceChildren();
+    const allEv=s.rcs?.events||[];
+    const relatedIds=new Set();
+    if(t){
+      relatedIds.add(t.id);
+      if(t.parent_task)relatedIds.add(t.parent_task);
+      tasks.filter(x=>x.parent_task===t.id).forEach(x=>relatedIds.add(x.id));
+    }
+    const matched=t?allEv.filter(e=>relatedIds.has(e.task_id)||(e.message&&e.message.includes(t.id))).slice(0,15):[];
+    if(flowEventsCount)flowEventsCount.textContent=t?`相關 ${matched.length} 筆`:'';
+    matched.forEach(e=>{
+      const row=document.createElement('div');row.className='flow-event-item';
+      const b=document.createElement('b');b.textContent=e.message||'';
+      const sm=document.createElement('small');sm.textContent=labTime(e.at)+' · '+e.task_id+(e.vehicle_id?' · '+e.vehicle_id:'');
+      row.append(b,sm);flowEventsEl.append(row);
+    });
+    if(!matched.length){
+      const p=document.createElement('p');p.className='sub';p.textContent=t?'目前即時緩衝中尚無此任務的事件紀錄，可至「歷史與日誌」查該日完整日誌。':'點選左側任務後顯示本單相關事件。';flowEventsEl.append(p);
+    }
+  }
   $('current-jobs').replaceChildren();
-  const recent=[...ordered].sort((a,b)=>(b.created_at||0)-(a.created_at||0)).slice(0,10);
+  const recent=[...ordered].sort((a,b)=>(b.created_at||0)-(a.created_at||0)).slice(0,15);
   recent.forEach(task=>{
     const isActive=!['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(task.status);
     const b=document.createElement('button');

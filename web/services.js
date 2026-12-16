@@ -85,10 +85,11 @@ function renderMetrics(){
 function renderJobs(){
   if(!snapshot)return;
   syncStationNamesFromEquipment();
-  const query=el('job-search').value.trim().toLowerCase(),filter=el('job-filter').value;
+  const query=el('job-search').value.trim().toLowerCase(),filter=el('job-filter').value,dateVal=el('job-date')?.value||'';
   const jobs=(snapshot.jobs||[]).filter(job=>{
     const match=filter==='all'||(filter==='paused'?job.paused:filter==='open'?!['COMPLETED','CANCELED','INTERRUPTED'].includes(job.status):job.status===filter);
-    return match&&[job.id,job.from,job.to,job.vehicle_id,stationNames[job.from],stationNames[job.to]].join(' ').toLowerCase().includes(query);
+    const dateOk=!dateVal||time(job.created_at).slice(0,10)===dateVal;
+    return match&&dateOk&&[job.id,job.from,job.to,job.vehicle_id,stationNames[job.from],stationNames[job.to]].join(' ').toLowerCase().includes(query);
   }).reverse();
   el('job-count').textContent='符合 '+jobs.length+' 張作業';
   const key=JSON.stringify(jobs.map(({updated_at,...rest})=>rest));if(jobKey===key)return;jobKey=key;
@@ -159,9 +160,23 @@ function renderDevices(){
   });
 }
 function renderInteractions(){
-  const operations=(equipment()?.interactions||[]).slice(-30).reverse();el('interaction-count').textContent='最近 '+operations.length+' 筆';
+  const allOps=equipment()?.interactions||[];
+  const dateVal=el('interaction-date')?.value||'';
+  const qVal=(el('interaction-search')?.value||'').trim().toLowerCase();
+  const hasFilter=Boolean(dateVal||qVal);
+  const filtered=allOps.filter(op=>{
+    if(dateVal&&time(op.requested_at).slice(0,10)!==dateVal)return false;
+    if(qVal){
+      const hay=[op.station,stationNames[op.station],op.action,op.status,op.vehicle_id,op.job_id,op.command_id,op.phase].join(' ').toLowerCase();
+      if(!hay.includes(qVal))return false;
+    }
+    return true;
+  });
+  const limit=hasFilter?500:50;
+  const operations=filtered.slice(-limit).reverse();
+  el('interaction-count').textContent=hasFilter?`符合 ${filtered.length} / ${allOps.length} 筆`:`最近 ${operations.length} / ${allOps.length} 筆`;
   const key=JSON.stringify([operations,equipment()?.reconciliations,equipment()?.confirmed_results]);if(interactionKey===key)return;interactionKey=key;
-  const table=el('interactions');table.replaceChildren();if(!operations.length){const row=txt('tr','',table),cell=txt('td','尚無設備握手紀錄。作業進入取料或放料步驟後會顯示。',row,'empty');cell.colSpan=5;return;}
+  const table=el('interactions');table.replaceChildren();if(!operations.length){const row=txt('tr','',table),cell=txt('td',hasFilter?'沒有符合篩選條件的設備握手紀錄。':'尚無設備握手紀錄。作業進入取料或放料步驟後會顯示。',row,'empty');cell.colSpan=5;return;}
   operations.forEach(op=>{
     const row=txt('tr','',table);const cell=label=>{const td=txt('td','',row);td.dataset.label=label;return txt('div','',td);};
     const station=cell('設備／動作');txt('strong',(stationNames[op.station]||op.station)+' · '+(op.action==='PICK'?'取料':'放料'),station);txt('span',op.station,station,'mono');
@@ -182,7 +197,7 @@ async function refresh(){
   }catch(error){if(service==='wcs')el('attention-fresh').textContent='更新中斷：保留上次資料，等待時間與資源狀態尚未更新。';el('service-light').className='offline';el('service-light').textContent='服務連線中斷';el('error').hidden=false;el('error').textContent='無法取得最新資料：'+error.message+'。目前保留上次畫面。';}
   finally{loading=false;el('refresh').disabled=false;}
 }
-el('job-filter').onchange=renderJobs;el('job-search').oninput=renderJobs;el('device-filter').onchange=renderDevices;el('device-search').oninput=renderDevices;
+el('job-filter').onchange=renderJobs;el('job-search').oninput=renderJobs;if(el('job-date'))el('job-date').onchange=renderJobs;if(el('job-date-today'))el('job-date-today').onclick=()=>{el('job-date').value=time(Date.now()).slice(0,10);renderJobs();};if(el('job-date-clear'))el('job-date-clear').onclick=()=>{el('job-date').value='';el('job-search').value='';el('job-filter').value='all';renderJobs();};el('device-filter').onchange=renderDevices;el('device-search').oninput=renderDevices;if(el('interaction-date'))el('interaction-date').onchange=renderInteractions;if(el('interaction-search'))el('interaction-search').oninput=renderInteractions;if(el('interaction-date-today'))el('interaction-date-today').onclick=()=>{el('interaction-date').value=time(Date.now()).slice(0,10);renderInteractions();};if(el('interaction-date-clear'))el('interaction-date-clear').onclick=()=>{el('interaction-date').value='';el('interaction-search').value='';renderInteractions();};
 el('refresh').onclick=()=>{actionError='';refresh();};
 async function poll(){await refresh();setTimeout(poll,1000);}poll();
 
