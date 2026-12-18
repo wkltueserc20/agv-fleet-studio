@@ -661,19 +661,21 @@ fn record_trace(
         req.source.as_str()
     };
     let mut traces = trace_store().lock().unwrap();
-    // Sample routine vehicle telemetry while retaining task and control requests.
-    if (req.method == "GET" || req.path == "/api/heartbeat")
+    let request = trace_value(&req.body);
+    let is_wrapped_v1_get = req.path == "/api/v1-command" && request["method"].as_str() == Some("GET");
+    // Sample routine vehicle telemetry & wrapped v1 GET queries while retaining task and control requests.
+    if (req.method == "GET" || is_wrapped_v1_get || req.path == "/api/heartbeat")
         && traces.iter().any(|t| {
             t.method == req.method
                 && t.source == source
                 && t.path == req.path
+                && (!is_wrapped_v1_get || t.request["path"] == request["path"])
                 && (req.path != "/api/heartbeat" || t.status == res.code)
                 && at.saturating_sub(t.at) < 2000
         })
     {
         return;
     }
-    let request = trace_value(&req.body);
     let response = trace_value(&res.body);
     let task_id = response["task_id"]
         .as_str()
@@ -724,10 +726,10 @@ fn record_trace(
         duration_ms,
         write_error,
     });
-    // Independent retention: routine GET polling and POST /api/heartbeat must never evict real task/order traces.
+    // Independent retention: routine GET polling (including wrapped v1 GET) and POST /api/heartbeat must never evict real task/order traces.
     let (mut control, mut query, mut heartbeat) = (0, 0, 0);
     traces.retain(|t| {
-        if t.method == "GET" {
+        if t.method == "GET" || (t.path == "/api/v1-command" && t.request["method"].as_str() == Some("GET")) {
             query += 1;
             query <= 20
         } else if t.path == "/api/heartbeat" {

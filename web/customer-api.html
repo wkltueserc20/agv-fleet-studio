@@ -15,15 +15,22 @@ a{color:var(--accent)}.muted{color:var(--muted)}.panel{background:white;border:1
 pre{background:#eaf0ec;padding:12px;margin:8px 0 0;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 code{overflow-wrap:anywhere}.index{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:14px 0 24px}
 .index a{background:#e7f0e9;border-radius:6px;padding:8px 11px;text-decoration:none}.index a:hover{text-decoration:underline}
+.field-table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}.field-table th,.field-table td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}.field-table th{background:#f1f5f9;font-weight:600;white-space:nowrap}.field-table code{background:#eaf0ec;padding:1px 5px;border-radius:4px;font-size:12px}
 @media(max-width:680px){.split,.index{grid-template-columns:1fr}main{padding:18px 12px}.panel{padding:14px}}
 @media print{body{background:white}main{max-width:none;padding:0}.panel{break-inside:avoid}.index a{color:inherit}}
 </style>
 </head>
 <body class="customer-api-page"><main>
 <header>
-  <p class="muted">AGV 調度系統 · API v1</p>
+  <p class="muted">AGV 調度系統 · API v1（MCS／MES 上游介接）</p>
   <h1>客戶 API 介接指南</h1>
-  <p>適用於 MCS 等上游系統。各節列出請求與回傳的方向、參數和 JSON 範例。</p>
+  <p>適用於 MCS／MES／WMS 等上游系統。各節列出請求與回傳的方向、參數和 JSON 範例（含場域地圖 <code>mm</code> 座標與 <code>STEP_COMPLETED</code> 回呼）。</p>
+  <p style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+    <a class="button" href="http://127.0.0.1:8210/#api-catalog">← 回到 API 清單</a>
+    <a class="button" href="http://127.0.0.1:8210/">回到即時調度</a>
+    <a class="button" href="http://127.0.0.1:8210/v1">開啟標準 API 測試台 (/v1)</a>
+    <a class="button" href="http://127.0.0.1:8210/api/v1-openapi.json" target="_blank" rel="noopener">OpenAPI v1 規格 ↗</a>
+  </p>
 </header>
 <section class="panel">
   <h2>連線與認證</h2>
@@ -33,6 +40,27 @@ Content-Type: application/json
 Idempotency-Key: &lt;UUID，所有 POST 請帶入&gt;</pre>
   <p>GET 以網址帶入條件，無 JSON 本文。原請求重送時沿用同一個 Idempotency-Key；內容變更時使用新的 UUID。相同鍵搭配不同內容會回 HTTP 409。</p>
   <p>HTTP 200 表示此次 API 成功受理或查詢成功。任務是否完成請查 <code>data.status</code> 或接收事件。所有下方資料均為範例。</p>
+</section>
+<section class="panel" id="mission-fields">
+  <h2>下單 JSON 全欄位與合法值對照表（<code>POST /api/v1/missions</code>）</h2>
+  <p>上位系統（MCS／MES）送出任務時，請依下表填寫 JSON 欄位；站點代號可先呼叫 <code>GET /api/v1/capabilities</code> 從 <code>data.stations</code> 動態取得。</p>
+  <div style="overflow:auto">
+    <table class="field-table">
+      <thead>
+        <tr><th>欄位路徑</th><th>必填</th><th>型別</th><th>合法可填值</th><th>白話說明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>missionCode</code></td><td>必填</td><td>字串</td><td>1～64 字元（英數、<code>-</code>、<code>_</code>、<code>.</code>）</td><td>上位自編的唯一單號，例如 <code>"MCS-20261218-001"</code></td></tr>
+        <tr><td><code>priority</code></td><td>選填</td><td>整數</td><td><code>1</code> ～ <code>100</code>（預設 <code>50</code>）</td><td><code>1</code>～<code>79</code> 一般單；<strong><code>80</code>～<code>100</code> 視為急單（URGENT）插隊</strong></td></tr>
+        <tr><td><code>robotIds</code></td><td>選填</td><td>陣列</td><td><code>[]</code> 或 <code>["CT-SIM-01"]</code></td><td><strong>平常留空 <code>[]</code> 交由 RCS 自動選車</strong>；特殊治具或指定點檢才填車號</td></tr>
+        <tr><td><code>steps</code></td><td>必填</td><td>陣列</td><td>場域地圖填 <strong>1 步</strong>（移動）或 <strong>2 步</strong>（搬運）</td><td>依序要前往的站點清單，陣列中每個物件固定含以下 3 個子欄位</td></tr>
+        <tr><td>└ <code>target.type</code></td><td>必填</td><td>字串</td><td><strong><code>"NODE"</code></strong>（固定）</td><td>指定站點／Tag（舊固定地圖才另支援 <code>"AREA"</code>）</td></tr>
+        <tr><td>└ <code>target.code</code></td><td>必填</td><td>字串</td><td>填 <code>capabilities.stations[].code</code></td><td>目前啟用地圖上的合法站點代號，例如 <code>"TAG_11"</code>、<code>"TAG_12"</code>、<code>"STOP01"</code></td></tr>
+        <tr><td>└ <code>action</code></td><td>必填</td><td>字串</td><td><code>"NONE"</code>（純移動）<br><code>"LIFT"</code>（取料）<br><code>"DROP"</code>（放料）</td><td>只能填這 3 個英文大寫字：<br>• 1 步移動：<code>[NONE]</code><br>• 2 步搬運：第 1 步 <code>LIFT</code> → 第 2 步 <code>DROP</code>（兩站不可相同）</td></tr>
+        <tr><td>└ <code>waitFor</code></td><td>選填</td><td>字串</td><td><strong><code>"NONE"</code></strong>（預設，場域地圖固定填此值）</td><td><code>"NONE"</code>＝自動執行完成；<code>"UPSTREAM"</code>＝到站等上位發 <code>/resume</code>（僅舊固定地圖支援）</td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 <nav class="index" id="index" aria-label="API 索引"></nav>
 <div id="endpoints"></div>
@@ -48,16 +76,17 @@ Idempotency-Key: &lt;UUID，所有 POST 請帶入&gt;</pre>
 </section>
 </main>
 <script>
-const step = {target:{type:"NODE",code:"A"},action:"NONE",waitFor:"UPSTREAM"};
-const order = {missionCode:"MCS-001",robotIds:[],priority:50,steps:[step]};
-const mission = {missionCode:"MCS-001",status:"WAITING",currentStep:0,robotId:"CT-SIM-01",resolvedNode:"A",phase:"UPSTREAM",loaded:false};
-const robot = {robotId:"CT-SIM-01",robotType:"LIFT",status:"BUSY",online:true,battery:85,nodeCode:"A",missionCode:"MCS-001",coordinateUnit:"SCHEMATIC",simulated:true};
+const stepPick = {target:{type:"NODE",code:"TAG_11"},action:"LIFT",waitFor:"NONE"};
+const stepDrop = {target:{type:"NODE",code:"TAG_12"},action:"DROP",waitFor:"NONE"};
+const order = {missionCode:"MCS-001",robotIds:[],priority:50,steps:[stepPick,stepDrop]};
+const mission = {missionCode:"MCS-001",status:"RUNNING",currentStep:0,robotId:"CT-SIM-01",resolvedNode:"TAG_11",phase:"CUSTOM_TRACK",loaded:false};
+const robot = {robotId:"CT-SIM-01",robotType:"LIFT",status:"BUSY",online:true,battery:85,loaded:true,mapCode:"MAP-V3",nodeCode:"11",x:8181.8,y:13414.7,missionCode:"MCS-001",coordinateUnit:"MM",simulated:true};
 const eventId = "f318c443-cb3d-4334-a28b-4b567f442293";
 const requestId = "7149e57d-f581-4f66-aba3-27fea14e36ba";
 const entries = [
-  {id:"create",title:"派車到指定點／建立任務",route:"POST /api/v1/missions",request:order,
-    detail:"此例請一台車到 A 點後保留用車。robotIds 為空時由系統選車，填入 [\"CT-SIM-01\"] 可指定一台車。NONE 只移動，UPSTREAM 到站後等放行。若到站即結束，將 waitFor 改為 NONE。",
-    result:{...mission,status:"CREATED",phase:"ASSIGN",robotId:null,resolvedNode:null},meaning:"CREATED 表示已建單，後續會選車與派發。"},
+  {id:"create",title:"建立搬運／移動任務",route:"POST /api/v1/missions",request:order,
+    detail:"robotIds 留空 [] 由 RCS 自動選車。場域地圖支援 1 步點對點移動（action: NONE）或 2 步搬運（LIFT 取料 → DROP 放料），自動串接 ECS 防雙料握手。",
+    result:{...mission,status:"CREATED",phase:"CUSTOM_DISPATCH",robotId:null,resolvedNode:null},meaning:"CREATED 表示已建單，後續由 RCS 自動選車與派發。"},
   {id:"mission",title:"查詢單筆任務",route:"GET /api/v1/missions/{missionCode}",request:"GET /api/v1/missions/MCS-001",
     detail:"以網址帶入建立時提供的 missionCode。",result:mission,meaning:"WAITING 搭配 UPSTREAM 表示正在等待上游放行。currentStep 從 0 起算。"},
   {id:"missions",title:"查詢任務清單",route:"GET /api/v1/missions",request:"GET /api/v1/missions?status=WAITING&limit=20&offset=0",
@@ -73,13 +102,13 @@ const entries = [
     detail:"查詢各車在線狀態、電量、節點及相關任務。",result:[robot],meaning:"data 是車況陣列。示意座標及電量為模擬值。"},
   {id:"robot",title:"查詢指定車輛",route:"GET /api/v1/robots/{robotId}",request:"GET /api/v1/robots/CT-SIM-01",
     detail:"以網址指定 robotId。",result:robot,meaning:"data 是單一車況物件。online 與 status 可和 nodeCode 一起判讀。"},
-  {id:"capabilities",title:"查詢服務支援能力",route:"GET /api/v1/capabilities",request:"GET /api/v1/capabilities",
-    detail:"可在介接初次連線時查詢環境與支援的動作。",
-    result:{apiVersion:"1.0",mode:"SIMULATION",robotTypes:["LIFT"],targets:["NODE","AREA"],actions:["NONE","LIFT","DROP"],waitFor:["NONE","UPSTREAM"],cancelModes:["SAFE","FORCE"],extensions:[]},
-    meaning:"依回傳的能力組合建立任務。"},
-  {id:"callback",title:"接收任務事件回呼",route:"POST <客戶預先設定的回呼網址>",callback:true,
-    request:{eventId,eventType:"MISSION_WAITING",occurredAt:"2026-11-18T08:30:00.000+08:00",missionCode:"MCS-001",stepIndex:0,robotId:"CT-SIM-01",nodeCode:"A",message:"Waiting for upstream resume of this step",extra:{phase:"UPSTREAM"}},
-    detail:"驗證 X-Signature。它是用回呼密鑰對原始 UTF-8 本文計算的 HMAC-SHA256 小寫十六進位值。依 eventId 去重。",
+  {id:"capabilities",title:"查詢服務支援能力與站點清單",route:"GET /api/v1/capabilities",request:"GET /api/v1/capabilities",
+    detail:"MCS 初次連線或場區換地圖時可呼叫此接口，自動取得目前啟用地圖模式、座標單位（MM）與所有合法站點代號清單。",
+    result:{apiVersion:"1.0",mode:"SIMULATION",mapMode:"CUSTOM_MAP",activeMapVersion:3,coordinateUnit:"MM",stations:[{code:"TAG_11",tag:"11",name:"取放料站 11",role:"station"},{code:"STOP01",tag:"2005",name:"待命點",role:"standby"}],robotTypes:["LIFT"],targets:["NODE"],actions:["NONE","LIFT","DROP"],waitFor:["NONE"],cancelModes:["SAFE","FORCE"],extensions:[]},
+    meaning:"依回傳的 stations 與能力組合建立任務。"},
+  {id:"callback",title:"接收任務事件回呼（Webhook）",route:"POST <客戶預先設定的回呼網址>",callback:true,
+    request:{eventId,eventType:"STEP_COMPLETED",occurredAt:"2026-12-18T11:30:00.000+08:00",missionCode:"MCS-001",stepIndex:0,robotId:"CT-SIM-01",nodeCode:"TAG_11",message:"Pickup completed at TAG_11; source station released",extra:{phase:"CUSTOM_TRACK"}},
+    detail:"驗證 X-Signature（用回呼密鑰對原始 UTF-8 本文計算的 HMAC-SHA256 小寫十六進位值），並依 eventId 去重。事件類型包含 MISSION_STARTED、STEP_COMPLETED（取料完成釋放來源站）、MISSION_COMPLETED、MISSION_CANCELLED、MISSION_ATTENTION_REQUIRED。",
     result:"HTTP 204 No Content",meaning:"客戶收到並接受事件後回 HTTP 2xx，204 為無本文的範例。傳送失敗會重試，重複收到已處理的事件可再回 2xx。"},
   {id:"replay",title:"重新排送回呼（維運）",route:"POST /api/v1/events/{eventId}/replay",request:{},
     detail:"在網址指定本客戶的死信事件 eventId。適用於回呼已耗盡重試的事件。",

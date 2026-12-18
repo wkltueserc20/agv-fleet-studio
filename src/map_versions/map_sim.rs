@@ -952,6 +952,7 @@ fn recover_vehicle(version: &Version, vid: &str, current: &Value, id: String) ->
         return error(409, "無法確認復歸停靠點。");
     };
     let (x, y) = version.graph.nodes[&tag];
+    let was_loaded = current["loaded"].as_bool().unwrap_or(false);
     send_to(
         vid,
         Command {
@@ -969,7 +970,7 @@ fn recover_vehicle(version: &Version, vid: &str, current: &Value, id: String) ->
             fault: None,
             speed_multiplier: None,
             set_battery: None,
-            carry_loaded: false,
+            carry_loaded: was_loaded,
             clear_cargo: false,
         },
     )
@@ -3129,6 +3130,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
 struct ExternalMove {
     version: u64,
     request_id: String,
+    #[serde(default)]
     from: String,
     to: String,
     #[serde(default)]
@@ -3170,13 +3172,21 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
     if !state.auto_dispatch {
         return error(409, "新任務派發已暫停。");
     }
-    let (Some(from), Some(to)) = (
-        resolve_tag(version, &input.from),
-        resolve_tag(version, &input.to),
-    ) else {
-        return error(400, "起訖點必須是啟用版本上的站點代號或 Tag。");
-    };
     let is_transport = input.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("TRANSPORT"));
+    let Some(to) = resolve_tag(version, &input.to) else {
+        return error(400, "目的地必須是啟用版本上的站點代號或 Tag。");
+    };
+    let has_explicit_from = !input.from.trim().is_empty();
+    let from = if has_explicit_from {
+        match resolve_tag(version, &input.from) {
+            Some(f) => f,
+            None => return error(400, "起點必須是啟用版本上的站點代號或 Tag。"),
+        }
+    } else if is_transport {
+        return error(400, "搬運任務必須指定有效的取料站代號或 Tag。");
+    } else {
+        to
+    };
     let from_owned = from.to_owned();
     let to_owned = to.to_owned();
     let req_id_copy = input.request_id.clone();
@@ -3245,7 +3255,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             None,
         )
     } else {
-        let origin_check = if explicit_vid.is_some() {
+        let origin_check = if explicit_vid.is_some() && has_explicit_from {
             Some(from_owned.as_str())
         } else {
             None

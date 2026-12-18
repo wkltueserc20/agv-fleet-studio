@@ -120,24 +120,6 @@ pub(super) fn handler(r: &Request) -> Option<Response> {
             "請填 UUID、處理人與說明，並確認停止、載貨、設備及道路狀態",
         ));
     }
-    if confirmation.decision == "CLOSE"
-        && (confirmation.loaded
-            || !confirmation.simulation_position
-            || !confirmation
-                .target_node
-                .as_deref()
-                .is_some_and(|n| matches!(n, "P1" | "P2" | "P3" | "I1" | "I2")))
-    {
-        return Some(error(
-            400,
-            "人工結案須確認貨物已處理，並明確同意模擬位置設定及選擇等待點",
-        ));
-    }
-    if confirmation.decision == "CONTINUE"
-        && (confirmation.target_node.is_some() || confirmation.simulation_position)
-    {
-        return Some(error(400, "接續不得改變車輛位置"));
-    }
     let mut s = STATE.get()?.lock().unwrap();
     if s.storage_error.is_some() {
         return Some(error(503, "WCS 儲存異常，未接受人工操作"));
@@ -145,6 +127,33 @@ pub(super) fn handler(r: &Request) -> Option<Response> {
     let Some(index) = s.missions.iter().position(|m| m.id == id) else {
         return Some(error(404, "找不到新版任務"));
     };
+    let is_custom_map = s.missions[index].custom_map_version.is_some();
+    if confirmation.decision == "CLOSE" {
+        if is_custom_map {
+            if confirmation.loaded {
+                return Some(error(
+                    400,
+                    "場域任務人工結案前須先確認貨物已卸除（loaded=false）",
+                ));
+            }
+        } else if confirmation.loaded
+            || !confirmation.simulation_position
+            || !confirmation
+                .target_node
+                .as_deref()
+                .is_some_and(|n| matches!(n, "P1" | "P2" | "P3" | "I1" | "I2"))
+        {
+            return Some(error(
+                400,
+                "人工結案須確認貨物已處理，並明確同意模擬位置設定及選擇等待點",
+            ));
+        }
+    }
+    if confirmation.decision == "CONTINUE"
+        && (confirmation.target_node.is_some() || confirmation.simulation_position)
+    {
+        return Some(error(400, "接續不得改變車輛位置"));
+    }
     if s.missions.iter().enumerate().any(|(i, m)| {
         i != index
             && m.reviews
@@ -235,6 +244,30 @@ pub(super) fn handler(r: &Request) -> Option<Response> {
         202,
         json!({"mission":data,"accepted":true,"duplicate":false}),
     ))
+}
+fn close_custom_map_mission(m: &Mission) -> Result<Value, String> {
+    if let Some(vid) = m.robot.as_deref() {
+        let res = http(RCS, "GET", &format!("/api/maps/simulation?vehicle={vid}"), Value::Null)?;
+        let sim = &res["simulation"];
+        let st = sim["status"].as_str().unwrap_or("");
+        if st == "FAULTED" {
+            return Err(format!("{vid} 仍處於 FAULTED 異常狀態，請先於 RCS 執行故障復歸"));
+        }
+        if st == "MOVING" {
+            return Err(format!("{vid} 仍在移動中，請先等待停止或取消任務"));
+        }
+        if sim["loaded"] == true {
+            return Err(format!("{vid} 車上仍顯示有貨（loaded=true），請先於 RCS 執行「人工確認空車」"));
+        }
+        return Ok(json!({
+            "checkedAt": iso(now()),
+            "vehicleId": vid,
+            "vehicleStatus": st,
+            "loaded": false,
+            "node": sim["current_node"],
+        }));
+    }
+    Ok(json!({"checkedAt": iso(now()), "vehicleId": Value::Null, "loaded": false}))
 }
 fn rc_state() -> Result<Value, String> {
     let v = http(RCS, "GET", "/api/state", Value::Null)?;
@@ -471,7 +504,13 @@ pub(super) fn advance(
             return Err("人工核對期限已到，未開始新的接續或復歸動作".into());
         }
     }
-    let result = if c.decision == "CONTINUE" {
+    let result = if m.custom_map_version.is_some() {
+        if c.decision != "CLOSE" {
+            Err("場域地圖任務異常僅支援人工結案（CLOSE），請先於 RCS 完成故障復歸與清貨".into())
+        } else {
+            close_custom_map_mission(m)
+        }
+    } else if c.decision == "CONTINUE" {
         continue_mission(m, c)
     } else {
         close_mission(m, c)

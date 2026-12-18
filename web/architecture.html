@@ -1,55 +1,324 @@
 <section class="panel notes-architecture" id="notes-architecture" aria-labelledby="architecture-title">
-  <div class="panel-head"><div><span class="notes-eyebrow">CURRENT ARCHITECTURE · 2026-11-05</span><h2 id="architecture-title">目前系統架構圖</h2><p class="sub">七個獨立程序，預設在同一台電腦執行。分機時，各方塊會連到部署設定中的入口。圖上標示預設埠號。</p></div><span class="badge">目前版本 · 本機模擬</span></div>
-  <div class="architecture-legend"><span><i class="architecture-line command"></i>指令／狀態查詢</span><span><i class="architecture-line report"></i>AGV 主動回報／申請</span><span><i class="architecture-line move"></i>舊版單項 MOVE 路徑</span><span><i class="architecture-line future"></i>後續串接，尚未實作</span></div>
-  <p class="architecture-scroll-hint">窄畫面可左右捲動下方架構圖，查看完整連線。</p>
-  <figure class="architecture-figure"><div class="architecture-viewport" tabindex="0" aria-label="可左右捲動的系統架構圖">
-  <svg viewBox="0 0 1200 860" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
-    <title id="arch-svg-title">介接服務、WCS、RCS、ECS 與三台 AGV 的目前業務架構</title>
-    <desc id="arch-svg-desc">外部呼叫端向介接服務8210下單。新版任務與整張搬運經WCS8215，WCS分別請RCS8211派車與ECS8216進行模擬設備握手。新版v1包含點到點，全部經WCS；舊版單項MOVE仍由介接服務直接交RCS。三台車端8212至8214回報RCS。八個設備的信號在ECS內模擬，實體PLC尚未接入。查詢結果沿原HTTP連線返回。</desc>
-    <defs>
-      <pattern id="arch-grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#dfe8e1"/></pattern>
-      <marker id="arch-green-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L9 5 L0 10 Z" fill="#25684c"/></marker>
-      <marker id="arch-blue-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L9 5 L0 10 Z" fill="#39749c"/></marker>
-      <marker id="arch-orange-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L9 5 L0 10 Z" fill="#b17d30"/></marker>
-      <marker id="arch-gray-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L9 5 L0 10 Z" fill="#a1aca4"/></marker>
-    </defs>
-    <rect width="1200" height="860" fill="#f6f9f6"/><rect width="1200" height="860" fill="url(#arch-grid)"/>
+  <div class="panel-head">
+    <div>
+      <span class="notes-eyebrow">SYSTEM ARCHITECTURE · 給所有人都能看懂的運作全貌</span>
+      <h2 id="architecture-title">系統架構圖與分工總覽</h2>
+      <p class="sub">由上而下分成 4 個層級：誰下單 → 大門把關 → 三個大腦分工 → 現場車輛與機台執行。點擊任一方塊可直接開啟該服務頁面。</p>
+    </div>
+    <span class="badge">7 個獨立服務 · 場域地圖即時連動</span>
+  </div>
 
-    <g class="arch-command-path"><path d="M600 78 V120"/><path d="M600 216 V284"/><path d="M490 394 V432 H295 V470"/><path d="M710 394 V432 H915 V470"/><path d="M180 590 V698"/></g>
-    <path class="arch-report-path" d="M450 698 V590"/>
-    <path class="arch-move-path" d="M420 168 H160 V425 H38 V530 H70"/>
-    <path class="arch-future-path" d="M915 715 V775"/>
+  <div class="architecture-legend" aria-label="連線圖例">
+    <span><i class="architecture-line command"></i>下單、派車與握手指令（由上往下）</span>
+    <span><i class="architecture-line report"></i>車況回報與完工推送（由下往上）</span>
+    <span><i class="architecture-line future"></i>後續現場硬體對接（真車／實體 PLC）</span>
+  </div>
+  <p class="architecture-scroll-hint">窄畫面可左右捲動架構圖；每個方塊皆標註白話角色與預設埠號。</p>
 
-    <g class="arch-node arch-external"><rect x="450" y="18" width="300" height="60" rx="12"/><text x="600" y="43" text-anchor="middle" class="arch-label">操作人員／外部 API 呼叫端</text><text x="600" y="64" text-anchor="middle" class="arch-small">提出需求，查詢結果</text></g>
-    <text x="620" y="104" class="arch-small">下單／查詢</text>
+  <figure class="architecture-figure">
+    <div class="architecture-viewport" tabindex="0" aria-label="四層系統架構圖">
+      <svg viewBox="0 0 1200 900" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
+        <title id="arch-svg-title">AGV 調度系統四層白話架構圖（MCS、外部介接入口、WCS、RCS、ECS、AGV 與場域機台）</title>
+        <desc id="arch-svg-desc">第 1 層為上游派工端 MES 與 MCS 及現場人員；第 2 層為外部介接入口 8210 負責驗證與防越權；第 3 層為 WCS 8215 流程總管、RCS 8211 派車與交管大腦、ECS 8216 機台握手翻譯官；第 4 層為三台獨立 AGV 車端 8212 至 8214 與隨啟用地圖同步的場域機台。</desc>
+        <defs>
+          <pattern id="arch-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#e2e8f0"/>
+          </pattern>
+          <marker id="arch-arrow-cmd" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+            <path d="M0 0 L9 5 L0 10 Z" fill="#0f766e"/>
+          </marker>
+          <marker id="arch-arrow-rep" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+            <path d="M0 0 L9 5 L0 10 Z" fill="#2563eb"/>
+          </marker>
+          <marker id="arch-arrow-fut" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+            <path d="M0 0 L9 5 L0 10 Z" fill="#94a3b8"/>
+          </marker>
+        </defs>
 
-    <a href="http://127.0.0.1:8210/" target="_blank" rel="noopener" aria-label="開啟外部介接入口8210"><g class="arch-node arch-central"><rect x="420" y="120" width="360" height="96" rx="14"/><text x="442" y="151" class="arch-heading">外部介接入口</text><text x="758" y="151" text-anchor="end" class="arch-port">:8210 ↗</text><text x="442" y="178" class="arch-body">Integration Service · 接收外部需求</text><text x="442" y="200" class="arch-small">整張搬運 → WCS　｜　單項 MOVE → RCS</text></g></a>
-    <g class="arch-caption"><rect x="618" y="235" width="264" height="28" rx="6"/><text x="630" y="254">整張搬運作業　POST /api/jobs</text></g>
+        <!-- Background -->
+        <rect width="1200" height="900" fill="#f8fafc"/>
+        <rect width="1200" height="900" fill="url(#arch-grid)"/>
 
-    <g class="arch-move-caption"><rect x="48" y="245" width="278" height="88" rx="10"/><text x="65" y="272" class="arch-label">點到點移動 MOVE</text><text x="65" y="296" class="arch-small">POST 介接服務 /api/tasks</text><text x="65" y="317" class="arch-small">直接交 RCS，不經 WCS 取放料流程</text></g>
+        <!-- Layer Swimlanes -->
+        <g class="arch-lane">
+          <rect x="20" y="18" width="1160" height="122" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+          <rect x="20" y="18" width="136" height="122" rx="14" fill="#f5f3ff" stroke="#ddd6fe"/>
+          <text x="88" y="68" text-anchor="middle" class="arch-lane-num" fill="#6d28d9">第 1 層</text>
+          <text x="88" y="92" text-anchor="middle" class="arch-lane-title" fill="#4c1d95">上游派工端</text>
+          <text x="88" y="112" text-anchor="middle" class="arch-lane-sub">誰決定要搬什麼</text>
+        </g>
 
-    <a href="http://127.0.0.1:8215/" target="_blank" rel="noopener" aria-label="開啟WCS作業流程8215"><g class="arch-node arch-wcs"><rect x="420" y="284" width="360" height="110" rx="14"/><text x="442" y="316" class="arch-heading">WCS · 管整張作業流程</text><text x="758" y="316" text-anchor="end" class="arch-port">:8215 ↗</text><text x="442" y="343" class="arch-body">協調等待、異常接續、取消與完成</text><text x="442" y="373" class="arch-small">作業 job_id　·　保存於 data/wcs.json</text></g></a>
-    <g class="arch-caption"><rect x="183" y="418" width="240" height="29" rx="6"/><text x="195" y="438">建立移動任務／保留同一台車</text></g>
-    <g class="arch-caption"><rect x="799" y="418" width="244" height="29" rx="6"/><text x="811" y="438">查詢設備／請求取放料握手</text></g>
+        <g class="arch-lane">
+          <rect x="20" y="168" width="1160" height="132" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+          <rect x="20" y="168" width="136" height="132" rx="14" fill="#f0fdfa" stroke="#99f6e4"/>
+          <text x="88" y="222" text-anchor="middle" class="arch-lane-num" fill="#0f766e">第 2 層</text>
+          <text x="88" y="246" text-anchor="middle" class="arch-lane-title" fill="#115e59">對外大門</text>
+          <text x="88" y="266" text-anchor="middle" class="arch-lane-sub">驗票與安全隔離</text>
+        </g>
 
-    <a href="http://127.0.0.1:8211/" target="_blank" rel="noopener" aria-label="開啟RCS車隊調度8211"><g class="arch-node arch-rcs"><rect x="70" y="470" width="450" height="120" rx="14"/><text x="94" y="503" class="arch-heading">RCS · 管車輛、路徑與交管</text><text x="495" y="503" text-anchor="end" class="arch-port">:8211 ↗</text><text x="94" y="534" class="arch-body">選車、鎖定作業用車、預約道路與自動讓位</text><text x="94" y="565" class="arch-small">車輛任務 task_id　·　保存於 data/rcs.json</text></g></a>
+        <g class="arch-lane">
+          <rect x="20" y="336" width="1160" height="224" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+          <rect x="20" y="336" width="136" height="224" rx="14" fill="#eff6ff" stroke="#bfdbfe"/>
+          <text x="88" y="432" text-anchor="middle" class="arch-lane-num" fill="#1d4ed8">第 3 層</text>
+          <text x="88" y="456" text-anchor="middle" class="arch-lane-title" fill="#1e3a8a">廠區控制大腦</text>
+          <text x="88" y="476" text-anchor="middle" class="arch-lane-sub">流程・交管・握手</text>
+        </g>
 
-    <a href="http://127.0.0.1:8216/" target="_blank" rel="noopener" aria-label="開啟ECS設備管理8216"><g class="arch-node arch-ecs"><rect x="700" y="470" width="430" height="245" rx="14"/><text x="724" y="503" class="arch-heading">ECS · 管設備交接</text><text x="1105" y="503" text-anchor="end" class="arch-port">:8216 ↗</text><text x="724" y="533" class="arch-body">處理模擬握手，由 WCS 查詢交接結果</text><text x="724" y="561" class="arch-small">內部信號模擬，以下不是獨立設備程序</text>
-      <g class="arch-equipment"><rect x="724" y="577" width="88" height="35" rx="6"/><rect x="821" y="577" width="88" height="35" rx="6"/><rect x="918" y="577" width="88" height="35" rx="6"/><rect x="1015" y="577" width="88" height="35" rx="6"/><text x="768" y="600">A</text><text x="865" y="600">B</text><text x="962" y="600">C</text><text x="1059" y="600">WIP</text>
-      <rect x="724" y="622" width="88" height="35" rx="6"/><rect x="821" y="622" width="88" height="35" rx="6"/><rect x="918" y="622" width="88" height="35" rx="6"/><rect x="1015" y="622" width="88" height="35" rx="6"/><text x="768" y="645">CUT</text><text x="865" y="645">CNC</text><text x="962" y="645">OVEN</text><text x="1059" y="645">PACK</text></g>
-      <text x="724" y="683" class="arch-small">有料／收料允許／故障／自動完成</text><text x="724" y="702" class="arch-small">command_id 去重　·　data/ecs.json</text></g></a>
+        <g class="arch-lane">
+          <rect x="20" y="604" width="1160" height="278" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+          <rect x="20" y="604" width="136" height="278" rx="14" fill="#fffbeb" stroke="#fde68a"/>
+          <text x="88" y="726" text-anchor="middle" class="arch-lane-num" fill="#b45309">第 4 層</text>
+          <text x="88" y="750" text-anchor="middle" class="arch-lane-title" fill="#78350f">現場執行層</text>
+          <text x="88" y="770" text-anchor="middle" class="arch-lane-sub">車輛與產線機台</text>
+        </g>
 
-    <g class="arch-caption"><rect x="77" y="620" width="228" height="49" rx="6"/><text x="89" y="640">RCS 派任務／查車況</text><text x="89" y="659" class="arch-api">/api/missions · /api/state</text></g>
-    <g class="arch-caption arch-report-caption"><rect x="327" y="620" width="238" height="49" rx="6"/><text x="339" y="640">AGV 回報／申請通行</text><text x="339" y="659" class="arch-api">/api/events · /api/entry</text></g>
-    <g class="arch-vehicle-group"><rect x="35" y="698" width="535" height="115" rx="14"/><text x="55" y="723" class="arch-label">三台獨立 AGV 模擬程序</text></g>
-    <a href="http://127.0.0.1:8212/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-01車端8212"><g class="arch-vehicle"><rect x="55" y="738" width="155" height="58" rx="8"/><text x="132" y="762" class="arch-label">CT-SIM-01</text><text x="132" y="783" class="arch-small">:8212 · 本車執行與狀態</text></g></a>
-    <a href="http://127.0.0.1:8213/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-02車端8213"><g class="arch-vehicle"><rect x="225" y="738" width="155" height="58" rx="8"/><text x="302" y="762" class="arch-label">CT-SIM-02</text><text x="302" y="783" class="arch-small">:8213 · 本車執行與狀態</text></g></a>
-    <a href="http://127.0.0.1:8214/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-03車端8214"><g class="arch-vehicle"><rect x="395" y="738" width="155" height="58" rx="8"/><text x="472" y="762" class="arch-label">CT-SIM-03</text><text x="472" y="783" class="arch-small">:8214 · 本車執行與狀態</text></g></a>
-    <text x="935" y="750" class="arch-small">後續才串接</text>
-    <g class="arch-planned"><rect x="740" y="775" width="350" height="62" rx="10"/><text x="915" y="801" class="arch-label">實體 PLC／機台／門／電梯</text><text x="915" y="823" class="arch-small">尚未接入，不屬於目前已完成的設備通訊</text></g>
-  </svg></div><figcaption>新版 v1 任務包含點到點，統一由介接入口交 WCS；橘色支線是保留的舊版本機 MOVE。WCS 的新版持久化事件回呼另送往設定的上游網址。本圖不含回呼、畫面快照與診斷彙整。除了 AGV 主動回報，查詢結果沿原 HTTP 連線返回；ECS 不反向呼叫介接入口；新版 WCS 的任務事件回呼直接送上游。</figcaption></figure>
-  <div class="architecture-readout"><div><strong>搬運一張作業</strong><p>介接服務 → WCS → RCS 移動 ＋ ECS 取放料握手。WCS 確認全部步驟後，才判定整張作業完成。</p></div><div><strong>只移動一台車</strong><p>新版 v1：介接服務 → WCS → RCS → AGV，使用 action:NONE。舊版 /api/tasks MOVE 仍直交 RCS；兩者都受交管。</p></div><div><strong>設備仍是模擬</strong><p>ECS 內切換八個站點的信號；實際 PLC、車上取放料感測與安全控制尚未對接。</p></div></div>
+        <!-- Layer 1 Nodes: MCS & Operators -->
+        <g class="arch-node arch-upstream">
+          <rect x="190" y="38" width="440" height="82" rx="12"/>
+          <text x="212" y="67" class="arch-heading">MES / MCS（上游物料控制系統）</text>
+          <text x="212" y="90" class="arch-body">管全廠在製品（WIP）與派工策略，透過標準 API 自動叫車</text>
+          <text x="212" y="109" class="arch-small">客戶端既有系統 · 帶 Bearer API Key + Idempotency-Key 呼叫</text>
+        </g>
+        <g class="arch-node arch-operator">
+          <rect x="670" y="38" width="480" height="82" rx="12"/>
+          <text x="692" y="67" class="arch-heading">現場操作人員 / 值班工程師</text>
+          <text x="692" y="90" class="arch-body">開啟瀏覽器手動下單、監看 2D/3D 地圖與處理異常復歸</text>
+          <text x="692" y="109" class="arch-small">尚無 MCS 時可直接從 :8210 下單 · 支援 admin / operator / viewer 權限</text>
+        </g>
+
+        <!-- Arrows Layer 1 -> Layer 2 -->
+        <g class="arch-cmd">
+          <path d="M410 120 V188"/>
+          <path d="M890 120 V188"/>
+        </g>
+        <g class="arch-pill"><rect x="275" y="136" width="270" height="24" rx="12"/><text x="410" y="152" text-anchor="middle">標準 /api/v1/missions 下單與查車</text></g>
+        <g class="arch-pill"><rect x="775" y="136" width="230" height="24" rx="12"/><text x="890" y="152" text-anchor="middle">網頁手動下單與即時監看</text></g>
+
+        <!-- Layer 2 Node: External Integration Gateway -->
+        <a href="http://127.0.0.1:8210/" target="_blank" rel="noopener" aria-label="開啟外部介接入口8210">
+          <g class="arch-node arch-gateway">
+            <rect x="190" y="188" width="960" height="92" rx="14"/>
+            <text x="216" y="219" class="arch-heading">外部介接入口（大門／API Gateway）</text>
+            <text x="1126" y="219" text-anchor="end" class="arch-port">:8210 ↗</text>
+            <text x="216" y="244" class="arch-body">像工廠警衛室＋接待櫃檯：驗證外部身分、阻擋內部危險操作（改地圖／復歸／切機台一律 403），把合法單號轉送廠區大腦</text>
+            <text x="216" y="266" class="arch-small">標準介接 /api/v1/* → WCS　｜　網頁場域下單 /api/maps/move（單號 EXT-）→ RCS　｜　可獨立部署於對外網段</text>
+          </g>
+        </a>
+
+        <!-- Arrows Layer 2 -> Layer 3 -->
+        <g class="arch-cmd">
+          <path d="M350 280 V360"/>
+          <path d="M670 280 V360"/>
+        </g>
+        <g class="arch-pill"><rect x="218" y="302" width="264" height="24" rx="12"/><text x="350" y="318" text-anchor="middle">標準 v1／整張作業轉交 WCS</text></g>
+        <g class="arch-pill"><rect x="540" y="302" width="260" height="24" rx="12"/><text x="670" y="318" text-anchor="middle">場域下單（EXT-）直接轉交 RCS</text></g>
+
+        <!-- Webhook Return Arrow WCS -> MCS -->
+        <path class="arch-rep" d="M210 360 V286 H172 V80 H190"/>
+        <g class="arch-pill arch-pill-rep"><rect x="164" y="302" width="38" height="22" rx="6"/><text x="183" y="317" text-anchor="middle">推送</text></g>
+
+        <!-- Layer 3 Nodes: WCS, RCS, ECS -->
+        <a href="http://127.0.0.1:8215/" target="_blank" rel="noopener" aria-label="開啟WCS流程總管8215">
+          <g class="arch-node arch-wcs">
+            <rect x="190" y="360" width="290" height="176" rx="14"/>
+            <text x="212" y="392" class="arch-heading">WCS · 流程總管</text>
+            <text x="460" y="392" text-anchor="end" class="arch-port">:8215 ↗</text>
+            <text x="212" y="418" class="arch-body">記住「這張單現在走到哪一步」</text>
+            <text x="212" y="444" class="arch-small">• 追蹤排隊 → 取料 → 放料 → 完工</text>
+            <text x="212" y="465" class="arch-small">• 逾時黃／紅告警與待人工確認清單</text>
+            <text x="212" y="486" class="arch-small">• 完工／異常透過 Webhook 推回 MCS</text>
+            <text x="212" y="518" class="arch-api">data/wcs.json · missions-v1.json</text>
+          </g>
+        </a>
+
+        <a href="http://127.0.0.1:8211/" target="_blank" rel="noopener" aria-label="開啟RCS派車交管8211">
+          <g class="arch-node arch-rcs">
+            <rect x="520" y="360" width="320" height="176" rx="14"/>
+            <text x="542" y="392" class="arch-heading">RCS · 交通警察與派車大腦</text>
+            <text x="820" y="392" text-anchor="end" class="arch-port">:8211 ↗</text>
+            <text x="542" y="418" class="arch-body">決定「派哪台車、走哪條路不撞車」</text>
+            <text x="542" y="444" class="arch-small">• 自動選最近空車、有向路徑規劃</text>
+            <text x="542" y="465" class="arch-small">• 1,500 mm 時空防撞、自動讓位（YLD-）</text>
+            <text x="542" y="486" class="arch-small">• 低電量自動回充（CHG-）與地圖版本管理</text>
+            <text x="542" y="518" class="arch-api">data/rcs.json · data/logs/rcs-*.jsonl</text>
+          </g>
+        </a>
+
+        <a href="http://127.0.0.1:8216/" target="_blank" rel="noopener" aria-label="開啟ECS設備握手8216">
+          <g class="arch-node arch-ecs">
+            <rect x="880" y="360" width="270" height="176" rx="14"/>
+            <text x="902" y="392" class="arch-heading">ECS · 機台翻譯官</text>
+            <text x="1130" y="392" text-anchor="end" class="arch-port">:8216 ↗</text>
+            <text x="902" y="418" class="arch-body">確認「機台有沒有料、能不能放」</text>
+            <text x="902" y="444" class="arch-small">• 隨啟用地圖自動同步全部機台</text>
+            <text x="902" y="465" class="arch-small">• 取料驗有料／放料驗無料防疊料</text>
+            <text x="902" y="486" class="arch-small">• 交接完成自動翻轉物料信號</text>
+            <text x="902" y="518" class="arch-api">data/ecs.json · data/logs/ecs-*.jsonl</text>
+          </g>
+        </a>
+
+        <!-- Horizontal Coordination Arrows in Layer 3 -->
+        <g class="arch-cmd">
+          <path d="M480 426 H520"/>
+          <path d="M840 426 H880"/>
+        </g>
+        <path class="arch-rep" d="M520 470 H480"/>
+        <text x="500" y="416" text-anchor="middle" class="arch-tiny">派車</text>
+        <text x="500" y="488" text-anchor="middle" class="arch-tiny-rep">同步</text>
+        <text x="860" y="416" text-anchor="middle" class="arch-tiny">握手</text>
+
+        <!-- Arrows Layer 3 -> Layer 4 -->
+        <g class="arch-cmd">
+          <path d="M600 536 V632"/>
+        </g>
+        <path class="arch-rep" d="M740 632 V536"/>
+        <g class="arch-pill"><rect x="442" y="568" width="150" height="24" rx="12"/><text x="517" y="584" text-anchor="middle">派發路徑 /api/sim/map</text></g>
+        <g class="arch-pill arch-pill-rep"><rect x="750" y="568" width="186" height="24" rx="12"/><text x="843" y="584" text-anchor="middle">每秒心跳 + 任務里程碑回報</text></g>
+
+        <path class="arch-cmd-single" d="M1015 536 V632"/>
+        <g class="arch-pill"><rect x="945" y="568" width="140" height="24" rx="12"/><text x="1015" y="584" text-anchor="middle">讀寫站點有料信號</text></g>
+
+        <!-- Layer 4 Left: 3 AGVs -->
+        <g class="arch-vehicle-group">
+          <rect x="190" y="632" width="600" height="148" rx="14"/>
+          <text x="212" y="660" class="arch-heading">現場 AGV 車隊（三台獨立程序，未來直接跑在車載 Linux 電腦）</text>
+          <text x="212" y="681" class="arch-small">每台車各自回報即時 mm 座標、電量、載貨狀態與到站進度，斷線時 RCS 保守鎖定最後已知位置</text>
+        </g>
+        <a href="http://127.0.0.1:8212/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-01車端8212">
+          <g class="arch-vehicle">
+            <rect x="212" y="698" width="174" height="66" rx="10"/>
+            <text x="299" y="725" class="arch-label">AGV 01 · CT-SIM-01</text>
+            <text x="299" y="748" class="arch-small">:8212 ↗ · 獨立車端程序</text>
+          </g>
+        </a>
+        <a href="http://127.0.0.1:8213/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-02車端8213">
+          <g class="arch-vehicle">
+            <rect x="403" y="698" width="174" height="66" rx="10"/>
+            <text x="490" y="725" class="arch-label">AGV 02 · CT-SIM-02</text>
+            <text x="490" y="748" class="arch-small">:8213 ↗ · 獨立車端程序</text>
+          </g>
+        </a>
+        <a href="http://127.0.0.1:8214/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-03車端8214">
+          <g class="arch-vehicle">
+            <rect x="594" y="698" width="174" height="66" rx="10"/>
+            <text x="681" y="725" class="arch-label">AGV 03 · CT-SIM-03</text>
+            <text x="681" y="748" class="arch-small">:8214 ↗ · 獨立車端程序</text>
+          </g>
+        </a>
+
+        <!-- Layer 4 Right: Dynamic Map Equipment -->
+        <g class="arch-equip-group">
+          <rect x="830" y="632" width="320" height="148" rx="14"/>
+          <text x="852" y="660" class="arch-heading">場域機台與充電站</text>
+          <text x="852" y="682" class="arch-small">隨「啟用地圖」自動同步，不寫死固定站名</text>
+          <g class="arch-chip">
+            <rect x="852" y="698" width="132" height="30" rx="6"/><text x="918" y="718">取放料機台站</text>
+            <rect x="996" y="698" width="132" height="30" rx="6"/><text x="1062" y="718">自動充電站</text>
+            <rect x="852" y="736" width="132" height="30" rx="6"/><text x="918" y="756">避讓／待命點</text>
+            <rect x="996" y="736" width="132" height="30" rx="6"/><text x="1062" y="756">3D 實體模型庫</text>
+          </g>
+        </g>
+
+        <!-- Future Hardware Integration Strip -->
+        <path class="arch-fut" d="M490 780 V806"/>
+        <path class="arch-fut" d="M990 780 V806"/>
+        <g class="arch-planned">
+          <rect x="190" y="806" width="600" height="56" rx="10"/>
+          <text x="490" y="831" class="arch-label">未來實車對接：Linux 車載電腦（ROS2 / Modbus / 雷射防撞 / 真實載貨感測）</text>
+          <text x="490" y="850" class="arch-small">已備妥 deploy/linux/ 部署腳本與 systemd 服務檔，待接上真車驅動介面</text>
+        </g>
+        <g class="arch-planned">
+          <rect x="830" y="806" width="320" height="56" rx="10"/>
+          <text x="990" y="831" class="arch-label">未來現場 PLC / 電動門 / 電梯</text>
+          <text x="990" y="850" class="arch-small">目前由 ECS 模擬信號，後續接真實 PLC 點位</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>所有服務預設於本機運行（跨機部署時僅需替換 <code>RCS_DEPLOYMENT_FILE</code> 指向各機位址）。內部高權限端點皆有來源與 <code>X-Internal-Token</code> 保護，外部系統一律經由 <code>:8210</code> 進出。</figcaption>
+  </figure>
+
+  <div class="arch-story">
+    <div class="arch-story-head">
+      <h3>30 秒看懂：一張搬運單怎麼跑完？</h3>
+      <span>不用懂程式，照順序看這 5 步就知道每個人在做什麼</span>
+    </div>
+    <ol class="arch-steps">
+      <li><span class="arch-step-num">1</span><div><strong>上游提出需求</strong><p>客戶的 <b>MCS</b>（或現場人員）說：「請把物料從 A 機台搬到 B 機台。」</p></div></li>
+      <li><span class="arch-step-num">2</span><div><strong>大門驗票把關（:8210）</strong><p><b>外部介接入口</b>核對 API Key 與防重送單號，確認沒問題就轉給內部大腦，危險設定一律擋在門外。</p></div></li>
+      <li><span class="arch-step-num">3</span><div><strong>派車與防撞（RCS :8211）</strong><p><b>RCS</b> 挑出最近且電量足夠的空車，算好不撞車的路線派給 <b>AGV</b>；若有車擋路就自動請它先讓位。</p></div></li>
+      <li><span class="arch-step-num">4</span><div><strong>機台握手防雙料（ECS :8216）</strong><p>到站時 <b>ECS</b> 確認「來源有料、目標無料、車上沒重複載貨」，交接完自動翻轉機台狀態。</p></div></li>
+      <li><span class="arch-step-num">5</span><div><strong>完工回報（WCS :8215）</strong><p><b>AGV</b> 回報完成後，<b>WCS</b> 更新整張作業為完工並透過 Webhook 通知 <b>MCS</b>，所有紀錄寫入每日日誌。</p></div></li>
+    </ol>
+  </div>
+
+  <div class="architecture-readout">
+    <div><strong>如果現場還沒有 MCS？</strong><p>沒關係！現場人員可以直接打開 <b>外部介接入口 :8210</b> 網頁手動下單，等於先用網頁代替 MCS 發任務；將來接上 MCS 時完全不用改系統架構。</p></div>
+    <div><strong>為什麼要分成這麼多服務？</strong><p>把「大門（:8210）、流程（WCS）、交管（RCS）、機台（ECS）、車端（AGV）」拆開，將來每台 AGV 直接跑在車上 Linux 電腦、:8210 放在對外網段，互不干擾也更安全。</p></div>
+    <div><strong>目前哪些是真實運作、哪些是模擬？</strong><p><b>真實運作</b>：多服務通訊、場域地圖交管、讓位、防雙料邏輯、權限與每日日誌。<br><b>本機模擬</b>：車輛馬達移動與機台 PLC 電氣信號（已預留對接層）。</p></div>
+  </div>
 </section>
 <style>
-.notes-architecture{margin-bottom:20px}.architecture-legend{display:flex;gap:12px 22px;flex-wrap:wrap;padding:0 22px 12px;font-size:12px;color:var(--muted)}.architecture-legend>span{display:flex;gap:8px;align-items:center}.architecture-line{display:inline-block;width:28px;border-top:3px solid #25684c}.architecture-line.report{border-color:#39749c;border-top-style:dashed}.architecture-line.move{border-color:#b17d30;border-top-style:dashed}.architecture-line.future{border-color:#a1aca4;border-top-style:dotted}.architecture-scroll-hint{font-size:11px;margin:0;padding:0 22px 12px}.architecture-figure{margin:0 22px 18px}.architecture-viewport{border:1px solid var(--line);border-radius:10px;overflow:auto;background:#f6f9f6;scrollbar-width:thin}.architecture-viewport svg{display:block;width:100%;min-width:960px;height:auto;font-family:'Segoe UI','Microsoft JhengHei',sans-serif;color:var(--ink)}.architecture-viewport text{fill:#294436}.architecture-viewport .arch-heading{font-size:19px;font-weight:700}.architecture-viewport .arch-label{font-size:16px;font-weight:600}.architecture-viewport .arch-body{font-size:15px}.architecture-viewport .arch-small{font-size:12px;fill:#62766a}.architecture-viewport .arch-port{font-size:13px;fill:#567064}.architecture-viewport .arch-api{font-size:12px;font-family:Consolas,monospace;fill:#64766c}.arch-node>rect{stroke:#c7d9cc;stroke-width:1.5;fill:white}.arch-wcs>rect{fill:#eaf3e7;stroke:#88b295}.arch-rcs>rect{fill:#edf4fa;stroke:#8bb0cc}.arch-ecs>rect{fill:#fff5e5;stroke:#d0b57a}.arch-external>rect{fill:#f0f3f1;stroke:#d3ddd5}.arch-central>rect{fill:white;stroke:#91ad9a}.arch-command-path path{fill:none;stroke:#25684c;stroke-width:2.5;marker-end:url(#arch-green-arrow)}.arch-report-path{fill:none;stroke:#39749c;stroke-width:2.5;stroke-dasharray:7 5;marker-end:url(#arch-blue-arrow)}.arch-move-path{fill:none;stroke:#b17d30;stroke-width:2.5;stroke-dasharray:10 6;marker-end:url(#arch-orange-arrow)}.arch-future-path{fill:none;stroke:#a1aca4;stroke-width:2;stroke-dasharray:3 6;marker-end:url(#arch-gray-arrow)}.arch-caption>rect{fill:#fff;stroke:#e1e8e1}.arch-caption text{font-size:13px;fill:#38654b}.arch-report-caption text{fill:#39749c}.arch-move-caption>rect{fill:#fff9ed;stroke:#e4cca1;stroke-dasharray:5 3}.arch-move-caption .arch-label{fill:#946b2f}.arch-equipment rect{fill:#fffdf7;stroke:#e4d6b9}.arch-equipment text{text-anchor:middle;font-size:14px;font-weight:600;fill:#79633b}.arch-vehicle-group>rect{fill:#edf4fa;stroke:#c6d8e5}.arch-vehicle>rect{fill:white;stroke:#9bbbd1}.arch-vehicle text{text-anchor:middle}.arch-vehicle .arch-label{font-size:15px;fill:#326b95}.arch-vehicle .arch-small{font-size:11px}.arch-planned>rect{fill:#f0f2f1;stroke:#a9b3ac;stroke-dasharray:5 4}.arch-planned text{text-anchor:middle;fill:#718077}.architecture-viewport a:hover .arch-node>rect,.architecture-viewport a:hover .arch-vehicle>rect{stroke:#25684c;stroke-width:2.5}.architecture-viewport a:focus-visible{outline:3px solid #b99650}.architecture-figure figcaption{margin:10px 0 0;font-size:11px;line-height:1.8;color:var(--muted)}.architecture-readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:0 22px 22px}.architecture-readout>div{border:1px solid var(--line);background:#fbfdfb;border-radius:8px;padding:12px 14px}.architecture-readout strong{font-size:13px}.architecture-readout p{font-size:12px;margin:6px 0 0}@media(max-width:760px){.architecture-legend{padding:0 18px 10px;gap:8px 16px;font-size:11px}.architecture-figure{margin:0 18px 16px}.architecture-scroll-hint{padding:0 18px 10px}.architecture-readout{grid-template-columns:1fr;padding:0 18px 18px;gap:9px}.architecture-viewport svg{min-width:1000px}}
+.notes-architecture{margin-bottom:20px}
+.architecture-legend{display:flex;gap:12px 22px;flex-wrap:wrap;padding:0 22px 10px;font-size:12px;color:var(--muted)}
+.architecture-legend>span{display:flex;gap:8px;align-items:center}
+.architecture-line{display:inline-block;width:28px;border-top:3px solid #0f766e}
+.architecture-line.report{border-color:#2563eb;border-top-style:dashed}
+.architecture-line.future{border-color:#94a3b8;border-top-style:dotted}
+.architecture-scroll-hint{font-size:11px;margin:0;padding:0 22px 10px;color:var(--muted)}
+.architecture-figure{margin:0 22px 18px}
+.architecture-viewport{border:1px solid var(--line);border-radius:12px;overflow:auto;background:#f8fafc;scrollbar-width:thin}
+.architecture-viewport svg{display:block;width:100%;min-width:960px;height:auto;font-family:'Segoe UI','Microsoft JhengHei',sans-serif}
+.architecture-viewport text{fill:#0f172a}
+.architecture-viewport .arch-lane-num{font-size:12px;font-weight:700;letter-spacing:.5px}
+.architecture-viewport .arch-lane-title{font-size:15px;font-weight:700}
+.architecture-viewport .arch-lane-sub{font-size:11px;fill:#64748b}
+.architecture-viewport .arch-heading{font-size:16px;font-weight:700;fill:#0f172a}
+.architecture-viewport .arch-label{font-size:14px;font-weight:600;fill:#0f172a}
+.architecture-viewport .arch-body{font-size:13px;fill:#334155}
+.architecture-viewport .arch-small{font-size:11.5px;fill:#64748b}
+.architecture-viewport .arch-port{font-size:13px;font-weight:700;fill:#0f766e}
+.architecture-viewport .arch-api{font-size:11px;font-family:Consolas,monospace;fill:#475569}
+.architecture-viewport .arch-tiny{font-size:11px;font-weight:700;fill:#0f766e}
+.architecture-viewport .arch-tiny-rep{font-size:11px;font-weight:700;fill:#2563eb}
+.arch-node>rect{stroke:#cbd5e1;stroke-width:1.5;fill:#ffffff}
+.arch-upstream>rect{fill:#faf5ff;stroke:#c4b5fd}
+.arch-operator>rect{fill:#f8fafc;stroke:#cbd5e1}
+.arch-gateway>rect{fill:#f0fdfa;stroke:#5eead4;stroke-width:2}
+.arch-wcs>rect{fill:#f0fdf4;stroke:#86efac}
+.arch-rcs>rect{fill:#eff6ff;stroke:#93c5fd}
+.arch-ecs>rect{fill:#fffbeb;stroke:#fcd34d}
+.arch-cmd path,.arch-cmd-single{fill:none;stroke:#0f766e;stroke-width:2.5;marker-end:url(#arch-arrow-cmd)}
+.arch-rep{fill:none;stroke:#2563eb;stroke-width:2.5;stroke-dasharray:7 5;marker-end:url(#arch-arrow-rep)}
+.arch-fut{fill:none;stroke:#94a3b8;stroke-width:2;stroke-dasharray:3 5;marker-end:url(#arch-arrow-fut)}
+.arch-pill>rect{fill:#ffffff;stroke:#99f6e4;stroke-width:1.2}
+.arch-pill text{font-size:11.5px;font-weight:600;fill:#0f766e}
+.arch-pill-rep>rect{stroke:#bfdbfe}
+.arch-pill-rep text{fill:#2563eb}
+.arch-vehicle-group>rect{fill:#eff6ff;stroke:#bfdbfe;stroke-width:1.5}
+.arch-vehicle>rect{fill:#ffffff;stroke:#93c5fd;stroke-width:1.5}
+.arch-vehicle text{text-anchor:middle}
+.arch-vehicle .arch-label{fill:#1d4ed8}
+.arch-equip-group>rect{fill:#fffbeb;stroke:#fde68a;stroke-width:1.5}
+.arch-chip rect{fill:#ffffff;stroke:#fcd34d}
+.arch-chip text{text-anchor:middle;font-size:12px;font-weight:600;fill:#92400e}
+.arch-planned>rect{fill:#f1f5f9;stroke:#94a3b8;stroke-dasharray:5 4}
+.arch-planned text{text-anchor:middle;fill:#475569}
+.architecture-viewport a:hover .arch-node>rect,.architecture-viewport a:hover .arch-vehicle>rect{stroke:#0f172a;stroke-width:2.4}
+.architecture-viewport a:focus-visible{outline:3px solid #2563eb}
+.architecture-figure figcaption{margin:10px 0 0;font-size:11.5px;line-height:1.7;color:var(--muted)}
+.arch-story{margin:0 22px 18px;padding:16px 18px;border:1px solid var(--line);border-radius:10px;background:#ffffff}
+.arch-story-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.arch-story-head h3{margin:0;font-size:15px;color:#0f172a}
+.arch-story-head span{font-size:12px;color:var(--muted)}
+.arch-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.arch-steps li{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#f8fafc}
+.arch-step-num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#0f172a;color:#ffffff;font-size:12px;font-weight:700}
+.arch-steps strong{display:block;font-size:13px;color:#0f172a;margin-bottom:4px}
+.arch-steps p{margin:0;font-size:12px;line-height:1.6;color:#475569}
+.architecture-readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:0 22px 22px}
+.architecture-readout>div{border:1px solid var(--line);background:#f8fafc;border-radius:10px;padding:13px 15px}
+.architecture-readout strong{font-size:13px;color:#0f172a}
+.architecture-readout p{font-size:12px;line-height:1.65;margin:6px 0 0;color:#475569}
+@media(max-width:960px){.arch-steps{grid-template-columns:1fr}}
+@media(max-width:760px){.architecture-legend{padding:0 16px 10px}.architecture-figure,.arch-story{margin:0 16px 16px}.architecture-scroll-hint{padding:0 16px 10px}.architecture-readout{grid-template-columns:1fr;padding:0 16px 18px;gap:10px}.architecture-viewport svg{min-width:1000px}}
 </style>

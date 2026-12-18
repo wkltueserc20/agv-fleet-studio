@@ -449,6 +449,7 @@ fn jobs_handler(r: &Request) -> Response {
         return ok(json!({"jobs":jobs["jobs"],"policy":jobs["policy"],"storage_error":jobs["storage_error"],"equipment":equipment.as_ref().ok(),"equipment_error":equipment.as_ref().err(),"traffic":traces,"attention":attention::snapshot(shared)}));
     }
     if r.method=="POST" && r.path=="/api/map-switched" {
+        if r.source!="rcs" { return error(403, "僅供 RCS 切換地圖同步使用"); }
         let mut s = shared.lock().unwrap();
         if s.storage_error.is_some() { return error(503, "WCS 儲存異常"); }
         let t = now();
@@ -470,6 +471,7 @@ fn jobs_handler(r: &Request) -> Response {
         return ok(json!({"ok": true, "canceled": canceled}));
     }
     if r.method=="POST" && matches!(r.path.as_str(), "/api/map-job-sync" | "/api/ebd-job-sync") {
+        if r.source!="rcs" { return error(403, "僅供 RCS 場域作業同步使用"); }
         #[derive(Deserialize)]
         struct MapJobSync {
             job_id: String,
@@ -699,6 +701,7 @@ fn equipment_handler(r: &Request) -> Response {
         return if s.storage_error.is_none(){ok(json!({"ok":true,"material_ready":v.material_ready}))}else{error(503,"批次信號保存失敗")};
     }
     if r.method=="POST" && matches!(r.path.as_str(), "/api/map-handshake" | "/api/ebd-handshake") {
+        if r.source!="rcs" { return error(403, "僅供 RCS 場域設備握手使用"); }
         #[derive(Deserialize)]struct MapOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String,#[serde(default)]vehicle_loaded:Option<bool>}
         let v:MapOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效設備交接資料");}

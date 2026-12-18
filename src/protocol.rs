@@ -162,6 +162,12 @@ struct Mission {
     reviews: Vec<review::Attempt>,
     #[serde(default)]
     attention_since: Option<u64>,
+    #[serde(default)]
+    custom_map_version: Option<u64>,
+    #[serde(default)]
+    custom_request_id: Option<String>,
+    #[serde(default)]
+    custom_task_id: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Receipt {
@@ -295,6 +301,92 @@ fn validate(p: &Plan) -> Result<(), (u16, String)> {
         ));
     }
     Ok(())
+}
+fn custom_map_has_node(stations_res: &Value, code: &str) -> bool {
+    let inner = stations_res.get("data").filter(|v| v.is_object()).unwrap_or(stations_res);
+    if inner["graph"]["nodes"].get(code).is_some() {
+        return true;
+    }
+    if let Some(by_tag) = inner["stations"]["by_tag"].as_object() {
+        if by_tag.contains_key(code) {
+            return true;
+        }
+        for v in by_tag.values() {
+            if v["code"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(code)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+fn custom_map_stations_list() -> Vec<Value> {
+    let Ok(res) = http(RCS, "GET", "/api/maps/active-stations", Value::Null) else {
+        return vec![];
+    };
+    let inner = res.get("data").filter(|v| v.is_object()).unwrap_or(&res);
+    let Some(by_tag) = inner["stations"]["by_tag"].as_object() else {
+        return vec![];
+    };
+    let mut list: Vec<Value> = by_tag
+        .iter()
+        .filter_map(|(tag, st)| {
+            let code = st["code"].as_str().filter(|s| !s.is_empty()).unwrap_or(tag);
+            let role = st["role"].as_str().unwrap_or("path");
+            if role == "path" && st["code"].as_str().unwrap_or("").is_empty() {
+                return None;
+            }
+            Some(json!({
+                "code": code,
+                "tag": tag,
+                "name": st["name"].as_str().unwrap_or(""),
+                "role": role,
+            }))
+        })
+        .collect();
+    list.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
+    list
+}
+fn validate_custom_map(p: &Plan, stations_res: &Value) -> Result<(), (u16, String)> {
+    if !identifier(&p.mission_code)
+        || p.steps.is_empty()
+        || !(1..=100).contains(&p.priority)
+        || (!p.extra.is_null() && !p.extra.is_object())
+    {
+        return Err((
+            400,
+            "missionCode, steps or priority (1..100) is invalid".into(),
+        ));
+    }
+    if p.robot_type.as_deref().is_some_and(|t| t != "LIFT") {
+        return Err((422, "Only simulated LIFT is supported".into()));
+    }
+    if p.robot_ids.iter().any(|id| vehicle_port(id).is_none()) {
+        return Err((400, "Unknown robotId".into()));
+    }
+    for step in &p.steps {
+        if step.target.r#type != "NODE" {
+            return Err((422, "Custom map v1 currently supports target.type = NODE only".into()));
+        }
+        if step.wait_for != "NONE" {
+            return Err((422, "Custom map v1 currently supports waitFor = NONE only".into()));
+        }
+        if !custom_map_has_node(stations_res, &step.target.code) {
+            return Err((400, format!("Unknown custom map node/station: {}", step.target.code)));
+        }
+    }
+    match p.steps.as_slice() {
+        [only] if only.action == "NONE" => Ok(()),
+        [pick, drop] if pick.action == "LIFT" && drop.action == "DROP" => {
+            if pick.target.code.eq_ignore_ascii_case(&drop.target.code) {
+                return Err((400, "LIFT and DROP targets must be different".into()));
+            }
+            Ok(())
+        }
+        _ => Err((
+            422,
+            "Custom map v1 supports 1-step MOVE (NONE) or 2-step TRANSPORT (LIFT -> DROP)".into(),
+        )),
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Command {
@@ -498,15 +590,93 @@ pub fn wcs_handler(r: &Request) -> Option<Response> {
 fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
     let p = c.path.trim_start_matches("/api/v1/");
     if c.method == "GET" && p == "capabilities" {
+        let custom_ver = operating_custom_map();
+        let stations = if custom_ver.is_some() {
+            json!(custom_map_stations_list())
+        } else {
+            Value::Null
+        };
         return success(
             rid,
             json!({"apiVersion":"1.0","robotTypes":["LIFT"],"extensions":[],"mode":"SIMULATION",
-            "coordinateUnit":"SCHEMATIC","thetaAvailable":false,"transport":"LOOPBACK_HTTP",
-            "targets":["NODE","AREA"],"areas":areas(),"actions":["NONE","LIFT","DROP"],"waitFor":["NONE","UPSTREAM"],
+            "mapMode":if custom_ver.is_some(){"CUSTOM_MAP"}else{"FIXED_MAP"},
+            "activeMapVersion":custom_ver,
+            "stations":stations,
+            "coordinateUnit":if custom_ver.is_some(){"MM"}else{"SCHEMATIC"},
+            "thetaAvailable":false,"transport":"LOOPBACK_HTTP",
+            "targets":if custom_ver.is_some(){json!(["NODE"])}else{json!(["NODE","AREA"])},
+            "areas":areas(),"actions":["NONE","LIFT","DROP"],
+            "waitFor":if custom_ver.is_some(){json!(["NONE"])}else{json!(["NONE","UPSTREAM"])},
             "cancelModes":["SAFE","FORCE"],"statusExtensions":["ATTENTION_REQUIRED","REVIEWING"],"recommendedPollSeconds":5}),
         );
     }
     if c.method == "GET" && (p == "robots" || p.starts_with("robots/")) {
+        if let Some(ver) = operating_custom_map() {
+            let robots: Vec<Value> = VEHICLES
+                .iter()
+                .map(|(vid, _)| {
+                    let m = s.missions.iter().find(|m| {
+                        m.client == c.client && m.robot.as_deref() == Some(*vid) && !terminal(m)
+                    });
+                    match http(RCS, "GET", &format!("/api/maps/simulation?vehicle={vid}"), Value::Null) {
+                        Ok(res) => {
+                            let sim = &res["simulation"];
+                            let st = sim["status"].as_str().unwrap_or("READY");
+                            let status = if st == "FAULTED" {
+                                "ERROR"
+                            } else if st == "MOVING" || m.is_some() {
+                                "BUSY"
+                            } else {
+                                "IDLE"
+                            };
+                            json!({
+                                "robotId": vid,
+                                "robotType": "LIFT",
+                                "status": status,
+                                "online": true,
+                                "battery": sim["battery"],
+                                "loaded": sim["loaded"] == true,
+                                "mapCode": format!("MAP-V{ver}"),
+                                "nodeCode": sim["current_node"],
+                                "x": sim["x"],
+                                "y": sim["y"],
+                                "theta": Value::Null,
+                                "missionCode": m.map(|m| &m.plan.mission_code),
+                                "updatedAt": sim["sample_at"].as_u64().map(iso),
+                                "coordinateUnit": "MM",
+                                "simulated": true
+                            })
+                        }
+                        Err(_) => json!({
+                            "robotId": vid,
+                            "robotType": "LIFT",
+                            "status": "OFFLINE",
+                            "online": false,
+                            "battery": Value::Null,
+                            "loaded": false,
+                            "mapCode": format!("MAP-V{ver}"),
+                            "nodeCode": Value::Null,
+                            "x": Value::Null,
+                            "y": Value::Null,
+                            "theta": Value::Null,
+                            "missionCode": m.map(|m| &m.plan.mission_code),
+                            "updatedAt": Value::Null,
+                            "coordinateUnit": "MM",
+                            "simulated": true
+                        }),
+                    }
+                })
+                .collect();
+            return if p == "robots" {
+                success(rid, json!(robots))
+            } else {
+                robots
+                    .into_iter()
+                    .find(|v| v["robotId"] == p.trim_start_matches("robots/"))
+                    .map(|v| success(rid, v))
+                    .unwrap_or_else(|| failure(404, "Robot not found", rid))
+            };
+        }
         let fleet = match http(RCS, "GET", "/api/vehicles", Value::Null) {
             Ok(v) => v,
             Err(_) => return failure(500, "RCS unavailable", rid),
@@ -534,7 +704,16 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
             Ok(p) => p,
             Err(e) => return failure(400, &format!("Invalid plan: {e}"), rid),
         };
-        if let Err((status, msg)) = validate(&plan) {
+        let custom_ver = operating_custom_map();
+        if let Some(_ver) = custom_ver {
+            let stations = match http(RCS, "GET", "/api/maps/active-stations", Value::Null) {
+                Ok(v) => v,
+                Err(_) => return failure(500, "Failed to read active custom map stations from RCS", rid),
+            };
+            if let Err((status, msg)) = validate_custom_map(&plan, &stations) {
+                return failure(status, &msg, rid);
+            }
+        } else if let Err((status, msg)) = validate(&plan) {
             return failure(status, &msg, rid);
         }
         if let Some(old) = s
@@ -554,9 +733,6 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
                 failure(409, "missionCode already used for a different plan", rid)
             };
         }
-        if operating_custom_map().is_some() {
-            return failure(409, "Active custom map simulation accepts requests at /api/maps/move", rid);
-        }
         if s.missions.len() >= 10000 {
             return failure(
                 409,
@@ -569,7 +745,7 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
             client: c.client.clone(),
             plan,
             status: "CREATED".into(),
-            stage: "ASSIGN".into(),
+            stage: if custom_ver.is_some() { "CUSTOM_DISPATCH" } else { "ASSIGN" }.into(),
             index: 0,
             robot: None,
             resolved: None,
@@ -584,6 +760,9 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
             tasks: vec![],
             reviews: vec![],
             attention_since: None,
+            custom_map_version: custom_ver,
+            custom_request_id: custom_ver.map(|_| uuid::Uuid::new_v4().to_string()),
+            custom_task_id: None,
         };
         let data = mission_json(&m);
         s.missions.push(m);
@@ -836,6 +1015,9 @@ fn advance(
     if m.cancel.is_some() {
         return cancel(m, events);
     }
+    if let Some(ver) = m.custom_map_version {
+        return advance_custom_map(m, ver, events);
+    }
     match m.stage.as_str() {
         "ASSIGN" => {
             let to = target(m);
@@ -1055,7 +1237,190 @@ fn advance(
     }
     Ok(())
 }
+fn advance_custom_map(
+    m: &mut Mission,
+    ver: u64,
+    events: &mut Vec<(&'static str, String)>,
+) -> Result<(), String> {
+    match m.stage.as_str() {
+        "CUSTOM_DISPATCH" => {
+            let req_id = m
+                .custom_request_id
+                .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+                .clone();
+            let priority = if m.plan.priority >= 80 { "URGENT" } else { "NORMAL" };
+            let requested_vehicle = m.plan.robot_ids.first().cloned();
+            let body = if m.plan.steps.len() == 2 {
+                json!({
+                    "version": ver,
+                    "request_id": req_id,
+                    "kind": "TRANSPORT",
+                    "from": m.plan.steps[0].target.code,
+                    "to": m.plan.steps[1].target.code,
+                    "vehicle_id": requested_vehicle,
+                    "priority": priority,
+                })
+            } else {
+                json!({
+                    "version": ver,
+                    "request_id": req_id,
+                    "kind": "MOVE",
+                    "from": "",
+                    "to": m.plan.steps[0].target.code,
+                    "vehicle_id": requested_vehicle,
+                    "priority": priority,
+                })
+            };
+            let (status, res) = http_response(RCS, "POST", "/api/maps/move", body)?;
+            if status >= 400 {
+                let err_msg = res["error"]
+                    .as_str()
+                    .unwrap_or("Custom map dispatch rejected by RCS")
+                    .to_owned();
+                m.status = "FAILED".into();
+                m.finished = Some(now());
+                m.error = Some(err_msg.clone());
+                events.push(("MISSION_FAILED", err_msg));
+                return Ok(());
+            }
+            if let Some(tid) = res["task_id"].as_str() {
+                m.custom_task_id = Some(tid.to_owned());
+                if !m.tasks.iter().any(|x| x == tid) {
+                    m.tasks.push(tid.to_owned());
+                }
+            }
+            m.robot = res["simulation"]["vehicle_id"]
+                .as_str()
+                .or(res["vehicle_id"].as_str())
+                .map(str::to_owned);
+            m.resolved = Some(m.plan.steps[0].target.code.clone());
+            m.stage = "CUSTOM_TRACK".into();
+            if res["queued"] == true {
+                m.status = "WAITING".into();
+                m.error = res["wait_reason"].as_str().map(str::to_owned);
+            } else {
+                m.status = "RUNNING".into();
+                m.error = None;
+            }
+            events.push(("MISSION_STARTED", "Custom map mission accepted by RCS".into()));
+            Ok(())
+        }
+        "CUSTOM_TRACK" => {
+            let state = http(RCS, "GET", "/api/state", Value::Null)?;
+            let task = state["tasks"].as_array().and_then(|ts| {
+                ts.iter().find(|t| {
+                    m.custom_task_id
+                        .as_deref()
+                        .is_some_and(|tid| t["id"].as_str() == Some(tid))
+                        || m.custom_request_id
+                            .as_deref()
+                            .is_some_and(|rid| t["request_id"].as_str() == Some(rid))
+                })
+            });
+            let Some(task) = task else {
+                return Err("Waiting for custom map task record in RCS".into());
+            };
+            if let Some(vid) = task["assigned_vehicle"].as_str() {
+                m.robot = Some(vid.to_owned());
+            }
+            let st = task["status"].as_str().unwrap_or("");
+            let phase = task["phase"].as_str().unwrap_or("");
+            if m.plan.steps.len() == 2 && (phase.contains("載料") || phase.contains("放料") || st == "COMPLETED") {
+                if m.index == 0 {
+                    events.push((
+                        "STEP_COMPLETED",
+                        format!("Pickup completed at {}; source station released", m.plan.steps[0].target.code),
+                    ));
+                }
+                m.index = 1;
+                m.resolved = Some(m.plan.steps[1].target.code.clone());
+                m.loaded = st != "COMPLETED";
+            }
+            match st {
+                "QUEUED" => {
+                    m.status = "WAITING".into();
+                    m.error = task["wait_reason"].as_str().map(str::to_owned);
+                }
+                "RUNNING" => {
+                    m.status = "RUNNING".into();
+                    m.error = None;
+                }
+                "COMPLETED" => {
+                    m.status = "COMPLETED".into();
+                    m.loaded = false;
+                    m.error = None;
+                    m.finished = Some(now());
+                    events.push(("MISSION_COMPLETED", "Custom map mission completed".into()));
+                }
+                "CANCELED" => {
+                    m.status = "CANCELLED".into();
+                    m.finished = Some(now());
+                    events.push(("MISSION_CANCELLED", "Custom map mission cancelled".into()));
+                }
+                "INTERRUPTED" | "FAULTED" => {
+                    let msg = if phase.is_empty() {
+                        "Custom map mission interrupted; manual verification required"
+                    } else {
+                        phase
+                    };
+                    attention(m, msg);
+                    events.push(("MISSION_ATTENTION_REQUIRED", msg.into()));
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
 fn cancel(m: &mut Mission, events: &mut Vec<(&'static str, String)>) -> Result<(), String> {
+    if m.custom_map_version.is_some() {
+        let Some(tid) = m.custom_task_id.clone() else {
+            m.status = "CANCELLED".into();
+            m.finished = Some(now());
+            events.push(("MISSION_CANCELLED", "Cancelled before custom map dispatch".into()));
+            return Ok(());
+        };
+        let _ = http_response(RCS, "POST", &format!("/api/cancel/{tid}"), json!({}));
+        let state = http(RCS, "GET", "/api/state", Value::Null)?;
+        if let Some(task) = state["tasks"]
+            .as_array()
+            .and_then(|ts| ts.iter().find(|t| t["id"].as_str() == Some(tid.as_str())))
+        {
+            match task["status"].as_str().unwrap_or("") {
+                "CANCELED" => {
+                    m.status = "CANCELLED".into();
+                    m.finished = Some(now());
+                    events.push(("MISSION_CANCELLED", "Custom map mission cancelled".into()));
+                    return Ok(());
+                }
+                "COMPLETED" => {
+                    m.status = "COMPLETED".into();
+                    m.loaded = false;
+                    m.finished = Some(now());
+                    events.push(("MISSION_COMPLETED", "Custom map mission already completed".into()));
+                    return Ok(());
+                }
+                "INTERRUPTED" | "FAULTED" => {
+                    let msg = task["phase"]
+                        .as_str()
+                        .unwrap_or("Custom map cancellation requires manual confirmation");
+                    attention(m, msg);
+                    events.push(("MISSION_ATTENTION_REQUIRED", msg.into()));
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if now().saturating_sub(m.cancel_at.unwrap_or(now())) > 60000 {
+            attention(m, "Custom map cancellation timed out; manual confirmation required");
+            events.push((
+                "MISSION_ATTENTION_REQUIRED",
+                "Custom map cancellation timed out".into(),
+            ));
+        }
+        return Ok(());
+    }
     if m.robot.is_none() {
         m.status = "CANCELLED".into();
         m.finished = Some(now());
