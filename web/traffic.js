@@ -30,8 +30,12 @@
     if (reply.ignored === true) return '收到回報，未套用更新';
     if (reply.duplicate === true || reply.code === 'DUPLICATE') return '重複請求 · 沿用既有紀錄';
     if (reply.accepted === false || reply.ok === false) return '接收方回報未接受';
-    if (isRcsQuery(t) && Number.isFinite(reply.battery)) {
-      return ['電量 '+reply.battery+'%',reply.current_node || reply.station,reply.phase].filter(Boolean).join(' · ');
+    if (isRcsQuery(t)) {
+      const sim = reply.simulation ?? reply;
+      const bat = Number.isFinite(sim.battery_percent) ? Math.round(sim.battery_percent) : (Number.isFinite(sim.battery) ? sim.battery : null);
+      if (bat !== null) {
+        return ['電量 '+bat+'%', sim.current_node || sim.station, sim.phase || sim.status].filter(Boolean).join(' · ');
+      }
     }
     if(t.path==='/api/heartbeat')return '心跳已驗收 · 序號 '+reply.seq;
     const record = reply.data ?? reply.task ?? reply.job ?? reply.interaction ?? reply;
@@ -67,17 +71,21 @@
       Array.isArray(body.robotIds) ? (body.robotIds.length ? body.robotIds.join('、') : steps ? '自動選車' : null) : null];
     return details.filter(Boolean).join(' · ') || (t.request == null ? '無請求本文' : '查看請求欄位');
   }
-  function isRcsQuery(t){return t.source==='rcs'&&t.target==='agv'&&t.method==='GET'&&t.path==='/api/state';}
+  function isRcsQuery(t){return t.source==='rcs'&&t.target==='agv'&&t.method==='GET'&&(t.path==='/api/state'||t.path==='/api/sim/map'||t.path==='/api/sim/ebd');}
   const hops = {
-    CREATE: {label:'下單', match:t=>t.path==='/api/tasks'&&t.target==='rcs'
-      ||t.path==='/api/jobs'&&t.target==='wcs'
-      ||t.path==='/api/v1/missions'&&t.target==='central'},
-    DISPATCH: {label:'RCS → AGV 派車', match:t=>t.source==='rcs'&&t.target==='agv'&&t.path==='/api/missions'},
+    CREATE: {label:'下單', match:t=>(t.path==='/api/tasks'&&t.target==='rcs')
+      ||(t.path==='/api/jobs'&&t.target==='wcs')
+      ||(t.path==='/api/v1/missions'&&t.target==='central')
+      ||t.path==='/api/maps/move'
+      ||(t.path==='/api/maps/simulation'&&['transport','move'].includes(t.request?.action))},
+    DISPATCH: {label:'RCS → AGV 派車', match:t=>t.source==='rcs'&&t.target==='agv'&&(t.path==='/api/missions'||t.path==='/api/sim/map'||t.path==='/api/sim/ebd')},
     REPORT: {label:'AGV → RCS 任務回報', match:t=>t.target==='rcs'&&t.path==='/api/events'
       &&(t.source==='agv'||t.source.startsWith('CT-SIM-'))},
-    EQUIPMENT: {label:'WCS → ECS 設備握手', match:t=>t.source==='wcs'&&t.target==='ecs'&&t.path==='/api/interactions'}
+    EQUIPMENT: {label:'WCS／RCS ↔ ECS 設備握手', match:t=>(t.target==='ecs'&&['/api/interactions','/api/map-handshake','/api/ebd-handshake','/api/equipment/sim/signals','/api/equipment/sim/batch-material'].includes(t.path))
+      ||(t.target==='wcs'&&['/api/map-job-sync','/api/ebd-job-sync'].includes(t.path))}
   };
   function matchesType(type, t) {
+    if (type==='ERROR') return Number(t.status)>=400;
     if (hops[type]) return t.method==='POST' && hops[type].match(t);
     if(t.path==='/api/heartbeat')return type==='HEARTBEAT'||type==='ALL';
     return type==='ALL' || (type==='V1' ? isV1(t) : type==='RCS_QUERY' ? isRcsQuery(t) : t.method===type);
@@ -107,10 +115,17 @@
   function openQueries(vehicle='all',trace=null){get('trace-task').value='all';get('trace-direction').value='all';get('trace-type').value='RCS_QUERY';get('trace-vehicle').value=vehicle;selected=trace?.id||traces.find(t=>isRcsQuery(t)&&(vehicle==='all'||traceCar(t)===vehicle))?.id||null;draw();}
   function pollingCards(){
     get('rcs-query-cards').replaceChildren();
-    ['CT-SIM-01','CT-SIM-02','CT-SIM-03'].forEach((id,i)=>{const trace=traces.find(t=>isRcsQuery(t)&&traceCar(t)===id);const card=document.createElement('button');card.type='button';card.className='rcs-query-card';card.dataset.vehicle=id;card.setAttribute('aria-pressed',String(trace?.id===selected));card.disabled=!trace;
-      const title=document.createElement('strong');title.textContent='RCS → '+id;const endpoint=document.createElement('code');endpoint.textContent='GET :'+(8212+i)+'/api/state';card.append(title,endpoint);
-      const info=document.createElement('span');info.textContent=trace?'HTTP '+trace.status+' · '+(trace.response?.phase||'已回應'):'等待第一筆接收端紀錄';const stamp=document.createElement('small');stamp.textContent=trace?'最近收到查詢：'+time(trace.received_at??trace.at):'尚無紀錄；請確認服務連線。';card.append(info,stamp);
-      if(trace){const meta=document.createElement('small');meta.textContent='位置 '+(trace.response?.current_node||trace.response?.station||'路段中')+' · 電量 '+(trace.response?.battery??'—')+'% · 點選看 JSON';card.append(meta);card.onclick=()=>{openQueries(id,trace);get('trace-detail').scrollIntoView({block:'nearest'});};}get('rcs-query-cards').append(card);
+    ['CT-SIM-01','CT-SIM-02','CT-SIM-03'].forEach((id,i)=>{
+      const trace=traces.find(t=>isRcsQuery(t)&&traceCar(t)===id&&(t.path==='/api/sim/map'||t.path==='/api/sim/ebd'))
+        ||traces.find(t=>isRcsQuery(t)&&traceCar(t)===id);
+      const card=document.createElement('button');card.type='button';card.className='rcs-query-card';card.dataset.vehicle=id;card.setAttribute('aria-pressed',String(trace?.id===selected));card.disabled=!trace;
+      const title=document.createElement('strong');title.textContent='RCS → '+id;const endpoint=document.createElement('code');endpoint.textContent='GET :'+(8212+i)+(trace?.path||'/api/state');card.append(title,endpoint);
+      const r=trace?.response?.simulation||trace?.response||{};
+      const phase=r.phase||r.status||'已回應';
+      const bat=Number.isFinite(r.battery_percent)?Math.round(r.battery_percent):(r.battery??'—');
+      const node=r.current_node||r.station||'路段中';
+      const info=document.createElement('span');info.textContent=trace?'HTTP '+trace.status+' · '+phase:'等待第一筆接收端紀錄';const stamp=document.createElement('small');stamp.textContent=trace?'最近收到查詢：'+time(trace.received_at??trace.at):'尚無紀錄；請確認服務連線。';card.append(info,stamp);
+      if(trace){const meta=document.createElement('small');meta.textContent='位置 '+node+' · 電量 '+bat+'% · 點選看 JSON';card.append(meta);card.onclick=()=>{openQueries(id,trace);get('trace-detail').scrollIntoView({block:'nearest'});};}get('rcs-query-cards').append(card);
     });
   }
   get('show-rcs-queries').onclick=()=>openQueries();
@@ -136,7 +151,14 @@
     if(t.path==='/api/attention/policy')return '操作員設定工作台黃／紅提醒門檻，立即套用目前清單；不更改作業狀態或釋放資源。';
     if(t.path==='/api/job-cancel')return 'WCS 請 RCS 停止這張作業新增任務、派車與路徑許可；不會直接解除用車或道路預約。';
     if(t.path==='/api/interactions/cancel-job')return 'WCS 請 ECS 停止未完成的模擬交接並阻止新增動作；已完成／待確認結果不回寫為取消。';
-    if(t.path==='/api/jobs')return t.target==='central'?'介接服務接收整張作業需求並交給 WCS；不是直接派車。':'WCS 建立或查詢整張作業，協調 RCS 與 ECS。';
+    if (t.path==='/api/maps/move') return t.target==='central'?'外部介接入口接收場域搬運／移動請求並轉交 RCS（單號前綴 EXT-）。':'RCS 依場域地圖有向路徑與安全包絡處理外部下單（單號前綴 EXT-）。';
+    if (t.path==='/api/maps/simulation') return t.method==='GET'?'讀取場域地圖多車模擬狀態。':'RCS 操作台派發場域搬運／移動／模擬控制指令（單號前綴 RCS-）。';
+    if (t.path==='/api/sim/map'||t.path==='/api/sim/ebd') return t.method==='GET'?'RCS 查詢模擬車於場域地圖的即時座標、電量與載貨狀態。':'RCS 下發場域路徑與控制指令給模擬車執行。';
+    if (t.path==='/api/map-handshake'||t.path==='/api/ebd-handshake') return 'RCS 與 ECS 執行雙邊防雙料取放料握手（驗證來源有料／目標無料／車輛載貨並翻轉物料信號）。';
+    if (t.path==='/api/map-job-sync'||t.path==='/api/ebd-job-sync') return 'RCS 同步場域搬運作業生命週期至 WCS 追蹤清單。';
+    if (t.path==='/api/logs') return '查詢每日輪替 JSONL 歷史日誌（RCS 事件或 ECS 機台信號）。';
+    if (t.path==='/api/equipment/sim/batch-material') return 'ECS 批次設定目前啟用地圖全部機台為有料或無料。';
+    if (t.path==='/api/jobs')return t.target==='central'?'介接服務接收整張作業需求並交給 WCS；不是直接派車。':'WCS 建立或查詢整張作業，協調 RCS 與 ECS。';
     if(t.path.startsWith('/api/job-'))return 'WCS 請 RCS 鎖定／解除整張作業使用的車輛；確保取料及送貨使用同一台車。';
     if(t.path==='/api/interactions')return 'WCS 請 ECS 執行模擬取料／放料握手，以 command_id 去重；回應包含允許與完成狀態。';
     if(t.path==='/api/equipment/sim/signals')return '操作員切換模擬機台信號，非實際 PLC 點位寫入。';
@@ -225,9 +247,11 @@
     const task=get('trace-task').value,type=get('trace-type').value,car=get('trace-vehicle').value;
     get('api-traffic').classList.toggle('query-view',type==='RCS_QUERY');
     const hop=get('trace-direction').value;
+    const q=(get('trace-search')?.value||'').trim().toLowerCase();
     document.querySelectorAll('[data-hop]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.hop===type)));
     const visible=traces.filter(t=>matchesType(type,t)
-      &&(hop==='all'||direction(t)===hop)&&(task==='all'||t.task_id===task||relatedJob(t)===task)&&(car==='all'||traceCar(t)===car));
+      &&(hop==='all'||direction(t)===hop)&&(task==='all'||t.task_id===task||relatedJob(t)===task)&&(car==='all'||traceCar(t)===car)
+      &&(!q||[t.method,t.path,t.status,t.task_id,t.job_id,traceCar(t),outcome(t),requestSummary(t),t.response?.error].join(' ').toLowerCase().includes(q)));
     get('trace-count').textContent=`符合 ${visible.length} 筆，顯示 ${Math.min(60,visible.length)} 筆`;
     get('trace-list').replaceChildren();
     if(!visible.length) {
@@ -245,7 +269,7 @@
       const summary=document.createElement('small');summary.className='trace-row-summary';summary.textContent=outcome(t);
       const info=document.createElement('div');info.className='trace-time';
       const stamp=document.createElement('time');stamp.textContent=time(t.received_at??t.at);stamp.dateTime=new Date(t.received_at??t.at).toISOString();
-      const status=document.createElement('span');status.textContent='HTTP '+t.status;
+      const status=document.createElement('span');status.textContent='HTTP '+t.status;if(Number(t.status)>=400)status.style.cssText='color:#b91c1c;font-weight:700';
       info.append(stamp,status);b.append(title,path,summary,info);b.onclick=()=>{selected=t.id;draw();};get('trace-list').append(b);
     });
     show(visible.find(t=>t.id===selected));milestone();get('trace-list').scrollTop=savedScroll;
@@ -290,4 +314,12 @@
   });
   get('trace-task').onchange=()=>{selected=null;draw();};get('trace-type').onchange=()=>{selected=null;draw();};get('trace-vehicle').onchange=()=>{selected=null;draw();};
   get('trace-direction').onchange=()=>{selected=null;draw();};
+  if(get('trace-search'))get('trace-search').oninput=()=>{selected=null;draw();};
+  const copyJson=(preId,btn)=>{
+    const text=get(preId)?.textContent||'';
+    if(!text||!navigator.clipboard)return;
+    navigator.clipboard.writeText(text).then(()=>{const orig=btn.textContent;btn.textContent='已複製 ✓';setTimeout(()=>{btn.textContent=orig;},1200);}).catch(()=>{});
+  };
+  if(get('copy-trace-req'))get('copy-trace-req').onclick=e=>copyJson('trace-request',e.currentTarget);
+  if(get('copy-trace-res'))get('copy-trace-res').onclick=e=>copyJson('trace-response',e.currentTarget);
 })();

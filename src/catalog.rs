@@ -40,15 +40,34 @@ pub fn catalog() -> Value {
     entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/activate","title":"啟用派車版本","direction":"操作畫面 → RCS","request":{"version":"目標版本","expected_active":"比較時的派車版本"},"response":{"active":"啟用後的版本 ID"},"notes":"限定相容模擬路網，且 RCS 暫停派發、車況與資源符合切換條件。"}));
     entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/stations","title":"查詢版本的站點與 Tag 對照","direction":"操作畫面 → RCS","request":{"id":"場域地圖 地圖版本 ID"},"response":{"graph":"該版路網","stations":"Tag 對照與編輯修訂號"}}));
     entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/stations","title":"儲存版本的站點與 Tag 對照","direction":"操作畫面 → RCS","request":{"version":"場域地圖 地圖版本 ID","tag":"點位編號","expected_revision":"編輯前的修訂號","action":"save 或 remove","mapping":"儲存時提供用途、代號、名稱與模擬車起點"},"response":{"stations":"最新 Tag 對照與修訂號"}}));
-    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/simulation","title":"查詢 場域地圖 單車模擬位置與到站","direction":"操作畫面 → RCS → AGV01","request":null,"response":{"simulation":"車端座標、經過路段、進度、到站時間"}}));
-    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/simulation","title":"派發 場域地圖 單車模擬任務","direction":"操作畫面 → RCS → AGV01","request":{"version":"場域地圖 地圖版本","revision":"站點修訂號","action":"move 或 reset","request_id":"UUID","target":"move 的目標 Tag"},"response":{"simulation":"AGV01 接單與進度"}}));
-    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/operating","title":"查詢 RCS 啟用地圖","direction":"操作畫面 → RCS","request":null,"response":{"data":"啟用版本、是否 場域地圖、是否開放派車"}}));
-    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/active-stations","title":"取得啟用 場域地圖 站點","direction":"操作畫面 → RCS","request":null,"response":{"data":"場域地圖 路網與站點對照"}}));
-    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/move","title":"建立 場域地圖 點到點模擬任務","direction":"操作畫面 → RCS","request":{"version":"啟用的 場域地圖 地圖版本","request_id":"UUID","from":"目前 Tag 或其站點代號","to":"目的地 Tag 或站點代號"},"response":{"data":"AGV01 確認派送及位置"}}));
-    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/operating","title":"讀取 RCS 啟用版本","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用版本、是否 場域地圖、是否開放派車"}}));
-    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/active-stations","title":"讀取可下單的 場域地圖 站點","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用地圖的站點代號與 Tag"}}));
-    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/simulation","title":"讀取 場域地圖 模擬進度","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"車端位置及到站結果"}}));
-    entries.push(json!({"scope":"internal","role":"central","method":"POST","path":"/api/maps/move","title":"提交 場域地圖 點到點模擬任務","direction":"操作畫面 → 介接入口 → RCS","request":{"version":"啟用的 場域地圖 地圖版本","request_id":"UUID","from":"目前 Tag 或其站點代號","to":"目的地 Tag 或站點代號"},"response":{"data":"RCS 核准的路徑與 AGV01 接單狀態"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/simulation","title":"查詢場域多車模擬位置與狀態","direction":"操作畫面 → RCS → 多台模擬 AGV","request":null,"response":{"simulation":"各車座標、經過路段、載貨、電量、進度與到站時間"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/simulation","title":"派發場域搬運／移動／模擬控制指令","direction":"操作畫面 → RCS → 模擬 AGV／ECS","request":{"version":"啟用場域地圖版本","revision":"站點修訂號","action":"transport / move / reset / speed / set_battery / clear_cargo / unlock_deadlock / reset_env","request_id":"UUID","from":"取料 Tag","to":"放料 Tag","priority":"NORMAL 或 URGENT"},"response":{"task_id":"RCS-xxxxxxxx","simulation":"派車或排隊結果"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/operating","title":"查詢 RCS 啟用地圖","direction":"操作畫面 → RCS","request":null,"response":{"data":"啟用版本、是否場域地圖、是否開放派車"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/active-stations","title":"取得啟用場域地圖站點","direction":"操作畫面 → RCS","request":null,"response":{"data":"場域路網與站點對照"}}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/move","title":"外部介接建立場域搬運／移動任務","direction":"外部介接入口 → RCS","request":{"version":"啟用場域地圖版本","request_id":"UUID","kind":"TRANSPORT 或 MOVE","from":"起點／取料 Tag 或代號","to":"終點／放料 Tag 或代號","priority":"NORMAL 或 URGENT"},"response":{"task_id":"EXT-xxxxxxxx","queued":false}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/operating","title":"讀取 RCS 啟用版本","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用版本、是否場域地圖、是否開放派車"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/active-stations","title":"讀取可下單的場域站點","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用地圖的站點代號與 Tag"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/simulation","title":"讀取場域多車模擬進度","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"各車位置、載貨與到站結果"}}));
+    entries.push(json!({"scope":"internal","role":"central","method":"POST","path":"/api/maps/move","title":"外部介接提交場域搬運／移動任務","direction":"操作畫面／外部系統 → 介接入口 → RCS","request":{"version":"啟用場域地圖版本","request_id":"UUID","kind":"TRANSPORT 或 MOVE","from":"起點／取料 Tag 或代號","to":"終點／放料 Tag 或代號","priority":"NORMAL 或 URGENT"},"response":{"task_id":"EXT-xxxxxxxx","queued":false}}));
+    entries.push(json!({"role":"rcs","method":"GET","path":"/api/logs","title":"查詢每日持久化 JSONL 日誌","direction":"操作畫面／介接入口 → RCS","request":{"service":"rcs 或 ecs","date":"YYYY-MM-DD（台北時間）","q":"可選關鍵字","limit":"1~1000（預設 300）"},"response":{"service":"rcs","date":"2026-12-16","total":12,"available_dates":["2026-12-16"],"entries":[]},"notes":"讀取 data/logs/{service}-{date}.jsonl，嚴格驗證日期格式防止路徑穿越；重啟與超過 150 筆即時緩衝後仍可完整查詢。"}));
+    entries.push(json!({"role":"central","method":"GET","path":"/api/logs","title":"代理查詢每日持久化 JSONL 日誌","direction":"操作畫面 → 介接入口 → RCS","request":{"service":"rcs 或 ecs","date":"YYYY-MM-DD（台北時間）","q":"可選關鍵字"},"response":{"service":"rcs","date":"2026-12-16","total":12,"available_dates":["2026-12-16"],"entries":[]},"notes":"唯讀轉發 RCS /api/logs，跨機部署時於介接入口即可查閱歷史日誌。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/map-job-sync","title":"同步場域搬運作業狀態至 WCS","direction":"RCS → WCS","request":{"job_id":"EXT-xxxxxxxx","request_id":"UUID","from":"TAG_11","to":"TAG_12","vehicle_id":"CT-SIM-01","step":"TO_SOURCE","status":"RUNNING","loaded":false,"message":"狀態更新"},"response":{"ok":true,"job_id":"EXT-xxxxxxxx"},"notes":"將場域地圖搬運生命週期（排隊／等料／取料／放料／完成／取消／異常）完整同步至 WCS 作業清單（保留 /api/ebd-job-sync 相容別名）。"}));
+    entries.push(json!({"role":"ecs","method":"POST","path":"/api/map-handshake","title":"場域搬運雙邊防雙料設備握手","direction":"RCS → ECS","request":{"command_id":"UUID-PICK","job_id":"EXT-xxxxxxxx","vehicle_id":"CT-SIM-01","station":"TAG_11","action":"PICK","vehicle_loaded":false},"response":{"interaction":{"status":"COMPLETED"},"duplicate":false},"notes":"驗證來源有料／目標無料防疊料／車輛載貨狀態並自動翻轉物料信號（保留 /api/ebd-handshake 相容別名）。"}));
+    entries.push(json!({"role":"ecs","method":"POST","path":"/api/equipment/sim/batch-material","title":"批次設定全部機台有料／無料","direction":"內部 ECS 操作頁 → ECS","request":{"material_ready":false},"response":{"ok":true,"material_ready":false},"notes":"一鍵將目前啟用地圖所有機台設為全部有料或全部無料，並寫入 ecs 每日 JSONL 稽核日誌。"}));
+    entries.push(json!({"role":"agv","method":"GET","path":"/api/sim/map","title":"讀取車端場域模擬即時狀態","direction":"RCS → AGV","request":null,"response":{"vehicle_id":"CT-SIM-01","status":"READY","current_node":"1","x":2460.0,"y":8160.0,"battery_percent":95.0,"loaded":false,"charging":false},"notes":"場域地圖模式下 RCS 輪詢各車即時座標、電量、載貨與剩餘路徑（保留 /api/sim/ebd 相容別名）。"}));
+    entries.push(json!({"role":"agv","method":"POST","path":"/api/sim/map","title":"下發車端場域路徑與控制指令","direction":"RCS → AGV","request":{"id":"UUID","task_id":"EXT-xxxxxxxx","version":3,"revision":38,"path":[["1",2460.0,8160.0],["11",12000.0,8160.0]],"pickup_index":1},"response":{"simulation":{"status":"MOVING","progress":0.0}},"notes":"RCS 下發場域搬運／移動／讓位／取消／故障／倍速／電量控制指令給模擬車（保留 /api/sim/ebd 相容別名）。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/map-switched","title":"通知 WCS 切換啟用地圖","direction":"RCS → WCS","request":{"version_id":3,"custom_map":true},"response":{"ok":true},"notes":"啟用地圖切換時由 RCS 主動通知 WCS 同步最新站點清單並清理跨地圖殘留作業。"}));
+    entries.push(json!({"role":"ecs","method":"POST","path":"/api/map-switched","title":"通知 ECS 切換啟用地圖","direction":"RCS → ECS","request":{"version_id":3,"custom_map":true,"stations":[]},"response":{"ok":true},"notes":"啟用地圖切換時由 RCS 主動通知 ECS 重建該地圖的機台信號表並寫入每日日誌。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/sim-spawns","title":"設定場域模擬車起始 Tag","direction":"地圖管理頁 → RCS","request":{"version":3,"spawns":{"CT-SIM-01":"1","CT-SIM-02":"2","CT-SIM-03":"13"}},"response":{"ok":true},"notes":"設定該場域地圖版本下三台模擬車的預設出生點位。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/versions/rename","title":"重新命名地圖版本","direction":"地圖管理頁 → RCS","request":{"id":3,"name":"新版本名稱"},"response":{"ok":true},"notes":"更新指定地圖版本的顯示名稱並持久化保存。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"POST","path":"/api/maps/versions/delete","title":"刪除未啟用的地圖版本","direction":"地圖管理頁 → RCS","request":{"id":4},"response":{"ok":true},"notes":"只允許刪除目前非啟用中的地圖版本，避免中斷現行派車。"}));
+    entries.push(json!({"scope":"internal","role":"rcs","method":"GET","path":"/api/maps/sample-preview","title":"掃描範例地圖預覽資源","direction":"操作畫面 → RCS","request":null,"response":{"samples":[]},"notes":"動態掃描本機範例地圖圖檔預覽（保留 /api/maps/ebd-preview 相容別名）。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/attention/claim","title":"認領／解除認領待確認作業","direction":"值班提醒頁 → WCS","request":{"job_id":"JOB-範例","operator":"值班員","claim":true},"response":{"ok":true},"notes":"標記目前由哪位值班員處理該筆待人工確認作業。"}));
+    entries.push(json!({"role":"wcs","method":"POST","path":"/api/attention/test-webhook","title":"測試值班告警 Webhook","direction":"值班提醒頁 → WCS","request":{"url":"https://example.invalid/hook"},"response":{"ok":true},"notes":"發送測試告警訊息驗證外部通知 Webhook 連通性。"}));
+    entries.push(json!({"role":"all","method":"GET","path":"/api/auth/me","title":"查詢目前登入身分與權限","direction":"操作畫面 → 本頁服務","request":null,"response":{"auth_enabled":false,"user":null},"notes":"確認系統是否啟用登入驗證與目前工作階段角色（observer / operator / admin）。"}));
+    entries.push(json!({"role":"all","method":"POST","path":"/api/auth/login","title":"帳號登入建立工作階段","direction":"登入畫面 → 本頁服務","request":{"username":"admin","password":"***"},"response":{"ok":true,"role":"admin"},"notes":"啟用帳號驗證模式時核對雜湊密碼並核發 HttpOnly Session Cookie。"}));
+    entries.push(json!({"role":"all","method":"POST","path":"/api/auth/logout","title":"登出清除工作階段","direction":"操作畫面 → 本頁服務","request":{},"response":{"ok":true},"notes":"撤銷目前登入 Session Cookie。"}));
+    entries.push(json!({"role":"all","method":"POST","path":"/api/auth/hash","title":"產生密碼雜湊（部署設定輔助）","direction":"管理員 → 本頁服務","request":{"password":"***"},"response":{"hash":"pbkdf2$..."},"notes":"產生用於環境變數或設定檔的安全密碼雜湊字串。"}));
     entries.push(json!({"role":"all","method":"GET","path":"/api/map","title":"讀取可行駛路網","direction":"操作畫面 → 本頁服務","request":null,"response":{"nodes":"站點與路口座標","edges":"含方向、示意長度的路段"},"notes":"RCS 回傳目前啟用的模擬路網與 version_id。位置與長度使用示意單位，實際路徑以 RCS 核准的 path 為準。"}));
     for role in ["rcs"] {
         entries.push(json!({"role":role,"method":"POST","path":"/api/roads/recover","title":"取消後的模擬車復歸","direction":"操作員 → RCS → 模擬車","request":{"vehicle_id":"CT-SIM-01","node":"P1"},"response":{"ok":true,"node":"P1","vehicle_id":"CT-SIM-01"},"notes":"僅供本機模擬：直接設定空閒車位置到 P1/P2/P3/I1/I2，並解除該車待確認的路徑預約。必須連線、無車端任務、回報送完；目標不得被其他車占用或預約。這是人工復歸，不是行駛或真車控制。正常讓位及搬運不使用此 API。"}));
@@ -169,7 +188,7 @@ pub fn catalog() -> Value {
             _ => 1,
         })
         .sum();
-    json!({"scope":"本機 Rust WCS／RCS／ECS 原型（不是海康 API）","services":[{"role":"wcs","port":8215},{"role":"ecs","port":8216},{"role":"central","service_name":"integration-service","display_name":"外部介接入口","port":8210},{"role":"rcs","port":8211},{"role":"agv","port":8212,"vehicle_id":"CT-SIM-01"},{"role":"agv","port":8213,"vehicle_id":"CT-SIM-02"},{"role":"agv","port":8214,"vehicle_id":"CT-SIM-03"}],"time_zone":"Asia/Taipei (UTC+08:00)","entry_count":entries.len(),"service_route_count":route_count,"entries":entries})
+    json!({"scope":"AGV Fleet Studio（WCS／RCS／ECS／外部介接入口）","services":[{"role":"wcs","port":8215},{"role":"ecs","port":8216},{"role":"central","service_name":"integration-service","display_name":"外部介接入口","port":8210},{"role":"rcs","port":8211},{"role":"agv","port":8212,"vehicle_id":"CT-SIM-01"},{"role":"agv","port":8213,"vehicle_id":"CT-SIM-02"},{"role":"agv","port":8214,"vehicle_id":"CT-SIM-03"}],"time_zone":"Asia/Taipei (UTC+08:00)","entry_count":entries.len(),"service_route_count":route_count,"entries":entries})
 }
 
 #[cfg(test)]
@@ -178,7 +197,7 @@ mod tests {
     fn inventory_has_unique_routes_and_correct_counts() {
         let v = super::catalog();
         let entries = v["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 107);
+        assert_eq!(entries.len(), 126);
         let mut keys = std::collections::HashSet::new();
         let mut count = 0;
         for e in entries {
@@ -191,6 +210,6 @@ mod tests {
                 1
             };
         }
-        assert_eq!(count, 145);
+        assert_eq!(count, 184);
     }
 }

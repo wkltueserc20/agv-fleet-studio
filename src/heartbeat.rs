@@ -112,19 +112,21 @@ pub(super) fn receive(state: &Shared<RcsState>, request: &Request) -> Response {
         return error(400, "心跳版本、時間或資料格式無效");
     }
     let mut state = state.lock().unwrap();
-    let Some(current) = state
-        .traffic
-        .observations
-        .iter()
-        .find(|car| car["vehicle_id"] == report.vehicle_id)
-    else {
-        return error(409, "等待 RCS 核對車端啟動識別");
-    };
-    if current["telemetry_version"] != VERSION
-        || current["boot_id"] != report.boot_id
-        || current["reconnect_pending"] == true
-    {
-        return error(409, "等待 RCS 核對車端啟動識別");
+    if state.maps.custom_map_id().is_none() {
+        let Some(current) = state
+            .traffic
+            .observations
+            .iter()
+            .find(|car| car["vehicle_id"] == report.vehicle_id)
+        else {
+            return error(409, "等待 RCS 核對車端啟動識別");
+        };
+        if current["telemetry_version"] != VERSION
+            || current["boot_id"] != report.boot_id
+            || current["reconnect_pending"] == true
+        {
+            return error(409, "等待 RCS 核對車端啟動識別");
+        }
     }
     if let Some(previous) = state.heartbeats.get(&report.vehicle_id) {
         if previous.report.boot_id == report.boot_id && report.seq <= previous.report.seq {

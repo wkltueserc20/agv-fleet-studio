@@ -100,6 +100,7 @@ try {
     }
     $tmpPidFile = Join-Path $runDir 'pids.tmp'
     ConvertTo-Json -InputObject @($started) | Set-Content -LiteralPath $tmpPidFile -Encoding UTF8
+    if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force }
     Move-Item -LiteralPath $tmpPidFile -Destination $pidFile -Force
     foreach ($entry in $started) {
         $ready = $false

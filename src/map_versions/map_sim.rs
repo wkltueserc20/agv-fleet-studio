@@ -74,6 +74,8 @@ struct RequestMove {
     revision: u64,
     request_id: String,
     #[serde(default)]
+    task_id: Option<String>,
+    #[serde(default)]
     vehicle_id: Option<String>,
     #[serde(default)]
     priority: Option<String>,
@@ -101,6 +103,8 @@ enum Action {
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Command {
     id: String,
+    #[serde(default)]
+    task_id: Option<String>,
     version: u64,
     revision: u64,
     expected: Option<String>,
@@ -139,6 +143,64 @@ struct Run {
 }
 
 static MOTION: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
+static LAST_MILESTONE: OnceLock<Mutex<(String, String, bool, u64)>> = OnceLock::new();
+
+pub(crate) fn poll_vehicle_milestone() -> Option<Value> {
+    let (sample, formal_task_id) = {
+        let guard = MOTION.get_or_init(|| Mutex::new(None)).lock().ok()?;
+        let run = guard.as_ref()?;
+        if run.command.reset || run.command.id.is_empty() {
+            return None;
+        }
+        (run.sample(), run.command.task_id.clone())
+    };
+    let cmd_id = sample["id"].as_str()?.to_owned();
+    let report_task_id = formal_task_id.unwrap_or_else(|| cmd_id.clone());
+    let raw_status = sample["status"].as_str()?;
+    let mapped_status = match raw_status {
+        "MOVING" => "RUNNING",
+        "ARRIVED" => "COMPLETED",
+        "CANCELED" => "CANCELED",
+        "FAULTED" => "FAULTED",
+        _ => return None,
+    };
+    let loaded = sample["loaded"].as_bool().unwrap_or(false);
+    let seq = {
+        let mut last = LAST_MILESTONE
+            .get_or_init(|| Mutex::new((String::new(), String::new(), false, 0)))
+            .lock()
+            .ok()?;
+        if last.0 == cmd_id && last.1 == mapped_status && last.2 == loaded {
+            return None;
+        }
+        let next_seq = if last.0 == cmd_id { last.3 + 1 } else { 1 };
+        *last = (cmd_id.clone(), mapped_status.to_owned(), loaded, next_seq);
+        next_seq
+    };
+    let progress = sample["progress"].as_f64().unwrap_or(0.0).round().clamp(0.0, 100.0) as u32;
+    let phase = sample["phase"].as_str().unwrap_or("執行中（場域模擬）");
+    let fault = if mapped_status == "FAULTED" {
+        Some(json!({
+            "code": "MAP_SIM_FAULT",
+            "at": now(),
+            "x": sample["x"].as_f64().unwrap_or(0.0),
+            "y": sample["y"].as_f64().unwrap_or(0.0),
+            "node": sample["current_node"].as_str(),
+            "road_edge": Value::Null,
+        }))
+    } else {
+        None
+    };
+    Some(json!({
+        "task_id": report_task_id,
+        "vehicle_id": vehicle_id(),
+        "seq": seq,
+        "status": mapped_status,
+        "progress": progress,
+        "phase": phase,
+        "fault": fault,
+    }))
+}
 const BATTERY_DRAIN_PER_MM: f64 = 0.0004;
 const BATTERY_CHARGE_PER_SEC: f64 = 2.5;
 const DEFAULT_MAP_BATTERY: f64 = 85.0;
@@ -373,6 +435,7 @@ pub(crate) fn vehicle(request: &Request) -> Response {
         let stop_point = path[stop_idx].clone();
         let next_cmd = Command {
             id: command.id,
+            task_id: command.task_id.or_else(|| current.command.task_id.clone()),
             version: current.command.version,
             revision: current.command.revision,
             expected: Some(current.command.id.clone()),
@@ -860,6 +923,7 @@ fn reset_vehicle(version: &Version, vid: &str, spawn: &str, current: &Value, id:
         vid,
         Command {
             id,
+            task_id: None,
             version: version.id,
             revision: version.stations.revision,
             expected: current["id"].as_str().map(str::to_owned),
@@ -892,6 +956,7 @@ fn recover_vehicle(version: &Version, vid: &str, current: &Value, id: String) ->
         vid,
         Command {
             id,
+            task_id: None,
             version: version.id,
             revision: version.stations.revision,
             expected: current["id"].as_str().map(str::to_owned),
@@ -964,6 +1029,7 @@ fn submit(
                 vid,
                 Command {
                     id: movement.request_id,
+                    task_id: movement.task_id,
                     version: version.id,
                     revision: version.stations.revision,
                     expected: current["id"].as_str().map(str::to_owned),
@@ -992,6 +1058,7 @@ fn submit(
                 vid,
                 Command {
                     id: movement.request_id,
+                    task_id: movement.task_id,
                     version: version.id,
                     revision: version.stations.revision,
                     expected: current["id"].as_str().map(str::to_owned),
@@ -1017,6 +1084,7 @@ fn submit(
                 vid,
                 Command {
                     id: movement.request_id,
+                    task_id: movement.task_id,
                     version: version.id,
                     revision: version.stations.revision,
                     expected: current["id"].as_str().map(str::to_owned),
@@ -1039,6 +1107,7 @@ fn submit(
                 vid,
                 Command {
                     id: movement.request_id,
+                    task_id: movement.task_id,
                     version: version.id,
                     revision: version.stations.revision,
                     expected: current["id"].as_str().map(str::to_owned),
@@ -1224,6 +1293,7 @@ fn submit(
         vid,
         Command {
             id: movement.request_id,
+            task_id: movement.task_id,
             version: version.id,
             revision: version.stations.revision,
             expected: current["id"].as_str().map(str::to_owned),
@@ -1786,6 +1856,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 version: version.id,
                 revision: version.stations.revision,
                 request_id: req_id.clone(),
+                task_id: Some(format!("CHG-{}", req_id.get(..8).unwrap_or(&req_id))),
                 vehicle_id: Some(vid.clone()),
                 priority: Some("URGENT".into()),
                 action: Action::Move { target: chg_tag.clone() },
@@ -1904,6 +1975,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 version: version.id,
                 revision: version.stations.revision,
                 request_id: req_id.clone(),
+                task_id: Some(tid.clone()),
                 vehicle_id: Some(vid.clone()),
                 priority: Some(prio),
                 action,
@@ -2107,6 +2179,7 @@ fn yield_blockers_for_corridor(
                 version: version.id,
                 revision: version.stations.revision,
                 request_id: y_req.clone(),
+                task_id: Some(format!("YLD-{}", y_req.get(..8).unwrap_or(&y_req))),
                 vehicle_id: Some(blocker_id.clone()),
                 priority: Some("URGENT".into()),
                 action: Action::Move { target: y_tag.clone() },
@@ -2326,6 +2399,7 @@ fn try_auto_yield_and_queue(
                 version: version.id,
                 revision: version.stations.revision,
                 request_id: y_req.clone(),
+                task_id: Some(format!("YLD-{}", y_req.get(..8).unwrap_or(&y_req))),
                 vehicle_id: Some(blocker_id.clone()),
                 priority: Some("URGENT".into()),
                 action: Action::Move { target: y_tag.clone() },
@@ -2480,6 +2554,7 @@ pub(crate) fn cancel_task(shared: &Shared<RcsState>, task_id: &str) -> Response 
             version: version.id,
             revision: version.stations.revision,
             request_id: uuid::Uuid::new_v4().to_string(),
+            task_id: Some(task_id.to_owned()),
             vehicle_id: Some(vid.clone()),
             priority: None,
             action: Action::Cancel,
@@ -2671,6 +2746,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 vid,
                 Command {
                     id: uuid::Uuid::new_v4().to_string(),
+                    task_id: None,
                     version: version_clone.id,
                     revision: version_clone.stations.revision,
                     expected: None,
@@ -2907,6 +2983,13 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 "RCS",
             );
         }
+    }
+    let mut movement = movement;
+    if movement.task_id.is_none() && task_meta.is_some() {
+        movement.task_id = Some(format!(
+            "RCS-{}",
+            movement.request_id.get(..8).unwrap_or(&movement.request_id)
+        ));
     }
     let reply = submit(&version_clone, &vid, movement, None, bench);
     if reply.code == 409 {
@@ -3197,6 +3280,10 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             version: version_clone.id,
             revision: version_clone.stations.revision,
             request_id: input.request_id,
+            task_id: Some(format!(
+                "EXT-{}",
+                req_id_copy.get(..8).unwrap_or(&req_id_copy)
+            )),
             vehicle_id: Some(vid.clone()),
             priority: input.priority.clone(),
             action,
@@ -3388,6 +3475,7 @@ mod tests {
     fn agv_arrival_reports_exact_destination_and_time() {
         let command = Command {
             id: "test".into(),
+            task_id: None,
             version: 3,
             revision: 19,
             expected: None,
@@ -3417,6 +3505,7 @@ mod tests {
     fn ebd_transport_and_battery_and_progressive_release() {
         let command = Command {
             id: "transport-test".into(),
+            task_id: None,
             version: 3,
             revision: 1,
             expected: None,
@@ -3482,6 +3571,7 @@ mod tests {
     fn ebd_cancel_preserves_loaded_cargo_until_cleared() {
         let cmd = Command {
             id: "cancel-loaded".into(),
+            task_id: None,
             version: 3,
             revision: 1,
             expected: None,
@@ -3509,6 +3599,7 @@ mod tests {
     fn ebd_speed_change_never_rewinds_distance() {
         let cmd = Command {
             id: "speed-test".into(),
+            task_id: None,
             version: 1,
             revision: 1,
             expected: None,

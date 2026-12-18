@@ -644,8 +644,9 @@ fn record_trace(
     if !req.path.starts_with("/api/")
         || matches!(
             req.path.as_str(),
-            "/api/snapshot" | "/api/maps/simulation" | "/api/maps/operating" | "/api/traces" | "/api/catalog" | "/api/dashboard" | "/api/workflow"
+            "/api/snapshot" | "/api/maps/operating" | "/api/traces" | "/api/catalog" | "/api/dashboard" | "/api/workflow"
         )
+        || (req.method == "GET" && req.path == "/api/maps/simulation")
     {
         return;
     }
@@ -674,14 +675,16 @@ fn record_trace(
     }
     let request = trace_value(&req.body);
     let response = trace_value(&res.body);
-    let task_id = request["task_id"]
+    let task_id = response["task_id"]
         .as_str()
         .or(response["task"]["id"].as_str())
+        .or(request["task_id"].as_str())
         .map(str::to_owned)
         .or_else(|| req.path.strip_prefix("/api/cancel/").map(str::to_owned));
     let trace_vehicle = request["vehicle_id"]
         .as_str()
         .or(response["vehicle_id"].as_str())
+        .or(response["simulation"]["vehicle_id"].as_str())
         .or(response["task"]["assigned_vehicle"].as_str())
         .map(str::to_owned)
         .or_else(|| {
@@ -721,12 +724,15 @@ fn record_trace(
         duration_ms,
         write_error,
     });
-    // Independent retention: state polling must not evict the task trace immediately.
-    let (mut control, mut query) = (0, 0);
+    // Independent retention: routine GET polling and POST /api/heartbeat must never evict real task/order traces.
+    let (mut control, mut query, mut heartbeat) = (0, 0, 0);
     traces.retain(|t| {
         if t.method == "GET" {
             query += 1;
             query <= 20
+        } else if t.path == "/api/heartbeat" {
+            heartbeat += 1;
+            heartbeat <= 20
         } else {
             control += 1;
             control <= 160
@@ -1356,6 +1362,25 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 return error(400, "無效的回報狀態");
             }
             let mut s = s.lock().unwrap();
+            if s.maps.custom_map_id().is_some() {
+                if let Some(t) = s.tasks.iter().find(|t| t.id == c.task_id || t.request_id == c.task_id) {
+                    return ok(json!({
+                        "ok": true,
+                        "task_id": t.id,
+                        "vehicle_id": c.vehicle_id,
+                        "status": c.status,
+                        "progress": c.progress,
+                        "phase": c.phase
+                    }));
+                }
+                return ok(json!({
+                    "ok": true,
+                    "vehicle_id": c.vehicle_id,
+                    "status": c.status,
+                    "progress": c.progress,
+                    "phase": c.phase
+                }));
+            }
             let Some(i) = s.tasks.iter().position(|t| t.id == c.task_id) else {
                 return error(404, "找不到任務");
             };
@@ -1858,6 +1883,9 @@ fn dispatch_loop(s: Shared<RcsState>) {
 fn vehicle_loop(s: Shared<Vehicle>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(500));
+        if let Some(ev) = map_versions::map_sim::poll_vehicle_milestone() {
+            let _ = http(RCS, "POST", "/api/events", ev);
+        }
         let entry_request = {
             let v = s.lock().unwrap();
             v.active
