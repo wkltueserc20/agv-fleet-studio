@@ -1484,8 +1484,40 @@ fn vehicle_json(v: &Vehicle) -> Value {
 }
 fn agv_handler(s: &Shared<Vehicle>, r: &Request) -> Response {
     if r.method == "GET" && r.path == "/api/snapshot" {
-        let vehicle = vehicle_json(&s.lock().unwrap());
-        return ok(json!({"role":"agv","rcs":null,"rcs_error":null,
+        let mut vehicle = vehicle_json(&s.lock().unwrap());
+        let mut rcs_view = Value::Null;
+        if let Some(sim) = map_versions::map_sim::vehicle_live_sample() {
+            vehicle["x"] = sim["x"].clone();
+            vehicle["y"] = sim["y"].clone();
+            vehicle["current_node"] = sim["current_node"].clone();
+            vehicle["battery"] = sim["battery"].clone();
+            vehicle["battery_percent"] = sim["battery_percent"].clone();
+            vehicle["loaded"] = sim["loaded"].clone();
+            vehicle["phase"] = sim["phase"].clone();
+            vehicle["progress"] = sim["progress"].clone();
+            vehicle["charging"] = sim["charging"].clone();
+            if sim["status"].as_str() == Some("MOVING") {
+                vehicle["active"] = json!({
+                    "task_id": sim["id"],
+                    "phase": sim["phase"],
+                    "progress": sim["progress"],
+                    "path": sim["path"],
+                });
+            } else {
+                vehicle["active"] = Value::Null;
+            }
+            if let Ok(map_graph) = http(RCS, "GET", "/api/map", Value::Null) {
+                rcs_view = json!({
+                    "role": "rcs",
+                    "tasks": [],
+                    "events": [],
+                    "auto_dispatch": true,
+                    "roads": { "graph": map_graph, "reservations": [] },
+                    "stations": { "stations": [] },
+                });
+            }
+        }
+        return ok(json!({"role":"agv","rcs":rcs_view,"rcs_error":null,
             "vehicle":vehicle,"vehicle_error":null,"vehicles":[vehicle],
             "traffic":trace_store().lock().unwrap().iter().cloned().collect::<Vec<_>>()}));
     }

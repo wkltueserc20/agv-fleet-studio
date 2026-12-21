@@ -123,6 +123,26 @@ function renderConsole(s){
     const st=document.createElement('span');st.className='badge '+(task.status||'');st.textContent=task.wait_reason?'等待進站':(labels[task.status]||task.status);
     const pct=document.createElement('span');pct.className='job-progress';pct.textContent=task.progress+'%';
     meta.append(car,st,pct);
+    if(isActive&&role!=='agv'){
+      const cancelBtn=document.createElement('span');
+      cancelBtn.className='job-cancel-btn';
+      cancelBtn.role='button';
+      cancelBtn.tabIndex=0;
+      cancelBtn.title='取消此任務（'+task.id+'）';
+      cancelBtn.textContent='取消';
+      const doCancel=async e=>{
+        e.stopPropagation();
+        e.preventDefault();
+        try{
+          await api('/api/cancel/'+encodeURIComponent(task.id),{});
+          message('已取消任務：'+task.id);
+          await pollOnce();
+        }catch(err){message('取消失敗：'+err.message,true);}
+      };
+      cancelBtn.onclick=doCancel;
+      cancelBtn.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')doCancel(e);};
+      meta.append(cancelBtn);
+    }
     b.append(main,meta);
     b.onclick=()=>{trackTask(task.id);};
     $('current-jobs').append(b);

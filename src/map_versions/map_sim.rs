@@ -145,6 +145,12 @@ struct Run {
 static MOTION: OnceLock<Mutex<Option<Run>>> = OnceLock::new();
 static LAST_MILESTONE: OnceLock<Mutex<(String, String, bool, u64)>> = OnceLock::new();
 
+pub(crate) fn vehicle_live_sample() -> Option<Value> {
+    let guard = MOTION.get_or_init(|| Mutex::new(None)).lock().ok()?;
+    let run = guard.as_ref()?;
+    Some(run.sample())
+}
+
 pub(crate) fn poll_vehicle_milestone() -> Option<Value> {
     let (sample, formal_task_id) = {
         let guard = MOTION.get_or_init(|| Mutex::new(None)).lock().ok()?;
@@ -1468,8 +1474,12 @@ fn queue_unassigned_task(
     to_tag: &str,
     priority: &str,
     source_prefix: &str,
+    wait_reason_override: Option<&str>,
 ) -> Response {
-    let reason = "所有可用車輛忙碌中，已排入佇列等待空閒車";
+    let reason = wait_reason_override
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("所有可用車輛忙碌中，已排入佇列等待空閒車");
+    let display_from = if kind == "MOVE" { "待派車" } else { from_tag };
     let tid = {
         let mut state = shared.lock().unwrap();
         let t = now();
@@ -1485,7 +1495,7 @@ fn queue_unassigned_task(
                 allow_loaded: false,
                 charge_move: false,
                 request_id: req_id.to_owned(),
-                from: from_tag.to_owned(),
+                from: display_from.to_owned(),
                 to: to_tag.to_owned(),
                 status: "QUEUED".into(),
                 progress: 0,
@@ -1503,7 +1513,7 @@ fn queue_unassigned_task(
                 timing: TaskTiming::default(),
                 routes: Vec::new(),
             });
-            log_event(&mut state, &tid, &format!("任務已進入排隊佇列（{from_tag} → {to_tag}）：{reason}"));
+            log_event(&mut state, &tid, &format!("任務已進入排隊佇列（{display_from} → {to_tag}）：{reason}"));
             save(&mut state);
         }
         tid
@@ -1990,11 +2000,21 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 .as_str()
                 .unwrap_or("執行中（場域模擬）")
                 .to_owned();
+            let actual_start = body["simulation"]["path"]
+                .as_array()
+                .and_then(|p| p.first())
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let mut state = shared.lock().unwrap();
             if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
                 let t = now();
                 task.status = "RUNNING".into();
                 task.assigned_vehicle = Some(vid.clone());
+                if kind == "MOVE" {
+                    if let Some(start_node) = actual_start.as_deref() {
+                        task.from = start_node.to_owned();
+                    }
+                }
                 task.wait_reason = None;
                 task.wait_since = None;
                 task.phase = phase;
@@ -2016,15 +2036,32 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
         } else if reply.code == 400 {
             let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
             let err_msg = err_body["error"].as_str().unwrap_or("任務參數無效").to_owned();
+            let already_there = kind == "MOVE" && (err_msg.contains("已在") || err_msg.contains("相同") || err_msg.contains("目的地"));
             let mut state = shared.lock().unwrap();
+            let mut log_msg = None;
             if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
-                task.status = "FAILED".into();
-                task.phase = err_msg.clone();
-                task.note = err_msg.clone();
+                let t = now();
+                if already_there {
+                    task.status = "COMPLETED".into();
+                    task.progress = 100;
+                    task.assigned_vehicle = Some(vid.clone());
+                    task.from = to_tag.clone();
+                    task.phase = "車輛已在目的地站點（自動完成）".into();
+                    task.note = err_msg.clone();
+                    task.timing.completed_at = Some(t);
+                    log_msg = Some(format!("{vid} 已在目的地 {to_tag}，自動結案"));
+                } else {
+                    task.status = "FAILED".into();
+                    task.phase = err_msg.clone();
+                    task.note = err_msg.clone();
+                    log_msg = Some(format!("任務中止（參數無效）：{err_msg}"));
+                }
                 task.wait_reason = None;
                 task.wait_since = None;
-                task.updated_at = now();
-                log_event(&mut state, &tid, &format!("任務中止（參數無效）：{err_msg}"));
+                task.updated_at = t;
+            }
+            if let Some(msg) = log_msg {
+                log_event(&mut state, &tid, &msg);
                 save(&mut state);
             }
             if kind == "TRANSPORT" {
@@ -2949,7 +2986,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
             Ok(chosen) => chosen,
             Err(reason) if reason.contains("目前沒有空閒的模擬車輛") => {
                 let f_tag = from_opt.as_deref().unwrap_or(tgt.as_str());
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, tgt, &req_priority, "RCS");
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, tgt, &req_priority, "RCS", None);
             }
             Err(reason) => return error(409, &reason),
         }
@@ -3019,7 +3056,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
                 let err_msg = err_body["error"].as_str().unwrap_or("");
                 if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
                     let f_tag = from_opt.as_deref().unwrap_or(to_tag.as_str());
-                    return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, to_tag, &req_priority, "RCS");
+                    return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, f_tag, to_tag, &req_priority, "RCS", Some(err_msg));
                 }
             }
         }
@@ -3226,7 +3263,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                     "NORMAL"
                 };
                 let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT");
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", None);
             }
             Err(reason) => return error(409, &reason),
         }
@@ -3331,7 +3368,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
             let err_msg = err_body["error"].as_str().unwrap_or("");
             if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT");
+                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", Some(err_msg));
             }
         }
     }

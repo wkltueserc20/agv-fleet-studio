@@ -46,7 +46,16 @@ function renderWorkflow(v){
   if(ecsLight){ecsLight.hidden=role==='agv';const ecsOk=Boolean(v.equipment)&&!v.equipment_error&&!v.equipment?.storage_error;ecsLight.className=ecsOk?'online':'offline';ecsLight.textContent=ecsOk?'ECS 已連線':'ECS 未連線';}
   $('workflow-status').textContent=v.storage_error?'WCS 儲存異常：'+v.storage_error:v.equipment_error?'ECS 未連線：'+v.equipment_error:v.equipment?.storage_error?'ECS 儲存異常：'+v.equipment.storage_error:'WCS 已連線 · ECS '+(v.equipment?'已連線':'未連線')+' · '+allList.length+' 張作業';
   const detail=$('workflow-detail');const historyOpen=detail.querySelector('details')?.open;detail.replaceChildren();
-  if(nonWcsTaskNotice){const note=document.createElement('p');note.className='sub workflow-non-wcs-note';note.textContent=nonWcsTaskNotice;detail.append(note);}
+  let activeNotice=nonWcsTaskNotice;
+  if(!activeNotice&&typeof trackedTask==='string'&&trackedTask&&snapshot?.rcs?.tasks){
+    const curTask=snapshot.rcs.tasks.find(t=>t.id===trackedTask);
+    const hasWcs=curTask&&allList.some(j=>j.id===curTask.id||(curTask.job_id&&j.id===curTask.job_id)||(Array.isArray(j.task_ids)&&j.task_ids.includes(curTask.id)));
+    if(curTask&&!hasWcs){
+      const kLabel=typeof taskKindLabel==='function'?taskKindLabel(curTask.kind,curTask.job_id,curTask.charge_move):'非搬運任務';
+      activeNotice='目前追蹤的 RCS 任務（'+curTask.id+'）為「'+kLabel+'」，不經過 WCS／ECS 取放料流程；以下獨立顯示最近一筆 WCS 搬運作業。';
+    }
+  }
+  if(activeNotice){const note=document.createElement('p');note.className='sub workflow-non-wcs-note';note.textContent=activeNotice;detail.append(note);}
   const j=list.find(j=>j.id===selectedWorkflow);if(!j){const empty=document.createElement('p');empty.className='sub';empty.textContent='選擇「整張搬運作業」下單後，在此追蹤設備等待與車輛任務。';detail.append(empty);return;}
   const child=j.task_ids[j.task_ids.length-1];if(child&&child!==lastWorkflowTask){lastWorkflowTask=child;if(typeof trackedTask==='undefined'||trackedTask!==child)trackTask(child);}
   const title=document.createElement('h3');title.className='kind-inline-row';if(typeof taskKindPill==='function')title.append(taskKindPill('TRANSPORT',null,false));title.append(document.createTextNode(j.from+' → '+j.to+' · '+(j.paused?'流程暫停':j.status==='COMPLETED'?'作業完成':j.status==='CANCELED'?'已取消':j.status==='RESUMING'?'接續核對中':j.status==='RECOVERING'?'人工復歸中':j.status==='CANCELING'?'取消中':j.status==='INTERRUPTED'?'待人工確認':(j.status==='WAITING'?'等待：':'')+(workflowSteps[j.step]||j.step))));detail.append(title);

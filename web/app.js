@@ -549,6 +549,7 @@ function render(s){
   if(r){
     const ebdActive=r.roads?.graph?.units==='mm';
     if(ebdActive!==lastEbdMode){lastEbdMode=ebdActive;updateTaskKind();}
+    else if(typeof updateOrderSummary==='function')updateOrderSummary();
     $('dispatch-mode').textContent=r.auto_dispatch?'自動派車已開啟':'自動派車已暫停';
     $('dispatch-toggle').textContent=r.auto_dispatch?'暫停新任務派發':'開啟自動派車';
     const spdBox=$('sim-speed-switch');
@@ -672,19 +673,79 @@ async function poll(){
   setTimeout(poll,fast?250:850);
 }
 function busyControls(value){busy=value;$('submit').disabled=value;$('demo-batch').disabled=value;const r=$('ebd-reset');if(r)r.disabled=value;}
+let submitCooldownUntil=0,confirmPendingKey='',confirmTimer=0;
+function findActiveDuplicateTask(){
+  const tasks=snapshot?.rcs?.tasks||[];
+  const ebd=isEbdMap();
+  const isTransport=$('task-kind')?.value==='WORKFLOW';
+  const kind=ebd?(isTransport?'TRANSPORT':'MOVE'):(isTransport?'TRANSPORT':'MOVE');
+  const from=$('from')?.value||'';
+  const to=$('to')?.value||'';
+  const vid=$('requested-vehicle')?.value||'';
+  return tasks.find(t=>{
+    if(!['QUEUED','RUNNING','DISPATCHING'].includes(t.status))return false;
+    if(t.to!==to)return false;
+    if(ebd){
+      if(t.kind!==kind)return false;
+      if(isTransport&&t.from!==from)return false;
+    }else{
+      if(t.from!==from)return false;
+    }
+    if(vid&&(t.assigned_vehicle||t.requested_vehicle)&&(t.assigned_vehicle!==vid&&t.requested_vehicle!==vid))return false;
+    return true;
+  })||null;
+}
+function resetOrderConfirm(){
+  if(confirmTimer){clearTimeout(confirmTimer);confirmTimer=0;}
+  const wasPending=Boolean(confirmPendingKey);
+  confirmPendingKey='';
+  const btn=$('submit');
+  if(btn)btn.classList.remove('confirm-ready','confirm-warn');
+  if(wasPending&&!busy)updateTaskKind();
+  updateOrderSummary();
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&confirmPendingKey)resetOrderConfirm();});
 $('task-form').onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   const ebd=isEbdMap();
+  const isTransport=$('task-kind').value==='WORKFLOW';
   if(!ebd&&$('from').value===$('to').value){message('請選擇不同的起點與終點。',true);return;}
   if(ebd&&!$('to').value){message('請選擇目的地站點。',true);return;}
+  if(ebd&&isTransport&&$('from').value===$('to').value){message('請選擇不同的取料站與放料站。',true);return;}
+  const nowTs=Date.now();
+  if(nowTs<submitCooldownUntil){message('請稍候，避免重複送出同一筆指令。',true);return;}
+  const vid=$('requested-vehicle').value||null;
+  const priority=$('task-priority')?.value||'NORMAL';
+  const formKey=[ebd?'ebd':'std',isTransport?'T':'M',$('from').value,$('to').value,vid||'',priority].join('|');
+  if(confirmPendingKey!==formKey){
+    if(confirmTimer){clearTimeout(confirmTimer);confirmTimer=0;}
+    confirmPendingKey=formKey;
+    const dup=findActiveDuplicateTask();
+    const sum=$('order-summary');
+    const btn=$('submit');
+    if(sum){
+      sum.classList.toggle('warn',Boolean(dup));
+      sum.classList.toggle('confirming',!dup);
+      const baseText=sum.dataset.baseSummary||sum.textContent;
+      sum.textContent=dup
+        ? baseText+' ｜ ⚠️ 偵測到相同任務「'+dup.id+'（'+(labels[dup.status]||dup.status)+'）」，再點一次按鈕仍會建立新單（6 秒後自動取消確認）'
+        : baseText+' ｜ 請核對摘要後再點一次「確認送出」（6 秒後自動取消）';
+    }
+    if(btn){
+      btn.textContent=dup?'確認仍要重複派發 →':'確認送出 →';
+      btn.classList.add('confirm-ready');
+      btn.classList.toggle('confirm-warn',Boolean(dup));
+    }
+    confirmTimer=setTimeout(resetOrderConfirm,6000);
+    return;
+  }
+  resetOrderConfirm();
+  submitCooldownUntil=nowTs+1500;
+  $('submit').textContent='派發中…';
   busyControls(true);if(!requestId)requestId=crypto.randomUUID();
   try{
     if(ebd){
       const graph=snapshot.rcs.roads.graph;
-      const vid=$('requested-vehicle').value||null;
-      const priority=$('task-priority')?.value||'NORMAL';
-      const isTransport=$('task-kind').value==='WORKFLOW';
-      if(isTransport&&$('from').value===$('to').value){message('請選擇不同的取料站與放料站。',true);return;}
       const v=role==='rcs'
         ? await api('/api/maps/simulation',isTransport
             ? {version:graph.version_id,revision:graph.revision,vehicle_id:vid,priority,action:'transport',request_id:requestId,from:$('from').value,to:$('to').value}
@@ -705,8 +766,7 @@ $('task-form').onsubmit=async e=>{
       requestId=null;
     }else{
       const workflow=$('task-kind').value==='WORKFLOW';
-      const priority=$('task-priority')?.value||'NORMAL';
-      const v=await api(workflow?'/api/jobs':'/api/tasks',{request_id:requestId,kind:workflow?undefined:'MOVE',priority,from:$('from').value,to:$('to').value,requested_vehicle:$('requested-vehicle').value||null});
+      const v=await api(workflow?'/api/jobs':'/api/tasks',{request_id:requestId,kind:workflow?undefined:'MOVE',priority,from:$('from').value,to:$('to').value,requested_vehicle:vid});
       const item=workflow?v.job:v.task;
       message((v.duplicate?'找到同一張：':workflow?'WCS 已建立整張作業：':'RCS 已建立移動任務：')+item.id);
       $('last-created').hidden=false;$('order-tracking').hidden=false;$('last-created').textContent='最近建立：'+item.id;
@@ -714,8 +774,53 @@ $('task-form').onsubmit=async e=>{
       requestId=null;
     }
   }catch(e){message(e.message+(ebd?'':'；可再次送出，同一請求不會重複建立。'),true);}
-  finally{busyControls(false);await pollOnce();}
+  finally{busyControls(false);updateTaskKind();await pollOnce();}
 };
+function currentVehicleNodeText(vid){
+  if(!vid||!snapshot)return null;
+  const v=snapshot.vehicles?.find(x=>x.vehicle_id===vid);
+  const node=v?.current_node||v?.station;
+  if(!node)return '行駛路段中';
+  return typeof stationDisplayName==='function'?stationDisplayName(node):('Tag '+node);
+}
+function updateOrderSummary(){
+  const ebd=isEbdMap();
+  const move=$('task-kind').value==='MOVE';
+  const vid=$('requested-vehicle')?.value||'';
+  const prio=$('task-priority')?.value==='URGENT'?'急單':'一般';
+  const toLabel=$('to')?.selectedOptions[0]?.textContent||$('to')?.value||'—';
+  const fromLabel=$('from')?.selectedOptions[0]?.textContent||$('from')?.value||'—';
+  const liveBox=$('move-origin-live');
+  if(liveBox){
+    if(ebd&&move){
+      liveBox.hidden=false;
+      $('from').hidden=true;
+      if($('swap-stations'))$('swap-stations').hidden=true;
+      if(vid){
+        const curPos=currentVehicleNodeText(vid)||'讀取中';
+        liveBox.textContent='實際起點：'+curPos+'（'+vid+' 當前位置，隨車況同步）';
+      }else{
+        liveBox.textContent='實際起點：由 RCS 依自動派中車輛的當前位置出發';
+      }
+    }else{
+      liveBox.hidden=true;
+      $('from').hidden=false;
+      if($('swap-stations'))$('swap-stations').hidden=false;
+    }
+  }
+  const sum=$('order-summary');
+  if(!sum)return;
+  const kindTxt=move?'點到點移動':'搬運';
+  const carTxt=vid||'RCS 自動選車';
+  const originTxt=(ebd&&move)?(vid?(currentVehicleNodeText(vid)||'當前位置'):'派中車當前位置'):fromLabel;
+  const baseSummary='即將派發：【'+kindTxt+'・'+prio+'】'+carTxt+' ｜ '+originTxt+' → '+toLabel;
+  sum.dataset.baseSummary=baseSummary;
+  if(confirmPendingKey)return;
+  const dup=findActiveDuplicateTask();
+  sum.classList.remove('confirming');
+  sum.classList.toggle('warn',Boolean(dup));
+  sum.textContent=dup?(baseSummary+' ｜ ⚠️ 已有相同任務執行／排隊中（'+dup.id+'）'):baseSummary;
+}
 const ebdResetBtn=$('ebd-reset');
 if(ebdResetBtn){
   ebdResetBtn.onclick=async()=>{
@@ -730,10 +835,14 @@ if(ebdResetBtn){
     finally{busyControls(false);await pollOnce();}
   };
 }
-for(const id of ['from','to','requested-vehicle'])$(id).onchange=()=>{
-  requestId=null;
-  if(id==='requested-vehicle'&&isEbdMap()){lastEbdSyncKey='';if(snapshot)renderFleet(snapshot);}
-};
+for(const id of ['from','to','requested-vehicle','task-priority','task-kind']){
+  if($(id))$(id).addEventListener('change',()=>{
+    requestId=null;
+    if(confirmPendingKey)resetOrderConfirm();
+    if(id==='requested-vehicle'&&isEbdMap()){lastEbdSyncKey='';if(snapshot)renderFleet(snapshot);}
+    updateOrderSummary();
+  });
+}
 $('demo-batch').onclick=async()=>{if(busy)return;busyControls(true);let count=0;try{for(const [from,to] of [['A','B'],['B','WIP'],['C','A'],['HOME','C']]){await api('/api/tasks',{request_id:crypto.randomUUID(),from,to});count++;}message('已建立 4 張測試任務。最多三車併行；點位被占用或預留時會等待，請查看點位區。');}catch(e){message('已建立 '+count+' 張；後續失敗：'+e.message,true);}finally{busyControls(false);await pollOnce();}};
 $('dispatch-toggle').onclick=async()=>{try{await api('/api/dispatch',{enabled:!snapshot?.rcs?.auto_dispatch});message('派車設定已更新。');}catch(e){message(e.message,true);}await pollOnce();};
 $('pause-toggle').onclick=async()=>{const own=snapshot?.vehicles?.find(v=>v.vehicle_id===ownVehicle);try{await api('/api/control',{paused:!own?.paused});message(ownVehicle+' 的暫停設定已更新。');}catch(e){message(e.message,true);}await pollOnce();};
@@ -760,12 +869,13 @@ function updateTaskKind(){
   $('demo-batch').hidden=ebd;
   if($('ebd-scenarios'))$('ebd-scenarios').hidden=!(ebd&&role==='rcs');
   if($('ebd-reset'))$('ebd-reset').hidden=!(ebd&&role==='rcs');
-  document.querySelector('label[for=from]').textContent=ebd?(move?'目前起點（場域站點）':'取料站點'):move?'移動起點':'取料站點';
+  document.querySelector('label[for=from]').textContent=ebd?(move?'實際起點（依車輛當前位置）':'取料站點'):move?'移動起點':'取料站點';
   document.querySelector('label[for=to]').textContent=ebd?(move?'目的地站點':'放料站點'):move?'移動終點':'送達站點';
   $('task-kind-help').textContent=ebd
     ?(move?'場域點到點移動：派車由目前位置沿路網前往目的地站點。':'場域取放料搬運：派車先空車前往取料站取料，再載料送至放料站。')
     :move?'只移動，不取料或放料。車不在起點時會先前往起點，再移到終點；仍須等候道路與點位許可。'
     :'WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。';
+  updateOrderSummary();
 };
 
 $('task-kind').onchange=updateTaskKind;updateTaskKind();

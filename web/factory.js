@@ -81,14 +81,49 @@ isoOrbitBtn.onclick=()=>{
 isoAngleLabel.onclick=resetFactoryIsoCamera;
 isoRotateBox.append(isoOrbitBtn,isoAngleLabel);
 const isoLabelToggle=document.createElement('button');
-isoLabelToggle.type='button';isoLabelToggle.id='map-labels-toggle';isoLabelToggle.textContent='隱藏標籤';isoLabelToggle.title='切換顯示或隱藏點位與設備標籤';isoLabelToggle.setAttribute('aria-pressed','false');
-let hideMapLabels=false,showSafetyRings=false;
+isoLabelToggle.type='button';isoLabelToggle.id='map-labels-toggle';isoLabelToggle.textContent='標籤：自動分層';isoLabelToggle.title='切換地圖標籤顯示層級：自動分層（依縮放隱藏路徑數字）／全部顯示／僅顯示車輛';isoLabelToggle.setAttribute('aria-pressed','false');
+let mapLabelMode='auto',showSafetyRings=false;
+function declutter2dLabels(){
+  const map=$('factory-map');
+  if(!map)return;
+  const nodes=[...map.querySelectorAll('.factory-station')];
+  nodes.forEach(n=>n.classList.remove('label-crowded'));
+  if(factoryView!=='2d'||mapLabelMode!=='auto'||mapZoom>=1.35)return;
+  const priority=el=>{
+    if(el.classList.contains('occupied')||el.classList.contains('reserved')||el.classList.contains('target'))return 0;
+    const cat=el.dataset.category||'';
+    if(['charging','standby','idle','machine','transfer'].includes(cat))return 1;
+    return 2;
+  };
+  const visible=nodes.filter(el=>el.offsetWidth>0&&el.offsetHeight>0).sort((a,b)=>priority(a)-priority(b));
+  const placed=[];
+  const pad=3;
+  for(const el of visible){
+    const r=el.getBoundingClientRect();
+    const hit=placed.some(p=>!(r.right+pad<p.left||r.left-pad>p.right||r.bottom+pad<p.top||r.top-pad>p.bottom));
+    if(hit){
+      el.classList.add('label-crowded');
+    }else{
+      placed.push({left:r.left,right:r.right,top:r.top,bottom:r.bottom});
+    }
+  }
+}
+function applyMapLabelMode(){
+  const far=mapLabelMode==='auto'&&mapZoom<1.25;
+  const minimal=mapLabelMode==='minimal';
+  for(const el of [$('factory-map'),isoMap]){
+    if(!el)continue;
+    el.classList.toggle('labels-lod-far',far);
+    el.classList.toggle('labels-minimal',minimal);
+    el.classList.toggle('hide-map-labels',minimal);
+  }
+  isoLabelToggle.textContent=mapLabelMode==='auto'?(far?'標籤：自動（精簡）':'標籤：自動（詳細）'):mapLabelMode==='all'?'標籤：全部顯示':'標籤：僅車輛';
+  isoLabelToggle.setAttribute('aria-pressed',String(mapLabelMode!=='all'));
+  requestAnimationFrame(declutter2dLabels);
+}
 isoLabelToggle.onclick=()=>{
-  hideMapLabels=!hideMapLabels;
-  isoLabelToggle.setAttribute('aria-pressed',String(hideMapLabels));
-  isoLabelToggle.textContent=hideMapLabels?'顯示標籤':'隱藏標籤';
-  $('factory-map').classList.toggle('hide-map-labels',hideMapLabels);
-  isoMap.classList.toggle('hide-map-labels',hideMapLabels);
+  mapLabelMode=mapLabelMode==='auto'?'all':mapLabelMode==='all'?'minimal':'auto';
+  applyMapLabelMode();
 };
 const safetyRingToggle=document.createElement('button');
 safetyRingToggle.type='button';safetyRingToggle.id='safety-ring-toggle';safetyRingToggle.textContent='安全圈';safetyRingToggle.title='顯示每台 AGV 的 1,250 mm 安全防撞包絡圈';safetyRingToggle.setAttribute('aria-pressed','false');
@@ -171,6 +206,7 @@ function sizeFactoryMap(reset=false){
   const map=activeFactoryMap();map.style.setProperty('--canvas-width',Math.round(mapFitWidth*mapZoom)+'px');map.style.setProperty('--canvas-height',Math.round(mapFitHeight*mapZoom)+'px');
   $('map-zoom-label').textContent=Math.round(mapZoom*100)+'%';
   if(reset){viewport.scrollLeft=0;viewport.scrollTop=0;}
+  if(typeof applyMapLabelMode==='function')applyMapLabelMode();
   if(typeof refresh2dVehicleSizes==='function')refresh2dVehicleSizes();
 }
 function zoomFactory(factor){const v=$('map-viewport'),map=activeFactoryMap(),oldWidth=map.offsetWidth,oldHeight=map.offsetHeight;if(!oldWidth||!oldHeight)return;const cx=(v.scrollLeft+v.clientWidth/2)/oldWidth,cy=(v.scrollTop+v.clientHeight/2)/oldHeight;mapZoom=Math.max(.75,Math.min(3,mapZoom*factor));sizeFactoryMap();v.scrollLeft=cx*map.offsetWidth-v.clientWidth/2;v.scrollTop=cy*map.offsetHeight-v.clientHeight/2;}
@@ -612,6 +648,7 @@ function buildFactoryStations(graph){
   }
   updateTaskKind();
   $('factory-count').textContent=stations.length+' 個站點 · '+graph.nodes.filter(n=>n.kind==='junction').length+' 個路徑點 · '+graph.edges.length+' 條道路'+(isEbd?'（mm 實座標）':'');
+  requestAnimationFrame(declutter2dLabels);
 }
 
 const factorySvgNS='http://www.w3.org/2000/svg';
