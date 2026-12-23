@@ -2,8 +2,16 @@ let trackedTask=null,consoleTasksKey='';
 function setComposer(open){document.body.classList.toggle('composer-open',open);$('compose-backdrop').hidden=!open;$('mobile-order-toggle').setAttribute('aria-expanded',String(open));}
 $('mobile-order-toggle').onclick=()=>setComposer(!document.body.classList.contains('composer-open'));$('mobile-order-close').onclick=()=>setComposer(false);$('compose-backdrop').onclick=()=>setComposer(false);document.addEventListener('keydown',e=>{if(e.key==='Escape')setComposer(false);});
 function setView(view,updateHash=false){
-  const anchors = {'agv-info':'agv-info',overview:'fleet-overview',tracking:'dispatch-flow',stations:'station-control',api:'api-traffic',catalog:'api-catalog',history:'tasks',notes:'project-notes',models:'models'};
-  if (!Object.hasOwn(anchors,view) || (view==='agv-info' && role!=='agv') || (view==='models' && role==='agv')) view='overview';
+  const anchors = {'agv-info':'agv-info',overview:'fleet-overview',vehicles:'vehicles',tracking:'dispatch-flow',stations:'station-control',api:'api-traffic',catalog:'api-catalog',history:'tasks',notes:'project-notes',models:'models'};
+  if (!Object.hasOwn(anchors,view) || (view==='agv-info' && role!=='agv') || ((view==='models'||view==='vehicles') && role==='agv')) view='overview';
+  if(role==='rcs'){
+    const navRcs=document.querySelector('.app-nav [data-service="rcs"]');
+    const navAgv=document.querySelector('.app-nav [data-service="agv"]');
+    if(navRcs&&navAgv){
+      if(view==='vehicles'){navRcs.removeAttribute('aria-current');navAgv.setAttribute('aria-current','page');}
+      else{navAgv.removeAttribute('aria-current');navRcs.setAttribute('aria-current','page');}
+    }
+  }
   setComposer(false);$('mobile-order-toggle').hidden=view!=='overview'||role==='agv';
   document.querySelectorAll('[role="tabpanel"]').forEach(p=>p.hidden=p.id!=='view-'+view);
   document.querySelectorAll('[data-view]').forEach(button=>{
@@ -19,6 +27,7 @@ function setView(view,updateHash=false){
 function viewForHash(){
   const hash=location.hash;
   if(hash==='#models'||hash.startsWith('#models/'))return setView('models');
+  if (hash==='#vehicles') return setView('vehicles');
   if (hash==='#agv-info') return setView('agv-info');
   if (hash==='#rcs-queries') return setView('api');
   if (hash.startsWith('#api-catalog')) return setView('catalog');
@@ -27,6 +36,7 @@ function viewForHash(){
   setView(/notes|todo/.test(hash)?'notes':/api-/.test(hash)?'api':/station|auto-yield/.test(hash)?'stations':/tasks|events/.test(hash)?'history':'overview');
 }
 document.querySelector('[data-view=agv-info]').hidden=role!=='agv';
+document.querySelector('[data-view=vehicles]').hidden=role==='agv';
 document.querySelector('[data-view=models]').hidden=role==='agv';
 const workbenchTabs = [...document.querySelectorAll('[data-view]:not([hidden])')];
 workbenchTabs.forEach((button,index)=>{

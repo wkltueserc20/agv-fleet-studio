@@ -34,11 +34,43 @@ body .hero h1{margin:0}
 .agv-profile-summary dt{font-size:12px;color:var(--muted)}.agv-profile-summary dd{margin:3px 0 0;font-weight:700;overflow-wrap:anywhere}
 #agv-profile-form label{display:block;margin:12px 0 5px}
 #agv-state-preview{background:#edf3ef;border-radius:8px;padding:14px;max-height:500px;overflow:auto;font-size:13px}
-@media(max-width:760px){.agv-profile-grid{grid-template-columns:1fr}}
+.vm-head-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.vm-kpis{display:flex;flex-wrap:wrap;gap:10px}
+.vm-kpi{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:96px}
+.vm-kpi span{display:block;font-size:11px;color:var(--muted)}
+.vm-kpi strong{font-size:18px;color:var(--ink)}
+.vm-filters{display:flex;flex-wrap:wrap;gap:6px}
+.vm-filter-btn{border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--muted);padding:6px 12px;font-size:12px}
+.vm-filter-btn[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+.vm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:16px;margin-bottom:24px}
+.vm-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.vm-card.vm-fault{border-color:#d99a72;background:#fffaf6}
+.vm-card.vm-offline{opacity:.78;border-style:dashed}
+.vm-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.vm-card-title{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700}
+.vm-card-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vm-mode-sim{background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe}
+.vm-mode-real{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.vm-meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:12px}
+.vm-meta-item{background:#f7f9f6;border:1px solid #e6ece4;border-radius:7px;padding:7px 10px;min-width:0}
+.vm-meta-item span{display:block;font-size:11px;color:var(--muted)}
+.vm-meta-item strong{display:block;font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.vm-task-box{background:#f4f7f2;border-radius:7px;padding:9px 11px;font-size:12px}
+.vm-task-box .bar{height:5px;margin-top:6px}
+.vm-actions{display:flex;flex-wrap:wrap;gap:8px}
+.vm-actions .button{min-height:32px;padding:4px 10px;font-size:12px}
+.vm-sim-box{border-top:1px dashed var(--line);padding-top:10px;margin-top:2px}
+.vm-sim-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;color:var(--muted)}
+.vm-sim-actions{display:flex;flex-wrap:wrap;gap:6px}
+.vm-sim-actions .button,.vm-sim-actions a.button{min-height:30px;padding:3px 9px;font-size:11px}
+.agv-debug-switcher{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.agv-debug-switcher a{font-size:11px;padding:3px 8px;border:1px solid var(--line);border-radius:5px;background:#f8faf7;color:var(--ink)}
+.agv-debug-switcher a.current{background:var(--green);border-color:var(--green);color:#fff}
+@media(max-width:760px){.agv-profile-grid{grid-template-columns:1fr}.vm-grid{grid-template-columns:1fr}}
 </style></head><body class="role-__ROLE__">
 <!-- APP-SHELL -->
 <button type="button" class="compose-backdrop" id="compose-backdrop" aria-label="收起下單表單" hidden></button><button type="button" class="mobile-compose" id="mobile-order-toggle" aria-expanded="false" aria-controls="order-panel">＋ 提出任務需求</button><main class="wrap"><div class="hero"><div><details class="workbench-caption"><summary>工作台說明</summary><div class="eyebrow">OPERATIONS / RUST RCS LAB</div><p id="page-intro"></p></details><h1 id="page-title"></h1><a class="only only-rcs" href="/map-management">地圖管理 →</a></div><div class="service-status"><span class="online">本頁服務</span><span id="rcs-light">RCS 連線中</span><span id="agv-light">AGV 連線中</span><span id="wcs-light">WCS 連線中</span><span id="ecs-light">ECS 連線中</span></div></div>
-<nav class="view-tabs" role="tablist" aria-label="工作台功能"><button type="button" role="tab" class="view-tab" data-view="overview" aria-controls="view-overview" aria-selected="true">即時調度</button><button type="button" role="tab" class="view-tab" data-view="agv-info" aria-controls="view-agv-info" aria-selected="false" hidden>車端基本資訊</button><button type="button" role="tab" class="view-tab" data-view="tracking" aria-controls="view-tracking" aria-selected="false">任務追蹤</button><button type="button" role="tab" class="view-tab" data-view="stations" aria-controls="view-stations" aria-selected="false">點位與交管</button><button type="button" role="tab" class="view-tab" data-view="api" aria-controls="view-api" aria-selected="false">API 傳輸</button><button type="button" role="tab" class="view-tab" data-view="catalog" aria-controls="view-catalog" aria-selected="false">API 清單</button><button type="button" role="tab" class="view-tab" data-view="history" aria-controls="view-history" aria-selected="false">歷史與日誌</button><button type="button" role="tab" class="view-tab" data-view="models" aria-controls="view-models" aria-selected="false">3D 設備模型庫</button><button type="button" role="tab" class="view-tab" data-view="notes" aria-controls="view-notes" aria-selected="false">注意事項</button></nav>
+<nav class="view-tabs" role="tablist" aria-label="工作台功能"><button type="button" role="tab" class="view-tab" data-view="overview" aria-controls="view-overview" aria-selected="true">即時調度</button><button type="button" role="tab" class="view-tab" data-view="vehicles" aria-controls="view-vehicles" aria-selected="false">車輛管理</button><button type="button" role="tab" class="view-tab" data-view="agv-info" aria-controls="view-agv-info" aria-selected="false" hidden>車端基本資訊</button><button type="button" role="tab" class="view-tab" data-view="tracking" aria-controls="view-tracking" aria-selected="false">任務追蹤</button><button type="button" role="tab" class="view-tab" data-view="stations" aria-controls="view-stations" aria-selected="false">點位與交管</button><button type="button" role="tab" class="view-tab" data-view="api" aria-controls="view-api" aria-selected="false">API 傳輸</button><button type="button" role="tab" class="view-tab" data-view="catalog" aria-controls="view-catalog" aria-selected="false">API 清單</button><button type="button" role="tab" class="view-tab" data-view="history" aria-controls="view-history" aria-selected="false">歷史與日誌</button><button type="button" role="tab" class="view-tab" data-view="models" aria-controls="view-models" aria-selected="false">3D 設備模型庫</button><button type="button" role="tab" class="view-tab" data-view="notes" aria-controls="view-notes" aria-selected="false">注意事項</button></nav>
 <div id="global-error" class="banner" hidden></div><div id="deadlock-banner" class="banner deadlock-banner" role="alert" hidden><span id="deadlock-text"></span><button type="button" class="button" id="unlock-deadlock-btn">一鍵解除互鎖</button></div>
 <section id="view-overview" role="tabpanel"><div class="workspace"><aside class="workspace-left"><section class="panel order-panel" id="order-panel"><div class="panel-head"><h2 id="control-title">提出任務需求</h2><button type="button" class="mobile-close" id="mobile-order-close">收起</button></div><div class="panel-body"><div class="only only-central"><form id="task-form"><div class="task-kind-head"><label for="task-kind">任務類型</label><span id="task-kind-pill" class="kind-pill kind-transport">搬運</span></div><select id="task-kind"><option value="WORKFLOW">整張搬運作業（WCS＋ECS）</option><option value="MOVE">點到點移動（不取放料）</option></select><p class="sub" id="task-kind-help">WCS 先確認設備，再協調 RCS 移動與 ECS 模擬取放料交接。</p><label for="from" id="from-label">取料站點</label><select id="from"><option value="A">機台 A</option><option value="B">機台 B</option><option value="C">機台 C</option><option value="WIP">立庫入口</option><option value="HOME">待命區</option></select><div id="move-origin-live" class="move-origin-live" hidden></div><div class="station-field-head"><label for="to">送達站點</label><button type="button" class="swap-stations-btn" id="swap-stations" title="對調起點與終點站">⇅ 對調</button></div><select id="to"><option value="B">機台 B</option><option value="A">機台 A</option><option value="C">機台 C</option><option value="WIP">立庫入口</option><option value="HOME">待命區</option></select><label for="requested-vehicle">執行車輛</label><select id="requested-vehicle"><option value="">RCS 自動選車</option><option>CT-SIM-01</option><option>CT-SIM-02</option><option>CT-SIM-03</option></select><label for="task-priority">任務優先權</label><select id="task-priority"><option value="NORMAL">一般（先進先出）</option><option value="URGENT">急單（優先插隊）</option></select><div id="order-summary" class="order-summary" aria-live="polite"></div><button class="button primary block" id="submit" type="submit">建立任務 →</button><button class="button block" id="ebd-reset" type="button" hidden>回到模擬起點</button></form><details class="workbench-details"><summary>測試工具與下單說明</summary><button class="button block" id="demo-batch" type="button">三車測試：建立 4 張任務</button><div id="ebd-scenarios" class="scenario-grid" hidden><button class="button" id="scn-stress" type="button">多車並發壓測（6 單）</button><button class="button" id="scn-yield" type="button">擋路自動讓位測試</button><button class="button" id="scn-charge" type="button">低電量＋充電換手測試</button><button class="button danger" id="scn-fault" type="button">模擬單車故障</button><button class="button" id="scn-reset-env" type="button">一鍵重置測試環境（歸位＋清佇列＋重設 ECS）</button></div><p class="help">建立作業後，可在右側查看 WCS 步驟與 RCS 派車；設備信號由 ECS 頁面操作。</p><p class="api-path">整張作業：介接服務 → WCS → RCS／ECS<br>點到點移動：介接服務 → RCS → AGV</p></details></div><div class="only only-rcs dispatch-box"><div class="setting"><strong id="dispatch-mode">自動派車</strong><span>開啟後，依建立順序，選取料點最近的空閒車。</span></div><button class="button primary block" id="dispatch-toggle" type="button">讀取中…</button><p class="help">暫停派車只會保留新任務在佇列中；車端已接受的任務繼續執行。</p><div class="setting">任務儲存<span>本專案 / data / rcs.json，重啟後仍保留。</span></div><div class="setting">執行中的任務遇到 RCS 重啟<span>標為「待確認」，不會自動重派。</span></div></div><div class="only only-rcs">
 <details class="workbench-details"><summary>回充設定</summary>
@@ -49,8 +81,36 @@ body .hero h1{margin:0}
 <button class="button block" type="submit" id="charge-save">儲存回充設定</button>
 </form><p id="charge-feedback" class="sub" role="status"></p>
 <p id="charge-stations" class="sub"></p>
-</details></div><div class="only only-agv"><div class="setting"><strong>__VEHICLE_ID__</strong><span>虛擬車輛 · <a href="#agv-info">查看與編輯基本資訊 →</a></span></div><button class="button primary block" id="pause-toggle" type="button">讀取中…</button><button class="button danger block" id="vehicle-cancel" type="button">取消目前模擬任務</button><p class="help">暫停會保留執行進度；恢復後接著走。取消只對目前任務生效。</p><p class="api-path">POST AGV /api/missions<br>→ POST RCS /api/events</p></div><div id="message" role="status" hidden></div><div class="live-detail" id="last-created" hidden></div><button class="button block" id="order-tracking" type="button" hidden>查看任務追蹤 →</button><p id="observed-detail" class="vehicle-detail" hidden></p></div></section></aside>
+</details></div><div class="only only-agv"><div class="setting"><strong>__VEHICLE_ID__</strong><span>本機模擬車除錯頁 · <a href="#agv-info">基本資訊 →</a></span><div id="agv-debug-switcher" class="agv-debug-switcher"></div></div><button class="button primary block" id="pause-toggle" type="button">讀取中…</button><button class="button danger block" id="vehicle-cancel" type="button">取消目前模擬任務</button><p class="help">暫停會保留執行進度；恢復後接著走。取消只對目前任務生效。</p><p class="api-path">POST AGV /api/missions<br>→ POST RCS /api/events</p></div><div id="message" role="status" hidden></div><div class="live-detail" id="last-created" hidden></div><button class="button block" id="order-tracking" type="button" hidden>查看任務追蹤 →</button><p id="observed-detail" class="vehicle-detail" hidden></p></div></section></aside>
 <div class="workspace-right"><!-- FLEET-UI --></div></div><p class="overview-footer">已支援自動選車、1,250 mm 安全距離干涉防撞、逐段釋放與自動讓位；尚未接入實體車端與機台 PLC。提示：可直接點擊地圖站點快速填入起／終點。</p></section>
+
+<section id="view-vehicles" role="tabpanel" hidden>
+  <section class="panel" style="margin-bottom:16px">
+    <div class="panel-head">
+      <div>
+        <h2>車輛管理（全車隊監控與控制）</h2>
+        <p class="sub">統一管理所有納管車輛（模擬車與未來實體 AGV 共用同一介面；模擬測試按鈕僅對模擬車顯示，實體車自動隱藏）。</p>
+      </div>
+      <div class="vm-filters" id="vm-filters" role="group" aria-label="篩選車輛狀態">
+        <button type="button" class="vm-filter-btn" data-vm-filter="all" aria-pressed="true">全部</button>
+        <button type="button" class="vm-filter-btn" data-vm-filter="busy" aria-pressed="false">執行中</button>
+        <button type="button" class="vm-filter-btn" data-vm-filter="idle" aria-pressed="false">待命</button>
+        <button type="button" class="vm-filter-btn" data-vm-filter="charging" aria-pressed="false">充電中</button>
+        <button type="button" class="vm-filter-btn" data-vm-filter="alert" aria-pressed="false">異常／離線</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="vm-kpis" id="vm-kpis">
+        <div class="vm-kpi"><span>納管車輛</span><strong id="vm-kpi-total">0</strong></div>
+        <div class="vm-kpi"><span>連線中</span><strong id="vm-kpi-online">0</strong></div>
+        <div class="vm-kpi"><span>執行中</span><strong id="vm-kpi-busy">0</strong></div>
+        <div class="vm-kpi"><span>模擬車 (SIM)</span><strong id="vm-kpi-sim">0</strong></div>
+        <div class="vm-kpi"><span>實體車 (REAL)</span><strong id="vm-kpi-real">0</strong></div>
+      </div>
+    </div>
+  </section>
+  <div id="vehicles-grid" class="vm-grid"></div>
+</section>
 
 <section id="view-agv-info" role="tabpanel" hidden>
   <div class="agv-profile-grid">
