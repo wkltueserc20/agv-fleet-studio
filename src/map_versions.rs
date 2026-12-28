@@ -360,16 +360,17 @@ fn switch_blocker(state: &RcsState) -> Option<String> {
         || !state.job_locks.is_empty()
         || !state.roads.leases.is_empty()
         || !state.traffic.leases.is_empty()
-        || VEHICLES.iter().any(|(id, _)| state.charging.reserved(id))
+        || crate::fleet_config::active_vehicles().iter().any(|v| state.charging.reserved(&v.vehicle_id))
     {
         return Some("仍有任務、作業鎖定、路權或充電保留，請先完成或處理。".into());
     }
     if let Some(active_map) = state.maps.active_custom_map() {
         return map_sim::switch_blocker(active_map);
     }
-    if VEHICLES.iter().any(|(id, _)| {
+    if crate::fleet_config::active_vehicles().iter().any(|v| {
+        let id = v.vehicle_id.as_str();
         !state.traffic.observations.iter().any(|car| {
-            car["vehicle_id"] == *id
+            car["vehicle_id"] == id
                 && fleet_health::fresh(car)
                 && fleet_health::session_matches(state, car)
                 && heartbeat::ready(state, car)

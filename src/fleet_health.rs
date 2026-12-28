@@ -226,12 +226,17 @@ pub fn reason(s: &RcsState, car: &Value) -> (&'static str, &'static str) {
 }
 
 pub fn view(s: &RcsState) -> Vec<Value> {
-    VEHICLES
-        .iter()
-        .map(|(id, port)| {
+    crate::fleet_config::active_vehicles()
+        .into_iter()
+        .map(|cfg| {
+            let id = cfg.vehicle_id.as_str();
+            let port = cfg.port;
             let mut car = observation(s, id)
                 .cloned()
-                .unwrap_or_else(|| json!({"vehicle_id":id,"port":port,"online":false}));
+                .unwrap_or_else(|| json!({"vehicle_id":id,"port":port,"host":cfg.host,"color":cfg.color,"fleet_mode":cfg.mode,"mode":if cfg.mode=="REAL"{"REAL_AGV"}else{"SIMULATION"},"online":false}));
+            car["host"] = json!(cfg.host);
+            car["color"] = json!(cfg.color);
+            car["fleet_mode"] = json!(cfg.mode);
             let (code, message) = reason(s, &car);
             heartbeat::decorate(s,&mut car);
             car["dispatch_eligible"] = json!(code == "READY");

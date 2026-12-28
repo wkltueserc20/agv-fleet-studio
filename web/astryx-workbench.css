@@ -65,7 +65,12 @@ html[data-astryx-theme="neutral"] {
   color: var(--color-on-accent);
   border-radius: var(--radius-element);
 }
-[data-astryx-theme] .app-nav a { border-radius: var(--radius-element); }
+[data-astryx-theme] .app-nav a { border-radius: var(--radius-element); display: inline-flex; align-items: center; gap: 7px; }
+[data-astryx-theme] .app-nav .nav-icon { width: 15px; height: 15px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; opacity: .88; }
+[data-astryx-theme] .app-nav .nav-text { display: flex; flex-direction: column; line-height: 1.25; }
+[data-astryx-theme] .view-tab { display: inline-flex; align-items: center; gap: 6px; }
+[data-astryx-theme] .view-tab .tab-icon { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+[data-astryx-theme] .view-tab[aria-selected="true"] .tab-icon { opacity: 1; }
 [data-astryx-theme] .app-nav a:hover { background: var(--soft); color: var(--ink); }
 [data-astryx-theme] .app-nav a[aria-current="page"] {
   background: var(--color-accent);

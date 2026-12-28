@@ -5,7 +5,9 @@ mod catalog;
 mod charging;
 mod dispatch;
 mod deployment;
+mod ecs_sources;
 mod energy;
+mod fleet_config;
 mod fleet_health;
 mod heartbeat;
 mod readiness;
@@ -34,11 +36,6 @@ use std::{
 
 const INTEGRATION: u16 = 8210;
 const RCS: u16 = 8211;
-const VEHICLES: [(&str, u16); 3] = [
-    ("CT-SIM-01", 8212),
-    ("CT-SIM-02", 8213),
-    ("CT-SIM-03", 8214),
-];
 const PARKING_NODES: [&str; 5] = ["P1", "P2", "P3", "I1", "I2"];
 static VEHICLE_ID: OnceLock<String> = OnceLock::new();
 fn vehicle_id() -> &'static str {
@@ -54,21 +51,29 @@ fn default_vehicle_id() -> String {
     "CT-SIM-01".into()
 }
 fn vehicle_port(id: &str) -> Option<u16> {
-    VEHICLES.iter().find(|v| v.0 == id).map(|v| v.1)
+    fleet_config::vehicle_port(id)
 }
 fn fleet_states() -> Vec<Value> {
-    VEHICLES
-        .iter()
-        .map(
-            |(id, port)| match http(*port, "GET", "/api/state", Value::Null) {
-                Ok(mut v) if v["vehicle_id"]==*id => {
+    fleet_config::active_vehicles()
+        .into_iter()
+        .map(|cfg| {
+            let id = cfg.vehicle_id.as_str();
+            let port = cfg.port;
+            match http_vehicle(id, "GET", "/api/state", Value::Null) {
+                Ok(mut v) if v["vehicle_id"] == id => {
                     v["port"] = json!(port);
+                    v["host"] = json!(cfg.host);
+                    v["color"] = json!(cfg.color);
+                    v["fleet_mode"] = json!(cfg.mode);
+                    if cfg.mode == "REAL" {
+                        v["mode"] = json!("REAL_AGV");
+                    }
                     v
                 }
-                Ok(_) => json!({"vehicle_id":id,"port":port,"online":false,"error":"車端車號與連線設定不符"}),
-                Err(e) => json!({"vehicle_id":id,"port":port,"online":false,"error":e}),
-            },
-        )
+                Ok(_) => json!({"vehicle_id":id,"port":port,"host":cfg.host,"color":cfg.color,"fleet_mode":cfg.mode,"mode":if cfg.mode=="REAL"{"REAL_AGV"}else{"SIMULATION"},"online":false,"error":"車端車號與連線設定不符"}),
+                Err(e) => json!({"vehicle_id":id,"port":port,"host":cfg.host,"color":cfg.color,"fleet_mode":cfg.mode,"mode":if cfg.mode=="REAL"{"REAL_AGV"}else{"SIMULATION"},"online":false,"error":e}),
+            }
+        })
         .collect()
 }
 const NOTES_UI:&str=include_str!("../web/notes.html");
@@ -105,6 +110,15 @@ const APP_THEME: &str = concat!(
 fn theme_asset(request: &Request) -> Option<Response> {
     if request.method != "GET" {
         return None;
+    }
+    if matches!(request.path.as_str(), "/favicon.svg" | "/favicon.ico") {
+        let icon: &[u8] = include_bytes!("../web/favicon.svg");
+        return Some(Response {
+            code: 200,
+            body: icon.to_vec(),
+            content_type: "image/svg+xml",
+            extra_headers: vec!["Cache-Control: public, max-age=86400".into()],
+        });
     }
     let font: &[u8] = match request.path.as_str() {
         "/assets/astryx/figtree-400.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-400-normal.woff2"),
@@ -896,8 +910,23 @@ fn http(port: u16, method: &str, path: &str, body: Value) -> Result<Value, Strin
         Ok(v)
     }
 }
+fn http_vehicle(vid: &str, method: &str, path: &str, body: Value) -> Result<Value, String> {
+    let (status, v) = http_vehicle_response(vid, method, path, body)?;
+    if status >= 400 {
+        Err(v["error"].as_str().unwrap_or("Service error").to_string())
+    } else {
+        Ok(v)
+    }
+}
+fn http_vehicle_response(vid: &str, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
+    let addr = fleet_config::vehicle_connect_addr(vid)
+        .ok_or_else(|| format!("找不到車輛 {vid} 的連線設定"))?;
+    http_response_addr(addr, method, path, body)
+}
 fn http_response(port: u16, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
-    let addr = deployment::connect(port);
+    http_response_addr(deployment::connect(port), method, path, body)
+}
+fn http_response_addr(addr: std::net::SocketAddr, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
     let mut s =
         TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(3)))
@@ -1049,7 +1078,6 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
             "/assets/eq003/AGV_115CT1125_Web.glb" => Some((include_bytes!("../web/assets/eq003/AGV_115CT1125_Web.glb"), "model/gltf-binary")),
             "/assets/eq003/viewer.mjs" => Some((include_bytes!("../web/eq003-viewer.mjs"), "text/javascript; charset=utf-8")),
             "/assets/eq003/animation.mjs" => Some((include_bytes!("../web/vendor/three/animation.mjs"), "text/javascript; charset=utf-8")),
-            "/assets/eq003/AGV_Oven_Simulab.html" => Some((include_bytes!("../web/assets/eq003/AGV_Oven_Simulab.html"), "text/html; charset=utf-8")),
             _ => None,
         };
         if let Some((body, content_type)) = asset {
@@ -1162,12 +1190,9 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
             .and_then(|v| v["error"].as_str())
             .map(str::to_owned);
         let mut traffic = vec![];
-        for port in [RCS, 8212, 8213, 8214] {
-            if port == RCS {
-                traffic.extend(trace_store().lock().unwrap().iter().map(|trace| json!(trace)));
-                continue;
-            }
-            if let Ok(t) = http(port, "GET", "/api/traces", Value::Null) {
+        traffic.extend(trace_store().lock().unwrap().iter().map(|trace| json!(trace)));
+        for cfg in fleet_config::active_vehicles() {
+            if let Ok(t) = http_vehicle(&cfg.vehicle_id, "GET", "/api/traces", Value::Null) {
                 if let Some(items) = t["traces"].as_array() {
                     traffic.extend(items.iter().cloned())
                 }
@@ -1175,7 +1200,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         }
         traffic.sort_by(|a, b| b["at"].as_u64().cmp(&a["at"].as_u64()));
         return Some(ok(
-            json!({"role":role,"rcs":rcs,"rcs_error":null,"vehicle":vehicle,"vehicle_error":vehicle_error,"vehicles":vehicles,"traffic":traffic}),
+            json!({"role":role,"rcs":rcs,"rcs_error":null,"vehicle":vehicle,"vehicle_error":vehicle_error,"vehicles":vehicles,"fleet_config":fleet_config::all_vehicles(),"traffic":traffic}),
         ));
     }
     None
@@ -1224,6 +1249,20 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 car["dispatch_eligible"]=json!(code=="READY");
             }
             ok(json!({"vehicles":fleet}))
+        }
+        ("GET", "/api/fleet/config") => ok(json!({
+            "vehicles": fleet_config::all_vehicles(),
+            "config_file": fleet_config::config_path().display().to_string(),
+        })),
+        ("POST", "/api/fleet/config") => {
+            let cfg: fleet_config::FleetConfigFile = match serde_json::from_slice(&r.body) {
+                Ok(v) => v,
+                Err(e) => return error(400, &format!("車隊設定 JSON 格式錯誤：{e}")),
+            };
+            match fleet_config::save_config(cfg) {
+                Ok(res) => ok(json!({"ok":true,"vehicles":res.vehicles,"requires_restart":res.requires_restart,"config_file":res.config_file,"message":res.message})),
+                Err(e) => error(400, &e),
+            }
         }
         ("GET", "/api/logs") => query_daily_logs(r),
         ("POST", "/api/maps/move") => map_versions::map_sim::external_move(s, r),
@@ -1725,6 +1764,8 @@ fn integration_handler(r: &Request) -> Response {
     match (r.method.as_str(), r.path.as_str()) {
         ("GET", "/api/state") | ("POST", "/api/tasks") => proxy(RCS, r),
         ("GET", "/api/vehicles") => proxy(RCS, r),
+        ("GET", "/api/fleet/config") => proxy(RCS, r),
+        ("POST", "/api/fleet/config") => error(403, "車隊設定僅限內部 RCS 操作頁修改。"),
         ("GET", "/api/vehicle") => match http(RCS, "GET", "/api/vehicles", Value::Null) {
             Ok(v) => match v["vehicles"].as_array().and_then(|fleet| {
                 fleet.iter().find(|vehicle| vehicle["vehicle_id"] == "CT-SIM-01")
@@ -2048,11 +2089,7 @@ fn serve(
             }
             let response_ready_at = now();
             let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-            let mut extra_headers = if request.as_ref().is_ok_and(|req| req.path == "/assets/eq003/AGV_Oven_Simulab.html") {
-                "Content-Security-Policy: sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; media-src data: blob:\r\n".to_string()
-            } else {
-                String::new()
-            };
+            let mut extra_headers = String::new();
             for h in &r.extra_headers {
                 extra_headers.push_str(h);
                 extra_headers.push_str("\r\n");
@@ -2092,6 +2129,7 @@ fn main() {
         .find(|w| w[0] == "--vehicle-id")
         .map(|w| w[1].as_str())
         .unwrap_or("CT-SIM-01");
+    fleet_config::ensure_config_file();
     if role == "agv" && vehicle_port(id).is_none() {
         eprintln!("Unknown vehicle id: {id}");
         std::process::exit(2)

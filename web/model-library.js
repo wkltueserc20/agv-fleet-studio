@@ -14,6 +14,12 @@ const sharedLibraryExtras = Object.freeze({
 });
 const libraryCatalog = Object.freeze(Object.fromEntries(Shared3DCatalog.map(row=>{
   const native=Object.entries(factoryModels.catalog).find(([,model])=>model.id===row.fleet);
+  if(native&&row.id==='AGV-004'){
+    return [native[0],{...native[1],dimensions:'長 1,376 × 寬 1,076 × 高 2,440 mm（CAD 底盤與龍門）',
+      viewer:'/assets/shared-library/uph-r3.mjs?v=ct1125-r72#ct1125-latest',shared:true,
+      usage:'2026/12/28 最新 GLB · 模型庫預覽',
+      detail:'115CT1125-00-0000_Web.glb。Solid Edge CAD，266 網格／2,328 節點。GLB 原檔未內嵌動畫，沿用 3D 庫旋轉及縮放。'}];
+  }
   if(native)return native;
   const [dimensions,detail]=sharedLibraryExtras[row.key];
   return [row.key,{id:row.fleet,name:row.name,dimensions,detail,
@@ -157,7 +163,7 @@ function showModelLibrary(hash){
   const id=hash?.split('/')[1]?.toUpperCase();
   const kind=entries.find(([,model])=>catalogId(model)===id||model.id===id)?.[0]||'agv';
   if(kind!==libraryKind){
-    if(libraryKind==='compact-lifting-hd')libraryViewers.get(libraryCatalog[libraryKind].viewer)?.viewer?.reset();
+    if(libraryKind==='compact-lifting-hd'||libraryKind==='ovenAgv')libraryViewers.get(libraryCatalog[libraryKind].viewer)?.viewer?.reset();
     libraryPose.value='stowed';
     cancelAnimationFrame(libraryFrame);
     libraryFrame=0;
@@ -174,14 +180,11 @@ function showModelLibrary(hash){
   $('library-dimensions').textContent=model.dimensions;
   $('library-usage').textContent=model.usage||(model.stations||fleetConfig.map(vehicle=>vehicle.id)).join('、');
   $('library-model-detail').textContent=model.detail;
-  const simulation=$('library-simulation');
-  simulation.hidden=!model.simulation;
-  if(model.simulation)simulation.href=model.simulation;
-  else simulation.removeAttribute('href');
   $('library-pose-field').hidden=kind!=='agv';
   rollerControls.hidden=kind!=='roller';
   rollerControls.disabled=!libraryViewers.get(model.viewer)?.viewer;
-  animationControls.hidden=kind!=='ovenAgv'&&kind!=='compact-lifting-hd';
+  animationControls.hidden=kind!=='compact-lifting-hd'&&kind!=='ovenAgv';
+  if(catalogId(model)==='AGV-004')animationControls.hidden=true;
   animationSelect.disabled=animationPlay.disabled=animationReset.disabled=true;
   $('library-copy-status').textContent='';
   const loadStatus=$('library-model-load');

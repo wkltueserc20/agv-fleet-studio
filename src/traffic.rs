@@ -168,7 +168,7 @@ pub fn entry(s: &Shared<RcsState>, r: &Request) -> Response {
     if !heartbeat::ready(&s,&car) {
         return ok(json!({"granted":false,"node":target,"reason":"等待車端心跳恢復"}));
     }
-    if s.traffic.observations.len() != VEHICLES.len()
+    if s.traffic.observations.len() != crate::fleet_config::active_vehicles().len()
         || now().saturating_sub(car["observed_at"].as_u64().unwrap_or(0)) > 5000
     {
         return ok(json!({"granted":false,"node":target,"reason":"等待更新車隊位置"}));

@@ -162,6 +162,8 @@ struct Jobs {
 #[derive(Clone, Serialize, Deserialize)]
 struct Device {
     id: String, material_ready: bool, can_receive: bool, fault: bool, auto_complete: bool,
+    #[serde(default)] custom_signals: std::collections::BTreeMap<String, bool>,
+    #[serde(default)] numeric_signals: std::collections::BTreeMap<String, f64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Interaction {
@@ -287,7 +289,7 @@ pub fn start(role: &str) -> Result<(),String> {
         let mut state: Equipment=read("ecs.json")?;
         for n in NODES.iter().filter(|n|equipment_station(n.0)) {
             if !state.devices.iter().any(|d|d.id==n.0) {
-                state.devices.push(Device{id:n.0.into(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+                state.devices.push(Device{id:n.0.into(),material_ready:true,can_receive:true,fault:false,auto_complete:true,custom_signals:Default::default(),numeric_signals:Default::default()});
             }
         }
         for op in &mut state.interactions {
@@ -625,7 +627,7 @@ fn equipment_handler(r: &Request) -> Response {
             let mut added=false;
             for id in &map_station_ids {
                 if !s.devices.iter().any(|d|d.id==*id) {
-                    s.devices.push(Device{id:id.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+                    s.devices.push(Device{id:id.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true,custom_signals:Default::default(),numeric_signals:Default::default()});
                     added=true;
                 }
             }
@@ -643,6 +645,9 @@ fn equipment_handler(r: &Request) -> Response {
             "station_labels":station_labels,
             "policy":s.policy,
             "devices":view_devices,
+            "sources":crate::ecs_sources::all_sources(),
+            "templates":crate::ecs_sources::all_templates(),
+            "sources_file":crate::ecs_sources::config_path().display().to_string(),
             "interactions":s.interactions,
             "reconciliations":s.reconciliations,
             "confirmed_results":s.confirmed_results,
@@ -660,18 +665,199 @@ fn equipment_handler(r: &Request) -> Response {
     if r.method=="POST" && r.path=="/api/interactions/cancel-job" {
         return cancel::equipment(&mut s,r);
     }
+    if r.method=="GET" && r.path=="/api/equipment/sources" {
+        return ok(json!({
+            "sources": crate::ecs_sources::all_sources(),
+            "templates": crate::ecs_sources::all_templates(),
+            "config_file": crate::ecs_sources::config_path().display().to_string()
+        }));
+    }
+    if r.method=="POST" && r.path=="/api/equipment/sources" {
+        let body: Value = match parse(r) { Ok(v) => v, Err(e) => return e };
+        let action = body["action"].as_str().unwrap_or("upsert");
+        if action == "save_template" {
+            let tpl: crate::ecs_sources::EcsSignalTemplate = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return error(400, &format!("自訂模板格式錯誤：{e}")),
+            };
+            let name = tpl.name.clone();
+            return match crate::ecs_sources::upsert_template(tpl) {
+                Ok(templates) => {
+                    append_daily_log("ecs", &json!({
+                        "at": now(),
+                        "station": "TEMPLATE",
+                        "template": name,
+                        "message": format!("ECS 已保存自訂訊號模板「{name}」")
+                    }));
+                    ok(json!({"ok":true,"templates":templates,"message":format!("已存為自訂模板「{name}」")}))
+                }
+                Err(e) => error(400, &e),
+            };
+        }
+        if action == "delete_template" {
+            let name = body["name"].as_str().unwrap_or("").trim();
+            if name.is_empty() { return error(400, "請指定要刪除的模板名稱"); }
+            return match crate::ecs_sources::remove_template(name) {
+                Ok(templates) => {
+                    append_daily_log("ecs", &json!({
+                        "at": now(),
+                        "station": "TEMPLATE",
+                        "template": name,
+                        "message": format!("ECS 已刪除自訂訊號模板「{name}」")
+                    }));
+                    ok(json!({"ok":true,"templates":templates,"message":format!("已刪除模板「{name}」")}))
+                }
+                Err(e) => error(400, &e),
+            };
+        }
+        if action == "batch_apply" {
+            #[derive(Deserialize)]
+            struct BatchApply {
+                station_ids: Vec<String>,
+                #[serde(default)]
+                preset: String,
+                signals: Vec<crate::ecs_sources::EcsSignalDef>,
+            }
+            let req_data: BatchApply = match serde_json::from_value(body) {
+                Ok(v) => v,
+                Err(e) => return error(400, &format!("批次套用格式錯誤：{e}")),
+            };
+            let cnt = req_data.station_ids.len();
+            let list_str = req_data.station_ids.join("、");
+            return match crate::ecs_sources::batch_apply_signals(&req_data.station_ids, &req_data.preset, req_data.signals) {
+                Ok(sources) => {
+                    append_daily_log("ecs", &json!({
+                        "at": now(),
+                        "station": "BATCH",
+                        "stations": req_data.station_ids,
+                        "message": format!("ECS 已批次套用訊號點位至 {cnt} 個站點（{list_str}）")
+                    }));
+                    ok(json!({"ok":true,"sources":sources,"message":format!("已批次套用至 {cnt} 個站點（保留各站原 IP 與來源設定）")}))
+                }
+                Err(e) => error(400, &e),
+            };
+        }
+        if action == "remove" {
+            let sid = body["station_id"].as_str().unwrap_or("").trim();
+            if sid.is_empty() { return error(400, "請指定站點代號"); }
+            return match crate::ecs_sources::remove_source(sid) {
+                Ok(sources) => {
+                    append_daily_log("ecs", &json!({
+                        "at": now(),
+                        "station": sid,
+                        "source_type": "SIM",
+                        "message": format!("ECS 站點 {sid} 訊號來源已還原為本機模擬（SIM）")
+                    }));
+                    ok(json!({"ok":true,"sources":sources,"message":format!("{sid} 已還原為本機模擬（SIM）")}))
+                }
+                Err(e) => error(400, &e),
+            };
+        }
+        let cfg: crate::ecs_sources::EcsSourceConfig = match serde_json::from_value(body) {
+            Ok(v) => v,
+            Err(e) => return error(400, &format!("訊號來源設定格式錯誤：{e}")),
+        };
+        let sid = cfg.station_id.clone();
+        let stype = cfg.source_type.clone();
+        let endpoint = if cfg.host.is_empty() { "推播／本機".to_string() } else { format!("{}:{}", cfg.host, cfg.port) };
+        return match crate::ecs_sources::upsert_source(cfg) {
+            Ok(sources) => {
+                append_daily_log("ecs", &json!({
+                    "at": now(),
+                    "station": sid,
+                    "source_type": stype,
+                    "endpoint": endpoint,
+                    "message": format!("ECS 站點 {sid} 訊號來源已更新為 {stype}（{endpoint}）")
+                }));
+                ok(json!({"ok":true,"sources":sources,"message":format!("{sid} 訊號來源已儲存並立即生效（{stype}）")}))
+            }
+            Err(e) => error(400, &e),
+        };
+    }
+    if r.method=="POST" && r.path=="/api/equipment/external/signals" {
+        #[derive(Deserialize)]
+        struct ExtSignals {
+            station_id: String,
+            material_ready: bool,
+            can_receive: bool,
+            #[serde(default)]
+            fault: bool,
+            #[serde(default)]
+            auto_complete: Option<bool>,
+            #[serde(default)]
+            custom_signals: std::collections::BTreeMap<String, bool>,
+            #[serde(default)]
+            numeric_signals: std::collections::BTreeMap<String, f64>,
+            #[serde(default)]
+            source_name: Option<String>,
+        }
+        let v: ExtSignals = match parse(r) { Ok(v) => v, Err(e) => return e };
+        let sid = v.station_id.trim().to_owned();
+        if sid.is_empty() || sid.len() > 64 { return error(400, "無效站點代號"); }
+        for (k, &val) in &v.numeric_signals {
+            if let Err(msg) = crate::ecs_sources::validate_numeric_value(&sid, k, val) {
+                return error(400, &msg);
+            }
+        }
+        let auto_c = v.auto_complete.unwrap_or_else(|| {
+            s.devices.iter().find(|d| d.id == sid).map(|d| d.auto_complete).unwrap_or(true)
+        });
+        if let Some(d) = s.devices.iter_mut().find(|d| d.id == sid) {
+            d.material_ready = v.material_ready;
+            d.can_receive = v.can_receive;
+            d.fault = v.fault;
+            d.auto_complete = auto_c;
+            for (k, val) in &v.custom_signals {
+                d.custom_signals.insert(k.clone(), *val);
+            }
+            for (k, val) in &v.numeric_signals {
+                d.numeric_signals.insert(k.clone(), *val);
+            }
+        } else {
+            s.devices.push(Device { id: sid.clone(), material_ready: v.material_ready, can_receive: v.can_receive, fault: v.fault, auto_complete: auto_c, custom_signals: v.custom_signals.clone(), numeric_signals: v.numeric_signals.clone() });
+        }
+        save_equipment(&mut s);
+        let src = v.source_name.unwrap_or_else(|| "外部 HTTP_API".into());
+        append_daily_log("ecs", &json!({
+            "at": now(),
+            "station": sid,
+            "source": src,
+            "material_ready": v.material_ready,
+            "can_receive": v.can_receive,
+            "fault": v.fault,
+            "custom_signals": v.custom_signals,
+            "numeric_signals": v.numeric_signals,
+            "message": format!("ECS 收到外部訊號（{src}）{sid}：有料={}、可收料={}、故障={}", v.material_ready, v.can_receive, v.fault)
+        }));
+        return if s.storage_error.is_none() { ok(json!({"ok":true,"station_id":sid,"source":src})) } else { error(503, "外部訊號保存失敗") };
+    }
     if r.method=="POST" && r.path=="/api/equipment/sim/signals" {
-        #[derive(Deserialize)]struct Signals{id:String,material_ready:bool,can_receive:bool,fault:bool,auto_complete:bool}
+        #[derive(Deserialize)]struct Signals{id:String,material_ready:bool,can_receive:bool,fault:bool,auto_complete:bool,#[serde(default)]custom_signals:Option<std::collections::BTreeMap<String,bool>>,#[serde(default)]numeric_signals:Option<std::collections::BTreeMap<String,f64>>}
         let v:Signals=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if v.id.trim().is_empty() || v.id.len() > 64 { return error(400, "無效設備代號"); }
+        if let Some(ns) = &v.numeric_signals {
+            for (k, &val) in ns {
+                if let Err(msg) = crate::ecs_sources::validate_numeric_value(&v.id, k, val) {
+                    return error(400, &msg);
+                }
+            }
+        }
         let station_id = v.id.clone();
         let mat = v.material_ready;
         let recv = v.can_receive;
         let flt = v.fault;
         if let Some(d)=s.devices.iter_mut().find(|d|d.id==v.id) {
-            *d=Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete};
+            let mut merged = d.custom_signals.clone();
+            if let Some(cs) = v.custom_signals {
+                for (k, val) in cs { merged.insert(k, val); }
+            }
+            let mut merged_num = d.numeric_signals.clone();
+            if let Some(ns) = v.numeric_signals {
+                for (k, val) in ns { merged_num.insert(k, val); }
+            }
+            *d=Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete,custom_signals:merged,numeric_signals:merged_num};
         } else {
-            s.devices.push(Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete});
+            s.devices.push(Device{id:v.id,material_ready:v.material_ready,can_receive:v.can_receive,fault:v.fault,auto_complete:v.auto_complete,custom_signals:v.custom_signals.unwrap_or_default(),numeric_signals:v.numeric_signals.unwrap_or_default()});
         }
         save_equipment(&mut s);
         append_daily_log("ecs", &json!({
@@ -715,7 +901,7 @@ fn equipment_handler(r: &Request) -> Response {
             return ok(json!({"interaction":op,"duplicate":true}));
         }
         if !s.devices.iter().any(|d|d.id==v.station){
-            s.devices.push(Device{id:v.station.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true});
+            s.devices.push(Device{id:v.station.clone(),material_ready:true,can_receive:true,fault:false,auto_complete:true,custom_signals:Default::default(),numeric_signals:Default::default()});
         }
         if let Some(dev)=s.devices.iter().find(|d|d.id==v.station) {
             if dev.fault {
@@ -729,6 +915,11 @@ fn equipment_handler(r: &Request) -> Response {
             }
             if v.action=="DROP" && dev.material_ready {
                 return error(409,&format!("防疊料保護：機台 {} 目前已有料（material_ready=true），拒絕放料",v.station));
+            }
+            if let Err(reason) = crate::ecs_sources::evaluate_interlocks(
+                &v.station, &v.action, dev.material_ready, dev.can_receive, dev.fault, &dev.custom_signals, &dev.numeric_signals
+            ) {
+                return error(409, &reason);
             }
         }
         if let Some(dev)=s.devices.iter_mut().find(|d|d.id==v.station) {

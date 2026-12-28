@@ -7,10 +7,36 @@
 $ErrorActionPreference = 'Stop'
 $projectDir = $PSScriptRoot
 Set-Location -LiteralPath $projectDir
-$services=@(
-    @{name='agv01';role='agv';port=8212;vehicle_id='CT-SIM-01'},
-    @{name='agv02';role='agv';port=8213;vehicle_id='CT-SIM-02'},
-    @{name='agv03';role='agv';port=8214;vehicle_id='CT-SIM-03'},
+$agvServices = @()
+$fleetFile = Join-Path $DataDirectory 'fleet.json'
+if (Test-Path -LiteralPath $fleetFile) {
+    try {
+        $fleetCfg = Get-Content -LiteralPath $fleetFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $simIndex = 0
+        foreach ($v in @($fleetCfg.vehicles)) {
+            $mode = if ($v.mode) { ([string]$v.mode).ToUpperInvariant() } else { 'SIM' }
+            $enabled = if ($null -eq $v.enabled) { $true } else { [bool]$v.enabled }
+            if ($mode -eq 'SIM' -and $enabled) {
+                $simIndex++
+                $svcName = if ($v.vehicle_id -eq 'CT-SIM-01') { 'agv01' }
+                           elseif ($v.vehicle_id -eq 'CT-SIM-02') { 'agv02' }
+                           elseif ($v.vehicle_id -eq 'CT-SIM-03') { 'agv03' }
+                           else { 'agv-' + (([string]$v.vehicle_id).ToLowerInvariant() -replace '[^a-z0-9_-]', '') }
+                $agvServices += @{name=$svcName;role='agv';port=[int]$v.port;vehicle_id=[string]$v.vehicle_id}
+            }
+        }
+    } catch {
+        Write-Warning "Failed to parse $fleetFile ($_); falling back to default 3 SIM vehicles."
+    }
+}
+if (-not $agvServices.Count -and -not (Test-Path -LiteralPath $fleetFile)) {
+    $agvServices = @(
+        @{name='agv01';role='agv';port=8212;vehicle_id='CT-SIM-01'},
+        @{name='agv02';role='agv';port=8213;vehicle_id='CT-SIM-02'},
+        @{name='agv03';role='agv';port=8214;vehicle_id='CT-SIM-03'}
+    )
+}
+$services=@($agvServices) + @(
     @{name='rcs';role='rcs';port=8211;vehicle_id=$null},
     @{name='integration-service';role='central';port=8210;vehicle_id=$null},
     @{name='ecs';role='ecs';port=8216;vehicle_id=$null},

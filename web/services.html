@@ -1,11 +1,11 @@
-<!doctype html><html lang="zh-Hant" data-astryx-theme="neutral"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>作業與設備管理｜AGV 調度工作台</title><style><!-- APP-THEME --></style><style><!-- SERVICES-THEME --></style></head><body class="role-__SERVICE__ service-page"><!-- APP-SHELL -->
+<!doctype html><html lang="zh-Hant" data-astryx-theme="neutral"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>作業與設備管理｜AGV 調度工作台</title><style><!-- APP-THEME --></style><style><!-- SERVICES-THEME --></style></head><body class="role-__SERVICE__ service-page"><!-- APP-SHELL -->
 <main class="wrap"><div class="hero"><div><div class="eyebrow" id="service-eyebrow"></div><h1 id="title"></h1><p id="intro"></p></div><div class="service-status"><span id="service-light">服務連線中</span><span id="equipment-light" hidden></span></div></div>
 <nav class="view-tabs" role="tablist" aria-label="工作台功能"><button class="view-tab" type="button" role="tab" data-panel="jobs" aria-controls="service-jobs" aria-selected="true" id="jobs-tab">作業流程</button><button class="view-tab" type="button" role="tab" data-panel="attention" id="attention-tab" aria-controls="service-attention" aria-selected="false">待人工確認<span id="attention-count"></span></button><button class="view-tab" type="button" role="tab" data-panel="devices" aria-controls="service-devices" aria-selected="false" id="devices-tab">設備狀態</button><button class="view-tab" type="button" role="tab" data-panel="interactions" aria-controls="service-interactions" aria-selected="false">設備握手紀錄</button><a class="view-tab" href="http://127.0.0.1:8211/#api-traffic">API 傳輸 ↗</a></nav>
 <div class="banner" id="error" role="status" hidden></div>
 <div id="attention-banner" class="attention-banner" hidden><strong id="attention-banner-text"></strong><button id="attention-open" class="button" type="button">查看處理清單</button></div><div class="service-metrics" id="service-metrics" aria-label="服務摘要"></div>
 <section class="panel timeout-panel"><details id="timeout-settings"><summary>設備等待期限與異常處理 <span id="timeout-summary"></span></summary><div class="timeout-body"><p id="timeout-intro"></p><form id="timeout-form"><div id="timeout-fields" class="recovery-fields"></div><button class="button" type="submit">儲存等待期限</button><span id="timeout-result" role="status"></span></form><p class="sub">單位：秒，範圍 1～86400。新設定僅套用新作業／新交接，進行中保留建立時的期限。暫停流程不會暫停設備或逾時計時；故障與逾時可確認後接續，或取消並結案；不自動重做取放料。</p></div></details></section><div class="service-toolbar"><span class="sub" id="page-scope"></span><div><span class="sub" id="last-sync">等待資料</span><button class="button" type="button" id="refresh">立即更新</button></div></div>
 <section id="service-jobs" role="tabpanel" aria-labelledby="jobs-tab"><section class="panel"><div class="panel-head"><div><h2>整張搬運作業</h2><p class="sub">由 WCS 協調車輛移動與設備交接，追蹤到整張作業完成。</p></div><a class="button primary" href="http://127.0.0.1:8210/">＋ 提出搬運需求</a></div><div class="service-filters"><label>作業狀態<select id="job-filter"><option value="all">全部狀態</option><option value="open">處理中</option><option value="WAITING">等待條件</option><option value="paused">流程暫停</option><option value="CANCELING">取消中</option><option value="RESUMING">接續核對中</option><option value="RECOVERING">人工復歸中</option><option value="CANCELED">已取消</option><option value="COMPLETED">已完成</option><option value="INTERRUPTED">待人工確認</option></select></label><label>指定日期<input id="job-date" type="date"></label><button type="button" class="button" id="job-date-today">今天</button><button type="button" class="button" id="job-date-clear">全部</button><label class="search-field">搜尋作業<input id="job-search" type="search" placeholder="作業編號、站點或車號"></label><span class="sub" id="job-count"></span></div><div class="service-job-list" id="jobs"></div><div class="service-footnote">暫停只停止發起下一步，已派發的移動或交接仍可能完成。取消先協調停止與最終確認；載貨或道路未確認時保留資源。取消確認逾時會轉待人工確認，不會自動放行。</div></section></section>
-<section id="service-attention" role="tabpanel" aria-labelledby="attention-tab" hidden><section class="panel"><div class="panel-head"><div><h2>待人工確認處理清單</h2><p class="sub">包含等待人工處理與正在核對中的異常；處理成功後移出清單，歷史紀錄仍保留。</p></div></div><div class="attention-body"><p id="attention-summary"></p><p id="attention-fresh" class="sub"></p><details class="attention-policy"><summary>提醒門檻與外部通知設定</summary><form id="attention-policy-form"><div class="recovery-fields"><label>黃色提醒（分鐘）<input id="attention-warning-min" type="number" min="1" max="1439" step="1" required></label><label>紅色升級提醒（分鐘）<input id="attention-critical-min" type="number" min="2" max="1440" step="1" required></label><label>值班通知對象（選填）<input id="attention-primary-assignee" type="text" maxlength="40" placeholder="例如 值班工程師"></label><label>逾時升級對象（選填）<input id="attention-escalation-assignee" type="text" maxlength="40" placeholder="例如 線長／主管"></label><label style="grid-column:1/-1">外部通知 Webhook 網址（選填）<input id="attention-webhook-url" type="url" maxlength="300" placeholder="https://hooks.example.com/agv-alert（留空僅工作台提醒）"></label></div><button type="submit" class="button">儲存設定</button> <button type="button" class="button" id="attention-test-webhook">發送測試通知</button> <span id="attention-policy-result" role="status"></span></form><p class="sub">預設 5 分鐘黃色通知、15 分鐘紅色升級；達門檻時自動寫入稽核紀錄並（若有設定）推送 Webhook。通知與接手不代替現場確認，也不會自動解除資源。</p></details><div class="service-filters"><label>提醒程度<select id="attention-level"><option value="ALL">全部程度</option><option value="WAITING">未達門檻</option><option value="WARNING">黃色提醒</option><option value="CRITICAL">紅色提醒</option></select></label><label class="search-field">搜尋異常<input id="attention-search" type="search" placeholder="作業、車號、設備或異常碼"></label><span id="attention-matches" class="sub"></span></div><div id="attention-list"></div><details class="attention-policy" id="attention-logs-panel"><summary>通知、接手與升級稽核紀錄 <span id="attention-log-count"></span></summary><div id="attention-logs"></div></details></div></section></section><section id="service-devices" role="tabpanel" aria-labelledby="devices-tab" hidden><section class="panel"><div class="panel-head"><div><h2 id="devices-title">設備狀態</h2><p class="sub" id="devices-intro"></p></div><a class="button" id="open-ecs" href="http://127.0.0.1:8216/">到 ECS 操作設備 ↗</a></div><div class="service-filters"><label>設備狀態<select id="device-filter"><option value="all">全部設備</option><option value="attention">故障／待確認</option><option value="busy">交接中</option></select></label><label class="search-field">搜尋設備<input id="device-search" type="search" placeholder="設備名稱或站點編號"></label><span class="sub" id="device-count"></span></div><div class="equipment-grid" id="devices"></div><div class="service-footnote">目前為模擬信號，尚未連接 PLC。關閉自動完成會等待；取料完成後來源有料變為否，放料完成後目的地有料變為是。</div></section></section>
+<section id="service-attention" role="tabpanel" aria-labelledby="attention-tab" hidden><section class="panel"><div class="panel-head"><div><h2>待人工確認處理清單</h2><p class="sub">包含等待人工處理與正在核對中的異常；處理成功後移出清單，歷史紀錄仍保留。</p></div></div><div class="attention-body"><p id="attention-summary"></p><p id="attention-fresh" class="sub"></p><details class="attention-policy"><summary>提醒門檻與外部通知設定</summary><form id="attention-policy-form"><div class="recovery-fields"><label>黃色提醒（分鐘）<input id="attention-warning-min" type="number" min="1" max="1439" step="1" required></label><label>紅色升級提醒（分鐘）<input id="attention-critical-min" type="number" min="2" max="1440" step="1" required></label><label>值班通知對象（選填）<input id="attention-primary-assignee" type="text" maxlength="40" placeholder="例如 值班工程師"></label><label>逾時升級對象（選填）<input id="attention-escalation-assignee" type="text" maxlength="40" placeholder="例如 線長／主管"></label><label style="grid-column:1/-1">外部通知 Webhook 網址（選填）<input id="attention-webhook-url" type="url" maxlength="300" placeholder="https://hooks.example.com/agv-alert（留空僅工作台提醒）"></label></div><button type="submit" class="button">儲存設定</button> <button type="button" class="button" id="attention-test-webhook">發送測試通知</button> <span id="attention-policy-result" role="status"></span></form><p class="sub">預設 5 分鐘黃色通知、15 分鐘紅色升級；達門檻時自動寫入稽核紀錄並（若有設定）推送 Webhook。通知與接手不代替現場確認，也不會自動解除資源。</p></details><div class="service-filters"><label>提醒程度<select id="attention-level"><option value="ALL">全部程度</option><option value="WAITING">未達門檻</option><option value="WARNING">黃色提醒</option><option value="CRITICAL">紅色提醒</option></select></label><label class="search-field">搜尋異常<input id="attention-search" type="search" placeholder="作業、車號、設備或異常碼"></label><span id="attention-matches" class="sub"></span></div><div id="attention-list"></div><details class="attention-policy" id="attention-logs-panel"><summary>通知、接手與升級稽核紀錄 <span id="attention-log-count"></span></summary><div id="attention-logs"></div></details></div></section></section><section id="service-devices" role="tabpanel" aria-labelledby="devices-tab" hidden><section class="panel"><div class="panel-head"><div><h2 id="devices-title">設備狀態</h2><p class="sub" id="devices-intro"></p></div><div class="devices-head-actions"><button type="button" class="button primary" id="ecs-source-add-btn" hidden>＋ 設定訊號來源</button><a class="button" id="open-ecs" href="http://127.0.0.1:8216/">到 ECS 操作設備 ↗</a></div></div><div class="service-filters"><label>設備狀態<select id="device-filter"><option value="all">全部設備</option><option value="attention">故障／待確認</option><option value="busy">交接中</option></select></label><label>訊號來源<select id="device-source-filter"><option value="all">全部來源</option><option value="sim">本機模擬（SIM）</option><option value="external">外部來源（HTTP / PLC）</option></select></label><label class="search-field">搜尋設備<input id="device-search" type="search" placeholder="設備名稱、站點編號或備註"></label><span class="sub" id="device-count"></span></div><div class="equipment-grid" id="devices"></div><div class="service-footnote">支援每站獨立設定訊號來源（SIM 模擬 / HTTP_API 推播 / MODBUS_TCP / TCP_SOCKET / OPC_UA），設定自動保存於 data/ecs-sources.json 並即時熱更新。</div></section></section>
 <section id="service-interactions" role="tabpanel" hidden><section class="panel"><div class="panel-head"><div><h2>設備握手紀錄</h2><p class="sub">依請求、允許及完成時間檢查設備交接，時間統一為台北 UTC+08:00。</p></div><span class="badge" id="interaction-count"></span></div><div class="service-filters"><label>指定日期<input id="interaction-date" type="date"></label><button type="button" class="button" id="interaction-date-today">今天</button><button type="button" class="button" id="interaction-date-clear">全部</button><label class="search-field">搜尋握手<input id="interaction-search" type="search" placeholder="設備、作業編號、車號或狀態"></label></div><div class="table-wrap"><table class="interaction-table"><thead><tr><th>設備／動作</th><th>狀態</th><th>車輛／關聯作業</th><th>時間點</th><th>處理說明</th></tr></thead><tbody id="interactions"></tbody></table></div></section></section>
 </main>
 <dialog id="continue-dialog" class="recovery-dialog" aria-labelledby="continue-title"><form id="continue-form"><div class="panel-head"><div><div class="eyebrow">WCS · 繼續原作業</div><h2 id="continue-title">確認異常後繼續</h2></div><button class="button" type="button" id="continue-close">關閉</button></div><div class="recovery-body"><p id="continue-job" class="mono"></p><p id="continue-context" class="job-recovery-info"></p><div class="recovery-fields"><label>處理人<input name="operator" required maxlength="40" autocomplete="off"></label></div><label>異常處理與現場確認說明<textarea name="note" required rows="3" maxlength="250"></textarea></label><div class="recovery-checks"><label><input name="equipment_ready" type="checkbox" required><span>設備已排除異常，並符合接續條件</span></label><label><input name="vehicle_stopped" type="checkbox" required><span id='continue-vehicle'>原車已停止於原站點，未被移走或換車</span></label><label><input name="cargo_confirmed" type="checkbox" required><span id="continue-cargo"></span></label><label id="continue-result-row"><input name="result_completed" type="checkbox"><span>已核對這次取／放料實際完成，同意接到下一步，不再重做這次交接</span></label></div><p class="sub">會重新檢查設備、原車與保留，成功後重新計算等待期限。這不是取消結案，不清空載貨或設定車輛位置。交接未完成／不明、車停半路或已取消時，請改用取消與人工結案。</p><p id="continue-error" class="job-wait" hidden></p></div><div class="recovery-actions"><button class="button primary" id="continue-submit" type="submit">確認並繼續原作業</button></div></form></dialog><dialog id="recovery-dialog" class="recovery-dialog" aria-labelledby="recovery-title"><form id="recovery-form">
@@ -15,4 +15,84 @@
 <label>現場確認與貨物處理說明<textarea name="note" required maxlength="300" rows="3" placeholder="例如：已人工卸貨，設備交接已復位，車輛停止且道路清空。"></textarea></label>
 <div class="recovery-checks"><label><input name="vehicle_stopped" type="checkbox" required><span>車輛已停止，沒有其他執行中的任務</span></label><label><input name="cargo_cleared" type="checkbox" required><span>貨物已處理，車上已無載貨</span></label><label><input name="equipment_reset" type="checkbox" required><span>設備交接已結束／復位，結果已人工核對</span></label><label><input name="roads_clear" type="checkbox" required><span>車輛已離開原路段，道路已清空</span></label><label><input name="simulation_position" type="checkbox" required><span>同意直接設定模擬車位置至所選點位（非行駛或真車控制）</span></label></div>
 <p class="sub">RCS 仍會檢查車輛連線、回報、其他任務及目標占用；勾選不會跳過檢查。送出後保留同一確認內容，失敗時可用原內容重試。</p><p id="recovery-error" class="job-wait" hidden></p></div><div class="recovery-actions"><button class="button primary" type="submit" id="recovery-submit">確認處理並開始模擬復歸</button></div>
+</form></dialog><dialog id="ecs-source-dialog" class="recovery-dialog" aria-labelledby="es-title"><form id="ecs-source-form">
+<div class="panel-head"><div><div class="eyebrow">ECS · 訊號來源設定（data/ecs-sources.json）</div><h2 id="es-title">設定站點訊號來源</h2></div><button class="button" type="button" id="es-close">關閉</button></div>
+<div class="recovery-body">
+  <div class="recovery-fields">
+    <label>站點代號<select id="es-station" required></select></label>
+    <label>訊號來源類型<select id="es-type">
+      <option value="SIM">本機模擬（SIM）</option>
+      <option value="HTTP_API">外部 HTTP API 推播（HTTP_API）</option>
+      <option value="MODBUS_TCP">PLC / 遠端 I/O（MODBUS_TCP）</option>
+      <option value="TCP_SOCKET">TCP Socket 自訂協定（TCP_SOCKET）</option>
+      <option value="OPC_UA">OPC UA 工業介面（OPC_UA）</option>
+    </select></label>
+  </div>
+  <div id="es-http-hint" class="job-recovery-info" hidden>
+    <strong>外部 HTTP API 推播端點</strong>
+    <div class="mono">POST http://127.0.0.1:8216/api/equipment/external/signals</div>
+    <div>JSON：<code>{"station_id":"TAG_11","material_ready":true,"can_receive":false,"fault":false,"source_name":"1F PLC"}</code></div>
+  </div>
+  <div id="es-conn-box" hidden>
+    <div class="recovery-fields">
+      <label>設備主機 IP<input id="es-host" placeholder="192.168.10.201" maxlength="80"></label>
+      <label>通訊埠（Port）<input id="es-port" type="number" min="0" max="65535" value="502"></label>
+    </div>
+    <div class="recovery-fields">
+      <label id="es-unit-wrap">Modbus Slave / Unit ID<input id="es-unit" type="number" min="1" max="247" value="1"></label>
+      <label>輪詢間隔（毫秒，200～60000）<input id="es-poll" type="number" min="200" max="60000" value="1000"></label>
+    </div>
+  </div>
+  <div id="es-signals-section" class="es-signals-section">
+    <div class="es-signals-head">
+      <strong>設備訊號點位定義（可套用模板或自由增減）</strong>
+      <div class="es-preset-bar">
+        <button type="button" class="button" data-es-preset="STANDARD">標準取放料台</button>
+        <button type="button" class="button" data-es-preset="ROLLER">滾筒機台 (E84)</button>
+        <button type="button" class="button" data-es-preset="OVEN">烤箱／門禁（含溫度）</button>
+        <button type="button" class="button" data-es-preset="ELEVATOR">電梯／樓層（含樓層）</button>
+      </div>
+    </div>
+    <div id="es-custom-templates" class="es-custom-templates" hidden></div>
+    <p class="sub" style="margin:4px 0 8px">標記為「取料／放料互鎖」的 DI／AI 點位會在握手時自動檢查；「異常／急停」點觸發時會立即阻擋交接。</p>
+    <div id="es-signals-list" class="es-signals-list"></div>
+    <div class="es-sig-tools">
+      <button type="button" class="button" id="es-add-signal">＋ 新增自訂訊號點</button>
+      <button type="button" class="button" id="es-save-tpl-btn">另存為自訂模板</button>
+      <button type="button" class="button" id="es-batch-btn">批次套用至多站</button>
+    </div>
+    <div id="es-save-tpl-bar" class="es-inline-box" hidden>
+      <strong>另存目前點位為自訂模板</strong>
+      <div class="es-inline-row">
+        <input id="es-tpl-name" maxlength="40" placeholder="輸入模板名稱，例如：EBD 1F 烘烤爐">
+        <button type="button" class="button primary" id="es-tpl-confirm">確認存為模板</button>
+        <button type="button" class="button" id="es-tpl-cancel">取消</button>
+      </div>
+    </div>
+    <div id="es-batch-box" class="es-inline-box" hidden>
+      <div class="es-batch-head">
+        <strong>批次套用目前點位至多個站點（保留各站原本 IP 與來源）</strong>
+        <div class="es-preset-bar">
+          <button type="button" class="button" id="es-batch-all">全選</button>
+          <button type="button" class="button" id="es-batch-none">取消全選</button>
+        </div>
+      </div>
+      <div id="es-batch-stations" class="es-batch-stations"></div>
+      <div class="es-inline-row" style="margin-top:8px">
+        <button type="button" class="button primary" id="es-batch-apply">套用至勾選站點</button>
+        <button type="button" class="button" id="es-batch-cancel">收起</button>
+      </div>
+    </div>
+    <p id="es-tpl-msg" class="sub" role="status" hidden style="color:#246249;margin-top:6px"></p>
+  </div>
+  <label>備註說明（選填，例如：1F 1號烤箱 PLC）<input id="es-note" maxlength="120" placeholder="例如：1F 1號機台 MOXA 遠端 I/O"></label>
+  <p id="es-error" class="job-wait" hidden></p>
+</div>
+<div class="recovery-actions" style="justify-content:space-between;padding:12px 24px;border-top:1px solid var(--line)">
+  <button class="button danger" type="button" id="es-reset-sim" hidden>還原為本機模擬 (SIM)</button>
+  <div style="display:flex;gap:8px;margin-left:auto">
+    <button class="button" type="button" id="es-cancel">取消</button>
+    <button class="button primary" type="submit" id="es-save">儲存至 ecs-sources.json</button>
+  </div>
+</div>
 </form></dialog><footer class="footer"><div class="wrap">介接服務接單 · WCS 管流程 · RCS 管車隊 · ECS 管設備 · AGV 執行本車任務<span class="footer-detail">本機模擬，尚未連接實際 PLC 或車端取放料感測。</span></div></footer><script>const service='__SERVICE__';<!-- SERVICES-SCRIPT --><!-- ATTENTION-SCRIPT --></script></body></html>

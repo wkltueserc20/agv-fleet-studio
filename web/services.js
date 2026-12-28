@@ -47,7 +47,7 @@ function setPanel(panel,updateHash=false){
   if(updateHash){history.replaceState(null,'','#'+panel);window.scrollTo({top:0,behavior:'instant'});}
 }
 window.addEventListener('hashchange',()=>setPanel(location.hash.slice(1)));
-el('attention-tab').hidden=service!=='wcs';el('jobs-tab').hidden=service!=='wcs';el('open-ecs').hidden=service==='ecs';
+el('attention-tab').hidden=service!=='wcs';el('jobs-tab').hidden=service!=='wcs';el('open-ecs').hidden=service==='ecs';if(el('ecs-source-add-btn'))el('ecs-source-add-btn').hidden=service!=='ecs';
 const serviceTabs=[...document.querySelectorAll('[data-panel]:not([hidden])')];
 serviceTabs.forEach((button,index)=>{
   button.onclick=()=>setPanel(button.dataset.panel,true);
@@ -122,17 +122,334 @@ function renderJobs(){
     if(!['COMPLETED','CANCELED'].includes(job.status)&&!job.cancel_requested_at){const button=txt('button','取消整張作業',bottom,'button danger');button.type='button';button.onclick=async()=>{button.disabled=true;try{await api('/api/jobs/'+encodeURIComponent(job.id)+'/cancel',{reason:'操作員從 WCS 頁面取消整張作業'});actionError='';}catch(error){actionError=error.message;}jobKey='';await refresh();};}
   });
 }
+const SOURCE_LABELS={SIM:'本機模擬 SIM',HTTP_API:'外部 HTTP API',MODBUS_TCP:'Modbus TCP',TCP_SOCKET:'TCP Socket',OPC_UA:'OPC UA'};
+const ROLE_LABELS={PICK_INTERLOCK:'取料互鎖',DROP_INTERLOCK:'放料互鎖',BOTH_INTERLOCK:'取放互鎖',FAULT:'異常急停',MONITOR:'僅監控',HANDSHAKE_OUT:'DO 交接輸出'};
+const SIGNAL_PRESETS={
+  STANDARD:[
+    {key:'material_ready',label:'有料信號',direction:'DI',address:'coil:0',role:'PICK_INTERLOCK',inverted:false},
+    {key:'can_receive',label:'可收料信號',direction:'DI',address:'coil:1',role:'DROP_INTERLOCK',inverted:false},
+    {key:'fault',label:'設備故障',direction:'DI',address:'coil:2',role:'FAULT',inverted:false},
+  ],
+  ROLLER:[
+    {key:'material_ready',label:'有料信號',direction:'DI',address:'coil:0',role:'PICK_INTERLOCK',inverted:false},
+    {key:'can_receive',label:'可收料信號',direction:'DI',address:'coil:1',role:'DROP_INTERLOCK',inverted:false},
+    {key:'fault',label:'設備故障',direction:'DI',address:'coil:2',role:'FAULT',inverted:false},
+    {key:'auto_mode',label:'機台自動模式',direction:'DI',address:'coil:3',role:'BOTH_INTERLOCK',inverted:false},
+    {key:'safety_ok',label:'安全光柵正常',direction:'DI',address:'coil:4',role:'BOTH_INTERLOCK',inverted:false},
+    {key:'pallet_in_place',label:'載具到位感測',direction:'DI',address:'coil:5',role:'MONITOR',inverted:false},
+    {key:'conveyor_busy',label:'滾筒運轉中',direction:'DI',address:'coil:6',role:'MONITOR',inverted:false},
+    {key:'conveyor_run_cmd',label:'啟動滾筒輸出',direction:'DO',address:'coil:10',role:'HANDSHAKE_OUT',inverted:false},
+  ],
+  OVEN:[
+    {key:'material_ready',label:'有料信號',direction:'DI',data_type:'BOOL',address:'coil:0',role:'PICK_INTERLOCK',inverted:false},
+    {key:'can_receive',label:'可收料信號',direction:'DI',data_type:'BOOL',address:'coil:1',role:'DROP_INTERLOCK',inverted:false},
+    {key:'fault',label:'設備故障',direction:'DI',data_type:'BOOL',address:'coil:2',role:'FAULT',inverted:false},
+    {key:'door_open',label:'爐門全開',direction:'DI',data_type:'BOOL',address:'coil:3',role:'BOTH_INTERLOCK',inverted:false},
+    {key:'oven_temp',label:'烤箱溫度',direction:'AI',data_type:'INT16',address:'reg:100',role:'BOTH_INTERLOCK',scale:0.1,decimals:1,unit:'°C',word_order:'CDAB',compare_op:'<=',threshold:50},
+    {key:'open_door_cmd',label:'開門指令輸出',direction:'DO',data_type:'BOOL',address:'coil:10',role:'HANDSHAKE_OUT',inverted:false},
+  ],
+  ELEVATOR:[
+    {key:'material_ready',label:'有料信號',direction:'DI',data_type:'BOOL',address:'coil:0',role:'PICK_INTERLOCK',inverted:false},
+    {key:'can_receive',label:'可收料信號',direction:'DI',data_type:'BOOL',address:'coil:1',role:'DROP_INTERLOCK',inverted:false},
+    {key:'fault',label:'電梯異常',direction:'DI',data_type:'BOOL',address:'coil:2',role:'FAULT',inverted:false},
+    {key:'current_floor',label:'目前樓層',direction:'AI',data_type:'UINT16',address:'reg:200',role:'BOTH_INTERLOCK',scale:1,decimals:0,unit:'樓',word_order:'CDAB',compare_op:'==',threshold:2},
+    {key:'target_floor',label:'呼叫目標樓層',direction:'AO',data_type:'UINT16',address:'reg:210',role:'HANDSHAKE_OUT',scale:1,decimals:0,unit:'樓',word_order:'CDAB',compare_op:'',threshold:null},
+  ],
+};
+let esCurrentPreset='';
+function sourceForStation(eq,stationId){
+  const found=(eq?.sources||[]).find(s=>s.station_id===stationId);
+  return found||{station_id:stationId,source_type:'SIM',preset:'',host:'',port:0,unit_id:1,poll_ms:1000,signals:[],points:{},note:'',enabled:true};
+}
+function evalNumCmp(val,op,th){
+  if(!op||th===null||th===undefined||!Number.isFinite(Number(th)))return null;
+  const t=Number(th),eps=1e-6;
+  if(op==='<=')return val<=t+eps;
+  if(op==='>=')return val>=t-eps;
+  if(op==='==')return Math.abs(val-t)<=eps;
+  if(op==='!=')return Math.abs(val-t)>eps;
+  if(op==='<')return val<t-eps;
+  if(op==='>')return val>t+eps;
+  return null;
+}
+function fmtNumVal(val,decimals,unit){
+  const p=Math.max(0,Math.min(6,Number(decimals||0)));
+  return Number(val).toFixed(p)+(unit?(' '+unit):'');
+}
+function appendSignalEditorRow(sig={}){
+  const list=el('es-signals-list');
+  const row=document.createElement('div');
+  row.className='es-sig-row';
+  const dt=(sig.data_type||'BOOL').toUpperCase();
+  const dir=(sig.direction||'DI').toUpperCase();
+  const isNum=dt!=='BOOL';
+  const is32=['UINT32','INT32','FLOAT32'].includes(dt);
+  const escAttr=v=>String(v??'').replace(/"/g,'&quot;');
+  row.innerHTML=`<div class="es-sig-main">`
+    +`<input class="es-s-label" placeholder="中文名稱" value="${escAttr(sig.label)}" required>`
+    +`<input class="es-s-key" placeholder="英文 key" value="${escAttr(sig.key)}" required>`
+    +`<select class="es-s-dir"><option value="DI"${dir==='DI'?' selected':''}>DI</option><option value="DO"${dir==='DO'?' selected':''}>DO</option><option value="AI"${dir==='AI'?' selected':''}>AI</option><option value="AO"${dir==='AO'?' selected':''}>AO</option></select>`
+    +`<select class="es-s-dtype"><option value="BOOL"${dt==='BOOL'?' selected':''}>BOOL</option><option value="UINT16"${dt==='UINT16'?' selected':''}>UINT16</option><option value="INT16"${dt==='INT16'?' selected':''}>INT16</option><option value="UINT32"${dt==='UINT32'?' selected':''}>UINT32</option><option value="INT32"${dt==='INT32'?' selected':''}>INT32</option><option value="FLOAT32"${dt==='FLOAT32'?' selected':''}>FLOAT32</option></select>`
+    +`<input class="es-s-addr" placeholder="coil:0 / reg:100" value="${escAttr(sig.address)}">`
+    +`<select class="es-s-role">`
+    +`<option value="PICK_INTERLOCK"${sig.role==='PICK_INTERLOCK'?' selected':''}>取料互鎖</option>`
+    +`<option value="DROP_INTERLOCK"${sig.role==='DROP_INTERLOCK'?' selected':''}>放料互鎖</option>`
+    +`<option value="BOTH_INTERLOCK"${sig.role==='BOTH_INTERLOCK'?' selected':''}>取放互鎖</option>`
+    +`<option value="FAULT"${sig.role==='FAULT'?' selected':''}>異常急停</option>`
+    +`<option value="MONITOR"${!sig.role||sig.role==='MONITOR'?' selected':''}>僅監控</option>`
+    +`<option value="HANDSHAKE_OUT"${sig.role==='HANDSHAKE_OUT'?' selected':''}>輸出指令</option>`
+    +`</select>`
+    +`<button type="button" class="es-sig-del" title="刪除此訊號點">✕</button>`
+    +`</div>`
+    +`<div class="es-sig-num"${isNum?'':' hidden'}>`
+    +`<label>縮放倍率<input class="es-s-scale" type="number" step="any" value="${escAttr(sig.scale??1)}"></label>`
+    +`<label>小數位<input class="es-s-dec" type="number" min="0" max="6" value="${escAttr(sig.decimals??0)}"></label>`
+    +`<label>單位<input class="es-s-unit" placeholder="°C / 樓 / MPa" value="${escAttr(sig.unit)}"></label>`
+    +`<label class="es-wo-wrap"${is32?'':' hidden'}>32位字序<select class="es-s-wo"><option value="CDAB"${(sig.word_order||'CDAB')==='CDAB'?' selected':''}>CDAB</option><option value="ABCD"${sig.word_order==='ABCD'?' selected':''}>ABCD</option><option value="BADC"${sig.word_order==='BADC'?' selected':''}>BADC</option><option value="DCBA"${sig.word_order==='DCBA'?' selected':''}>DCBA</option></select></label>`
+    +`<label>互鎖條件<select class="es-s-op"><option value=""${!sig.compare_op?' selected':''}>無條件</option><option value="<="${sig.compare_op==='<='?' selected':''}>&lt;=</option><option value=">="${sig.compare_op==='>='?' selected':''}>&gt;=</option><option value="=="${sig.compare_op==='=='?' selected':''}>==</option><option value="!="${sig.compare_op==='!='?' selected':''}>!=</option><option value="<"${sig.compare_op==='<'?' selected':''}>&lt;</option><option value=">"${sig.compare_op==='>'?' selected':''}>&gt;</option></select></label>`
+    +`<label>門檻值<input class="es-s-th" type="number" step="any" placeholder="50" value="${sig.threshold!=null?escAttr(sig.threshold):''}"></label>`
+    +`</div>`
+    +`<label class="es-nc-wrap"${isNum?' hidden':''} title="反相（B 接點 / 正常為 OFF）"><input type="checkbox" class="es-s-inv"${sig.inverted?' checked':''}>反相 B 接點（NC）</label>`;
+  const dtSel=row.querySelector('.es-s-dtype'),dirSel=row.querySelector('.es-s-dir'),numBox=row.querySelector('.es-sig-num'),ncWrap=row.querySelector('.es-nc-wrap'),woWrap=row.querySelector('.es-wo-wrap');
+  dtSel.onchange=()=>{
+    const d=dtSel.value,num=d!=='BOOL';
+    numBox.hidden=!num;ncWrap.hidden=num;
+    woWrap.hidden=!['UINT32','INT32','FLOAT32'].includes(d);
+    if(num&&dirSel.value==='DI')dirSel.value='AI';
+    else if(num&&dirSel.value==='DO')dirSel.value='AO';
+    else if(!num&&dirSel.value==='AI')dirSel.value='DI';
+    else if(!num&&dirSel.value==='AO')dirSel.value='DO';
+  };
+  row.querySelector('.es-sig-del').onclick=()=>row.remove();
+  list.append(row);
+}
+function renderSignalEditorRows(signals){
+  const list=el('es-signals-list');
+  list.replaceChildren();
+  const rows=(signals&&signals.length)?signals:SIGNAL_PRESETS.STANDARD;
+  rows.forEach(s=>appendSignalEditorRow(s));
+}
+function collectSignalEditorRows(){
+  return [...el('es-signals-list').querySelectorAll('.es-sig-row')].map(row=>{
+    const dt=row.querySelector('.es-s-dtype').value;
+    const thRaw=row.querySelector('.es-s-th').value.trim();
+    return {
+      label:row.querySelector('.es-s-label').value.trim(),
+      key:row.querySelector('.es-s-key').value.trim(),
+      direction:row.querySelector('.es-s-dir').value,
+      data_type:dt,
+      address:row.querySelector('.es-s-addr').value.trim(),
+      role:row.querySelector('.es-s-role').value,
+      inverted:dt==='BOOL'?row.querySelector('.es-s-inv').checked:false,
+      scale:Number(row.querySelector('.es-s-scale').value||1)||1,
+      decimals:Number(row.querySelector('.es-s-dec').value||0)||0,
+      unit:row.querySelector('.es-s-unit').value.trim(),
+      word_order:row.querySelector('.es-s-wo').value||'CDAB',
+      compare_op:dt==='BOOL'?'':row.querySelector('.es-s-op').value,
+      threshold:(dt!=='BOOL'&&thRaw!=='')?Number(thRaw):null,
+    };
+  }).filter(s=>s.key);
+}
+function updateSourceDialogVisibility(){
+  const t=el('es-type').value;
+  el('es-http-hint').hidden=t!=='HTTP_API';
+  el('es-conn-box').hidden=t==='SIM'||t==='HTTP_API';
+  el('es-unit-wrap').hidden=t!=='MODBUS_TCP';
+}
+function renderCustomTemplatesBar(templatesList){
+  const bar=el('es-custom-templates');
+  if(!bar)return;
+  const list=templatesList||(equipment()?.templates)||[];
+  bar.hidden=!list.length;
+  bar.replaceChildren();
+  if(!list.length)return;
+  txt('span','自訂模板：',bar);
+  list.forEach(tpl=>{
+    const chip=txt('span','',bar,'es-tpl-chip');
+    const apply=txt('button',tpl.name+'（'+(tpl.signals?.length||0)+'點）',chip);
+    apply.type='button';
+    apply.title='套用自訂模板「'+tpl.name+'」';
+    apply.onclick=()=>{
+      esCurrentPreset=tpl.name;
+      renderSignalEditorRows(tpl.signals||[]);
+      showEsTplMsg('已套用自訂模板「'+tpl.name+'」，可微調後按「儲存至 ecs-sources.json」或「批次套用至多站」。');
+    };
+    const del=txt('button','✕',chip,'es-tpl-del');
+    del.type='button';
+    del.title='刪除自訂模板「'+tpl.name+'」';
+    del.onclick=async()=>{
+      el('es-error').hidden=true;
+      try{
+        const res=await api('/api/equipment/sources',{action:'delete_template',name:tpl.name});
+        if(equipment())equipment().templates=res.templates||[];
+        renderCustomTemplatesBar(res.templates||[]);
+        showEsTplMsg(res.message||'已刪除自訂模板');
+      }catch(err){el('es-error').hidden=false;el('es-error').textContent=err.message;}
+    };
+  });
+}
+function showEsTplMsg(text){
+  const m=el('es-tpl-msg');
+  if(!m)return;
+  m.hidden=!text;
+  m.textContent=text||'';
+}
+function renderBatchStationCheckboxes(currentSid){
+  const box=el('es-batch-stations');
+  if(!box)return;
+  box.replaceChildren();
+  const devs=equipment()?.devices||[];
+  devs.forEach(d=>{
+    const lab=document.createElement('label');
+    const cb=document.createElement('input');
+    cb.type='checkbox';cb.value=d.id;cb.checked=d.id===currentSid;
+    lab.append(cb,document.createTextNode(d.id));
+    box.append(lab);
+  });
+}
+function openEcsSourceDialog(stationId=null){
+  const dlg=el('ecs-source-dialog');
+  if(!dlg||service!=='ecs')return;
+  const eq=equipment();
+  const devs=eq?.devices||[];
+  const sel=el('es-station');
+  sel.replaceChildren();
+  devs.forEach(d=>{
+    const o=document.createElement('option');
+    o.value=d.id;
+    o.textContent=(stationNames[d.id]&&stationNames[d.id]!==d.id)?(d.id+' · '+stationNames[d.id]):d.id;
+    sel.append(o);
+  });
+  if(stationId&&!devs.some(d=>d.id===stationId)){
+    const o=document.createElement('option');o.value=stationId;o.textContent=stationId;sel.append(o);
+  }
+  const targetId=stationId||(devs[0]?.id||'');
+  if(targetId)sel.value=targetId;
+  const loadStationIntoForm=sid=>{
+    const src=sourceForStation(equipment(),sid);
+    const hasCustom=(equipment()?.sources||[]).some(s=>s.station_id===sid);
+    esCurrentPreset=src.preset||'';
+    el('es-title').textContent='設定訊號來源與點位：'+sid;
+    el('es-type').value=src.source_type||'SIM';
+    el('es-host').value=src.host||'';
+    el('es-port').value=src.port||(src.source_type==='MODBUS_TCP'?502:src.source_type==='OPC_UA'?4840:8080);
+    el('es-unit').value=src.unit_id||1;
+    el('es-poll').value=src.poll_ms||1000;
+    renderSignalEditorRows(src.signals);
+    renderCustomTemplatesBar();
+    renderBatchStationCheckboxes(sid);
+    el('es-note').value=src.note||'';
+    el('es-error').hidden=true;
+    if(el('es-save-tpl-bar'))el('es-save-tpl-bar').hidden=true;
+    if(el('es-batch-box'))el('es-batch-box').hidden=true;
+    showEsTplMsg('');
+    el('es-reset-sim').hidden=!hasCustom;
+    updateSourceDialogVisibility();
+  };
+  sel.onchange=()=>loadStationIntoForm(sel.value);
+  loadStationIntoForm(targetId);
+  dlg.showModal();
+}
+document.querySelectorAll('[data-es-preset]').forEach(btn=>{
+  btn.onclick=()=>{
+    const name=btn.dataset.esPreset;
+    if(SIGNAL_PRESETS[name]){esCurrentPreset=name;renderSignalEditorRows(SIGNAL_PRESETS[name]);showEsTplMsg('已套用內建模板：'+btn.textContent);}
+  };
+});
+if(el('es-save-tpl-btn'))el('es-save-tpl-btn').onclick=()=>{
+  el('es-save-tpl-bar').hidden=!el('es-save-tpl-bar').hidden;
+  if(!el('es-save-tpl-bar').hidden){el('es-batch-box').hidden=true;el('es-tpl-name').focus();}
+};
+if(el('es-tpl-cancel'))el('es-tpl-cancel').onclick=()=>{el('es-save-tpl-bar').hidden=true;};
+if(el('es-tpl-confirm'))el('es-tpl-confirm').onclick=async()=>{
+  el('es-error').hidden=true;
+  const name=el('es-tpl-name').value.trim();
+  const signals=collectSignalEditorRows();
+  try{
+    const res=await api('/api/equipment/sources',{action:'save_template',name,signals});
+    if(equipment())equipment().templates=res.templates||[];
+    esCurrentPreset=name;
+    renderCustomTemplatesBar(res.templates||[]);
+    el('es-tpl-name').value='';
+    el('es-save-tpl-bar').hidden=true;
+    showEsTplMsg(res.message||('已存為自訂模板「'+name+'」'));
+  }catch(err){el('es-error').hidden=false;el('es-error').textContent=err.message;}
+};
+if(el('es-batch-btn'))el('es-batch-btn').onclick=()=>{
+  el('es-batch-box').hidden=!el('es-batch-box').hidden;
+  if(!el('es-batch-box').hidden){el('es-save-tpl-bar').hidden=true;renderBatchStationCheckboxes(el('es-station').value);}
+};
+if(el('es-batch-cancel'))el('es-batch-cancel').onclick=()=>{el('es-batch-box').hidden=true;};
+if(el('es-batch-all'))el('es-batch-all').onclick=()=>{el('es-batch-stations').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=true);};
+if(el('es-batch-none'))el('es-batch-none').onclick=()=>{el('es-batch-stations').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false);};
+if(el('es-batch-apply'))el('es-batch-apply').onclick=async()=>{
+  el('es-error').hidden=true;
+  const station_ids=[...el('es-batch-stations').querySelectorAll('input[type=checkbox]:checked')].map(c=>c.value);
+  const signals=collectSignalEditorRows();
+  try{
+    const res=await api('/api/equipment/sources',{action:'batch_apply',station_ids,preset:esCurrentPreset,signals});
+    el('es-batch-box').hidden=true;
+    showEsTplMsg(res.message||'已批次套用完成');
+    deviceKey='';await refresh();
+  }catch(err){el('es-error').hidden=false;el('es-error').textContent=err.message;}
+};
+if(el('es-add-signal'))el('es-add-signal').onclick=()=>appendSignalEditorRow({label:'',key:'custom_io_'+(el('es-signals-list').children.length+1),direction:'DI',address:'',role:'BOTH_INTERLOCK',inverted:false});
+if(el('ecs-source-add-btn'))el('ecs-source-add-btn').onclick=()=>openEcsSourceDialog(null);
+if(el('es-close'))el('es-close').onclick=()=>el('ecs-source-dialog').close();
+if(el('es-cancel'))el('es-cancel').onclick=()=>el('ecs-source-dialog').close();
+if(el('es-type'))el('es-type').onchange=()=>{
+  const t=el('es-type').value;
+  if(t==='MODBUS_TCP'&&(!el('es-port').value||Number(el('es-port').value)===0||Number(el('es-port').value)===4840||Number(el('es-port').value)===8080))el('es-port').value=502;
+  else if(t==='OPC_UA'&&(!el('es-port').value||Number(el('es-port').value)===0||Number(el('es-port').value)===502||Number(el('es-port').value)===8080))el('es-port').value=4840;
+  else if(t==='TCP_SOCKET'&&(!el('es-port').value||Number(el('es-port').value)===0||Number(el('es-port').value)===502||Number(el('es-port').value)===4840))el('es-port').value=8080;
+  if(['MODBUS_TCP','TCP_SOCKET','OPC_UA'].includes(t)&&!el('es-host').value)el('es-host').value='192.168.10.201';
+  updateSourceDialogVisibility();
+};
+if(el('es-reset-sim'))el('es-reset-sim').onclick=async()=>{
+  const sid=el('es-station').value;
+  el('es-error').hidden=true;
+  try{
+    await api('/api/equipment/sources',{action:'remove',station_id:sid});
+    el('ecs-source-dialog').close();
+    deviceKey='';await refresh();
+  }catch(err){el('es-error').hidden=false;el('es-error').textContent=err.message;}
+};
+if(el('ecs-source-form'))el('ecs-source-form').onsubmit=async e=>{
+  e.preventDefault();
+  el('es-error').hidden=true;
+  const payload={
+    station_id:el('es-station').value,
+    source_type:el('es-type').value,
+    preset:esCurrentPreset,
+    host:el('es-host').value.trim(),
+    port:Number(el('es-port').value||0),
+    unit_id:Number(el('es-unit').value||1),
+    poll_ms:Number(el('es-poll').value||1000),
+    signals:collectSignalEditorRows(),
+    note:el('es-note').value.trim(),
+    enabled:true,
+  };
+  try{
+    await api('/api/equipment/sources',payload);
+    el('ecs-source-dialog').close();
+    deviceKey='';await refresh();
+  }catch(err){el('es-error').hidden=false;el('es-error').textContent=err.message;}
+};
 function renderDevices(){
   syncStationNamesFromEquipment();
   const eq=equipment();
-  const query=el('device-search').value.trim().toLowerCase(),filter=el('device-filter').value,operations=eq?.interactions||[];
+  const query=el('device-search').value.trim().toLowerCase(),filter=el('device-filter').value,srcFilter=el('device-source-filter')?.value||'all',operations=eq?.interactions||[];
   const devices=(eq?.devices||[]).filter(device=>{
     const related=operations.filter(op=>op.station===device.id);
-    return (filter==='all'||(filter==='attention'?device.fault||related.some(op=>uncertainStatuses.includes(op.status)&&!reviewed(op,eq)):related.some(op=>['REQUESTED','ALLOWED'].includes(op.status))))
-      &&[device.id,stationNames[device.id]].join(' ').toLowerCase().includes(query);
+    const src=sourceForStation(eq,device.id);
+    const isExt=src.source_type!=='SIM';
+    const srcOk=srcFilter==='all'||(srcFilter==='sim'?!isExt:isExt);
+    return srcOk&&(filter==='all'||(filter==='attention'?device.fault||related.some(op=>uncertainStatuses.includes(op.status)&&!reviewed(op,eq)):related.some(op=>['REQUESTED','ALLOWED'].includes(op.status))))
+      &&[device.id,stationNames[device.id],src.source_type,src.host,src.note].join(' ').toLowerCase().includes(query);
   });
+  const extCount=(eq?.devices||[]).filter(d=>sourceForStation(eq,d.id).source_type!=='SIM').length;
   const mapTag=eq?.active_map_name?('地圖：'+(eq.active_map_id?('版本 '+eq.active_map_id+' · '):'')+eq.active_map_name+' ｜ '):'';
-  el('device-count').textContent=mapTag+'符合 '+devices.length+' 個設備';
+  el('device-count').textContent=mapTag+'符合 '+devices.length+' 個設備（外部來源 '+extCount+' 站）';
   if(service==='ecs'&&!el('ecs-batch-empty')){
     const bar=el('device-count').parentElement;
     if(bar){
@@ -142,12 +459,28 @@ function renderDevices(){
       bFull.onclick=async()=>{bFull.disabled=true;try{await api('/api/equipment/sim/batch-material',{material_ready:true});deviceKey='';await refresh();}finally{bFull.disabled=false;}};
     }
   }
-  const key=JSON.stringify([eq?.active_map_id,eq?.active_map_name,devices,operations.filter(op=>uncertainStatuses.includes(op.status)).map(op=>op.station),eq?.storage_error,eq?.reconciliations,eq?.confirmed_results]);if(deviceKey===key)return;deviceKey=key;
+  const key=JSON.stringify([eq?.active_map_id,eq?.active_map_name,devices,eq?.sources||[],operations.filter(op=>uncertainStatuses.includes(op.status)).map(op=>op.station),eq?.storage_error,eq?.reconciliations,eq?.confirmed_results]);if(deviceKey===key)return;deviceKey=key;
   const list=el('devices');list.replaceChildren();if(!devices.length){empty(list,eq?'沒有符合條件的設備。':'ECS 尚未連線，暫無設備資料。');return;}
   devices.forEach(device=>{
     const uncertain=operations.some(op=>op.station===device.id&&uncertainStatuses.includes(op.status)&&!reviewed(op,eq));
-    const card=txt('article','',list,'equipment-card'+(device.fault||uncertain?' has-fault':''));card.dataset.station=device.id;
-    const head=txt('div','',card,'equipment-card-head'),identity=txt('div','',head);txt('h3',stationNames[device.id]||device.id,identity);txt('span',device.id+' · 模擬設備',identity,'station-id');pill(head,device.fault?'fault':uncertain?'INTERRUPTED':'healthy',device.fault?'故障':uncertain?'待確認':'正常');
+    const src=sourceForStation(eq,device.id);
+    const isExt=src.source_type!=='SIM';
+    const customMap=device.custom_signals||{};
+    const numMap=device.numeric_signals||{};
+    const extraSigs=(src.signals||[]).filter(s=>!['material_ready','can_receive','fault'].includes(s.key));
+    const customFault=extraSigs.some(s=>{
+      if(s.role!=='FAULT'||!['DI','AI'].includes(s.direction||'DI'))return false;
+      if((s.data_type||'BOOL')==='BOOL')return s.inverted?!customMap[s.key]:Boolean(customMap[s.key]);
+      if(numMap[s.key]===undefined)return false;
+      return evalNumCmp(numMap[s.key]*(s.scale||1),s.compare_op,s.threshold)===true;
+    });
+    const hasFault=device.fault||customFault;
+    const card=txt('article','',list,'equipment-card'+(hasFault||uncertain?' has-fault':''));card.dataset.station=device.id;
+    const head=txt('div','',card,'equipment-card-head'),identity=txt('div','',head);
+    txt('h3',stationNames[device.id]||device.id,identity);
+    txt('span',device.id+(src.note?' · '+src.note:''),identity,'station-id');
+    txt('span',(SOURCE_LABELS[src.source_type]||src.source_type)+(extraSigs.length?` · +${extraSigs.length} 自訂點`:''),identity,'source-pill src-'+src.source_type);
+    pill(head,hasFault?'fault':uncertain?'INTERRUPTED':'healthy',hasFault?'故障':uncertain?'待確認':'正常');
     const signals=txt('div','',card,'equipment-signals');
     for(const [key,label,on,off] of [['material_ready','有料信號','有料','無料'],['can_receive','收料允許','允許','未允許'],['fault','設備故障','故障','正常'],['auto_complete','交接完成模式','自動完成','手動等待']]){
       const active=!!device[key],row=txt(service==='ecs'?'button':'div','',signals,(service==='ecs'?'signal-toggle':'signal-row')+(key==='fault'&&active?' alert':active?' active':''));txt('span',label,row);txt('span',active?on:off,row,'signal-value');
@@ -156,7 +489,75 @@ function renderDevices(){
         row.onclick=async()=>{if(pendingDevices.has(device.id))return;pendingDevices.add(device.id);row.disabled=true;try{await api('/api/equipment/sim/signals',{...device,[key]:!active});actionError='';}catch(error){actionError=error.message;}finally{pendingDevices.delete(device.id);deviceKey='';await refresh();}};
       }
     }
-    txt('div',service==='ecs'?'可切換模擬信號 · 不寫入實際 PLC':'唯讀設備狀態 · 請至 ECS 操作',card,'equipment-mode');
+    extraSigs.forEach(sig=>{
+      const dt=(sig.data_type||'BOOL').toUpperCase();
+      if(dt!=='BOOL'){
+        const hasVal=numMap[sig.key]!==undefined;
+        const rawVal=hasVal?Number(numMap[sig.key]):null;
+        const scale=Number(sig.scale||1)||1;
+        const scaled=hasVal?rawVal*scale:null;
+        const cmp=hasVal?evalNumCmp(scaled,sig.compare_op,sig.threshold):null;
+        const isAlert=(sig.role==='FAULT'&&cmp===true)||(sig.role!=='FAULT'&&sig.role!=='MONITOR'&&sig.role!=='HANDSHAKE_OUT'&&cmp===false);
+        const isOk=(sig.role!=='FAULT'&&cmp===true);
+        const box=txt('div','',signals,'signal-num-row'+(isAlert?' alert':isOk?' active':''));
+        const top=txt('div','',box,'signal-num-top');
+        const left=txt('span','',top);
+        txt('span',sig.direction||'AI',left,'sig-dir '+(sig.direction||'AI'));
+        left.append(document.createTextNode(sig.label||sig.key));
+        const condTxt=(sig.compare_op&&sig.threshold!=null)?` · 條件 ${sig.compare_op} ${fmtNumVal(sig.threshold,sig.decimals,sig.unit)}`:'';
+        const scaleTxt=scale!==1?` · ×${scale}`:'';
+        txt('span',`${dt}${sig.address?' · '+sig.address:''}${scaleTxt}${condTxt}`,left,'sig-sub');
+        txt('span',hasVal?fmtNumVal(scaled,sig.decimals,sig.unit):'未回報',top,'signal-num-val');
+        if(service==='ecs'){
+          const edit=txt('div','',box,'signal-num-edit');
+          const inp=document.createElement('input');
+          inp.type='number';inp.step=dt==='FLOAT32'?'any':'1';
+          inp.placeholder=scale!==1?`原始 PLC 值（×${scale}）`:`輸入 ${dt} 數值`;
+          if(hasVal)inp.value=String(rawVal);
+          const applyBtn=txt('button','套用',edit,'button');applyBtn.type='button';
+          edit.prepend(inp);
+          applyBtn.onclick=async()=>{
+            const parsed=Number(inp.value);
+            if(inp.value.trim()===''||!Number.isFinite(parsed)){actionError='請輸入有效數值';renderError();return;}
+            if(pendingDevices.has(device.id))return;pendingDevices.add(device.id);applyBtn.disabled=true;
+            try{await api('/api/equipment/sim/signals',{...device,numeric_signals:{...numMap,[sig.key]:parsed}});actionError='';}
+            catch(error){actionError=error.message;renderError();}
+            finally{pendingDevices.delete(device.id);deviceKey='';await refresh();}
+          };
+        }
+        return;
+      }
+      const raw=Boolean(customMap[sig.key]);
+      const eff=sig.inverted?!raw:raw;
+      const isAlert=sig.role==='FAULT'&&eff;
+      const row=txt(service==='ecs'?'button':'div','',signals,(service==='ecs'?'signal-toggle':'signal-row')+(isAlert?' alert':eff?' active':''));
+      const left=txt('span','',row);
+      txt('span',sig.direction||'DI',left,'sig-dir '+(sig.direction||'DI'));
+      left.append(document.createTextNode(sig.label||sig.key));
+      txt('span',(ROLE_LABELS[sig.role]||sig.role)+(sig.address?' · '+sig.address:'')+(sig.inverted?' · NC':''),left,'sig-sub');
+      txt('span',raw?'ON':'OFF',row,'signal-value');
+      if(service==='ecs'){
+        row.type='button';row.setAttribute('aria-pressed',String(raw));row.disabled=!!eq.storage_error;
+        row.onclick=async()=>{
+          if(pendingDevices.has(device.id))return;pendingDevices.add(device.id);row.disabled=true;
+          try{await api('/api/equipment/sim/signals',{...device,custom_signals:{...customMap,[sig.key]:!raw}});actionError='';}
+          catch(error){actionError=error.message;}
+          finally{pendingDevices.delete(device.id);deviceKey='';await refresh();}
+        };
+      }
+    });
+    if(isExt){
+      const meta=txt('div','',card,'source-meta-box');
+      const ep=src.source_type==='HTTP_API'?'外部推播：POST /api/equipment/external/signals':(`${src.host}:${src.port}`+(src.source_type==='MODBUS_TCP'?` (Unit ${src.unit_id})`:'')+` · 輪詢 ${src.poll_ms}ms`);
+      txt('div',ep,meta,'mono');
+    }
+    const foot=txt('div','',card,'equipment-card-foot');
+    txt('span',service==='ecs'?(isExt?'外部訊號來源（可手動測試切換）':'本機模擬信號 · 不寫入 PLC'):'唯讀設備狀態 · 請至 ECS 操作',foot,'equipment-mode');
+    if(service==='ecs'){
+      const cfgBtn=txt('button','設定來源與點位',foot,'button');
+      cfgBtn.type='button';
+      cfgBtn.onclick=()=>openEcsSourceDialog(device.id);
+    }
   });
 }
 function renderInteractions(){
@@ -197,7 +598,7 @@ async function refresh(){
   }catch(error){if(service==='wcs')el('attention-fresh').textContent='更新中斷：保留上次資料，等待時間與資源狀態尚未更新。';el('service-light').className='offline';el('service-light').textContent='服務連線中斷';el('error').hidden=false;el('error').textContent='無法取得最新資料：'+error.message+'。目前保留上次畫面。';}
   finally{loading=false;el('refresh').disabled=false;}
 }
-el('job-filter').onchange=renderJobs;el('job-search').oninput=renderJobs;if(el('job-date'))el('job-date').onchange=renderJobs;if(el('job-date-today'))el('job-date-today').onclick=()=>{el('job-date').value=time(Date.now()).slice(0,10);renderJobs();};if(el('job-date-clear'))el('job-date-clear').onclick=()=>{el('job-date').value='';el('job-search').value='';el('job-filter').value='all';renderJobs();};el('device-filter').onchange=renderDevices;el('device-search').oninput=renderDevices;if(el('interaction-date'))el('interaction-date').onchange=renderInteractions;if(el('interaction-search'))el('interaction-search').oninput=renderInteractions;if(el('interaction-date-today'))el('interaction-date-today').onclick=()=>{el('interaction-date').value=time(Date.now()).slice(0,10);renderInteractions();};if(el('interaction-date-clear'))el('interaction-date-clear').onclick=()=>{el('interaction-date').value='';el('interaction-search').value='';renderInteractions();};
+el('job-filter').onchange=renderJobs;el('job-search').oninput=renderJobs;if(el('job-date'))el('job-date').onchange=renderJobs;if(el('job-date-today'))el('job-date-today').onclick=()=>{el('job-date').value=time(Date.now()).slice(0,10);renderJobs();};if(el('job-date-clear'))el('job-date-clear').onclick=()=>{el('job-date').value='';el('job-search').value='';el('job-filter').value='all';renderJobs();};el('device-filter').onchange=renderDevices;if(el('device-source-filter'))el('device-source-filter').onchange=renderDevices;el('device-search').oninput=renderDevices;if(el('interaction-date'))el('interaction-date').onchange=renderInteractions;if(el('interaction-search'))el('interaction-search').oninput=renderInteractions;if(el('interaction-date-today'))el('interaction-date-today').onclick=()=>{el('interaction-date').value=time(Date.now()).slice(0,10);renderInteractions();};if(el('interaction-date-clear'))el('interaction-date-clear').onclick=()=>{el('interaction-date').value='';el('interaction-search').value='';renderInteractions();};
 el('refresh').onclick=()=>{actionError='';refresh();};
 async function poll(){await refresh();setTimeout(poll,1000);}poll();
 

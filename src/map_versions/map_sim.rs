@@ -605,8 +605,8 @@ fn shortest(graph: &Graph, start: &str, end: &str) -> Option<Vec<Point>> {
     shortest_avoiding(graph, start, end, &BTreeSet::new())
 }
 
-fn relay(port: u16, method: &str, payload: Value) -> Response {
-    match http_response(port, method, VEHICLE_PATH, payload) {
+fn relay_vehicle(vid: &str, method: &str, payload: Value) -> Response {
+    match crate::http_vehicle_response(vid, method, VEHICLE_PATH, payload) {
         Ok((code, data)) => response(code, data),
         Err(_) => error(502, "無法連線到車端的 場域模擬服務。"),
     }
@@ -645,8 +645,10 @@ fn last_known_node(vid: &str) -> Option<String> {
 }
 
 pub(super) fn vehicle_state_for(vid: &str) -> Result<Value, String> {
-    let port = vehicle_port(vid).ok_or_else(|| format!("找不到指定的模擬車 {vid}。"))?;
-    http(port, "GET", VEHICLE_PATH, Value::Null)
+    if vehicle_port(vid).is_none() {
+        return Err(format!("找不到指定的車輛 {vid}。"));
+    }
+    crate::http_vehicle(vid, "GET", VEHICLE_PATH, Value::Null)
         .map(|data| {
             let sim = data["simulation"].clone();
             remember_node(vid, &sim);
@@ -669,17 +671,37 @@ fn spawn_tag_for(version: &Version, vid: &str) -> Option<String> {
     version.effective_spawns().remove(vid)
 }
 
-fn configured_vehicles(version: &Version) -> Vec<(&'static str, String)> {
+fn configured_vehicles(version: &Version) -> Vec<(String, String)> {
     let spawns = version.effective_spawns();
-    VEHICLES
+    let fallback_tags: Vec<String> = version
+        .stations
+        .by_tag
         .iter()
-        .filter_map(|(id, _)| spawns.get(*id).map(|tag| (*id, tag.clone())))
+        .filter(|(_, m)| m.purpose != StationPurpose::Waypoint)
+        .map(|(tag, _)| tag.clone())
+        .collect();
+    let mut used_tags: BTreeSet<String> = spawns.values().cloned().collect();
+    crate::fleet_config::active_vehicles()
+        .into_iter()
+        .filter_map(|cfg| {
+            if let Some(tag) = spawns.get(&cfg.vehicle_id) {
+                Some((cfg.vehicle_id, tag.clone()))
+            } else {
+                let tag = fallback_tags
+                    .iter()
+                    .find(|t| !used_tags.contains(*t))
+                    .or_else(|| fallback_tags.first())
+                    .cloned()?;
+                used_tags.insert(tag.clone());
+                Some((cfg.vehicle_id, tag))
+            }
+        })
         .collect()
 }
 
 pub(super) fn switch_blocker(version: &Version) -> Option<String> {
     for (vid, _) in configured_vehicles(version) {
-        match vehicle_state_for(vid) {
+        match vehicle_state_for(&vid) {
             Ok(sample) => {
                 if sample["status"] == "MOVING" {
                     return Some(format!("切換地圖前請先等候 {vid} 停止移動。"));
@@ -701,7 +723,7 @@ pub(super) fn switch_blocker(version: &Version) -> Option<String> {
 
 pub(super) fn any_moving(version: &Version) -> bool {
     configured_vehicles(version).into_iter().any(|(vid, _)| {
-        match vehicle_state_for(vid) {
+        match vehicle_state_for(&vid) {
             Ok(sample) => sample["status"] == "MOVING",
             Err(_) => true,
         }
@@ -709,21 +731,21 @@ pub(super) fn any_moving(version: &Version) -> bool {
 }
 
 fn send_to(vid: &str, command: Command) -> Response {
-    let Some(port) = vehicle_port(vid) else {
+    if vehicle_port(vid).is_none() {
         return error(400, "找不到指定的模擬車。");
-    };
+    }
     let payload = json!(command);
     if serde_json::to_vec(&payload).is_ok_and(|bytes| bytes.len() > 1_048_576) {
         return error(409, "場域地圖或路徑超過車端模擬的 1 MiB 傳輸容量。");
     }
-    relay(port, "POST", payload)
+    relay_vehicle(vid, "POST", payload)
 }
 
 pub(crate) fn auto_sync_idle(version: &Version) {
     for (vid, _) in configured_vehicles(version) {
-        if let Ok(current) = vehicle_state_for(vid) {
+        if let Ok(current) = vehicle_state_for(&vid) {
             if current.is_null() {
-                let _ = initialize_vehicle(version, vid);
+                let _ = initialize_vehicle(version, &vid);
             }
         }
     }
@@ -757,7 +779,7 @@ pub(super) fn initialize(version: &Version) -> Result<(), String> {
         map.clear();
     }
     for (vid, _) in list {
-        initialize_vehicle(version, vid)?;
+        initialize_vehicle(version, &vid)?;
     }
     Ok(())
 }
@@ -1205,15 +1227,15 @@ fn submit(
         if other_id == vid {
             continue;
         }
-        let Ok(other) = vehicle_state_for(other_id) else {
+        let Ok(other) = vehicle_state_for(&other_id) else {
             // Conservative lock: offline vehicle retains its last known position + clearance envelope.
-            let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
+            let fallback = last_known_node(&other_id).unwrap_or(spawn_tag);
             expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
             expand_clearance(&version.graph, &mut static_blocked, &fallback, clearance);
             continue;
         };
         if !synced(&other, version) {
-            let fallback = last_known_node(other_id).unwrap_or(spawn_tag);
+            let fallback = last_known_node(&other_id).unwrap_or(spawn_tag);
             expand_clearance(&version.graph, &mut blocked, &fallback, clearance);
             expand_clearance(&version.graph, &mut static_blocked, &fallback, clearance);
             continue;
@@ -1423,7 +1445,7 @@ fn validate_map_route_reachable(
     };
     let goal_label = if kind == "TRANSPORT" { "取料站" } else { "目的地" };
     if let Some(vid) = explicit_vid {
-        if let Ok(cur) = vehicle_state_for(vid) {
+        if let Ok(cur) = vehicle_state_for(&vid) {
             if synced(&cur, version) {
                 if let Some(start) = cur["current_node"].as_str() {
                     if start != first_goal
@@ -1441,7 +1463,7 @@ fn validate_map_route_reachable(
         let mut any_synced = false;
         let mut any_reachable = false;
         for (vid, _) in configured_vehicles(version) {
-            if let Ok(cur) = vehicle_state_for(vid) {
+            if let Ok(cur) = vehicle_state_for(&vid) {
                 if synced(&cur, version) {
                     any_synced = true;
                     if let Some(start) = cur["current_node"].as_str() {
@@ -1680,7 +1702,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
     let configured = configured_vehicles(version);
     let mut snapshots: Vec<(String, Value)> = Vec::new();
     for (vid, _) in &configured {
-        if let Ok(sample) = vehicle_state_for(vid) {
+        if let Ok(sample) = vehicle_state_for(&vid) {
             if synced(&sample, version) {
                 snapshots.push(((*vid).to_owned(), sample));
             }
@@ -2151,7 +2173,7 @@ fn yield_blockers_for_corridor(
     let mut blockers: Vec<(String, String)> = Vec::new();
     let mut occupied_all = BTreeSet::new();
     for (other_id, _) in configured_vehicles(version) {
-        if let Ok(other) = vehicle_state_for(other_id) {
+        if let Ok(other) = vehicle_state_for(&other_id) {
             if !synced(&other, version) { continue; }
             if let Some(occ) = other["current_node"].as_str() {
                 occupied_all.insert(occ.to_owned());
@@ -2174,8 +2196,8 @@ fn yield_blockers_for_corridor(
     for (blocker_id, blocker_tag) in blockers {
         let mut blocker_avoid = BTreeSet::new();
         for (other_id, _) in configured_vehicles(version) {
-            if other_id == blocker_id || other_id == vid { continue; }
-            if let Ok(other) = vehicle_state_for(other_id) {
+            if other_id == *blocker_id || other_id == vid { continue; }
+            if let Ok(other) = vehicle_state_for(&other_id) {
                 if synced(&other, version) && other["status"] != "MOVING" {
                     if let Some(occ) = other["current_node"].as_str() {
                         expand_clearance(&version.graph, &mut blocker_avoid, occ, clearance);
@@ -2275,7 +2297,7 @@ fn try_auto_yield_and_queue(
     let mut blockers: Vec<(String, String)> = Vec::new();
     let mut occupied_all = BTreeSet::new();
     for (other_id, _) in configured_vehicles(version) {
-        if let Ok(other) = vehicle_state_for(other_id) {
+        if let Ok(other) = vehicle_state_for(&other_id) {
             if !synced(&other, version) {
                 continue;
             }
@@ -2315,8 +2337,8 @@ fn try_auto_yield_and_queue(
     for (blocker_id, blocker_tag) in &blockers {
         let mut blocker_avoid = BTreeSet::new();
         for (other_id, _) in configured_vehicles(version) {
-            if other_id == blocker_id || other_id == vid { continue; }
-            if let Ok(other) = vehicle_state_for(other_id) {
+            if other_id == *blocker_id || other_id == vid { continue; }
+            if let Ok(other) = vehicle_state_for(&other_id) {
                 if synced(&other, version) && other["status"] != "MOVING" {
                     if let Some(occ) = other["current_node"].as_str() {
                         expand_clearance(&version.graph, &mut blocker_avoid, occ, clearance);
@@ -2480,7 +2502,7 @@ pub(crate) fn reservations(state: &RcsState) -> Vec<Value> {
     };
     let mut out = Vec::new();
     for (vid, _) in configured_vehicles(version) {
-        if let Ok(sample) = vehicle_state_for(vid) {
+        if let Ok(sample) = vehicle_state_for(&vid) {
             if synced(&sample, version) && sample["status"] == "MOVING" {
                 let path = sample["remaining_path"]
                     .as_array()
@@ -2641,7 +2663,7 @@ fn select_best_vehicle(
     }
     let mut states: Vec<(String, Value)> = Vec::new();
     for (vid, _) in &configured {
-        if let Ok(cur) = vehicle_state_for(vid) {
+        if let Ok(cur) = vehicle_state_for(&vid) {
             if synced(&cur, version) {
                 states.push(((*vid).to_owned(), cur));
             }
@@ -2781,7 +2803,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         drop(state);
         for (vid, _) in configured_vehicles(&version_clone) {
             let _ = send_to(
-                vid,
+                &vid,
                 Command {
                     id: uuid::Uuid::new_v4().to_string(),
                     task_id: None,
@@ -2868,8 +2890,8 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         }
         let mut reset_count = 0usize;
         for (vid, spawn_tag) in configured_vehicles(&version_clone) {
-            if let Ok(cur) = vehicle_state_for(vid) {
-                let r = reset_vehicle(&version_clone, vid, &spawn_tag, &cur, uuid::Uuid::new_v4().to_string());
+            if let Ok(cur) = vehicle_state_for(&vid) {
+                let r = reset_vehicle(&version_clone, &vid, &spawn_tag, &cur, uuid::Uuid::new_v4().to_string());
                 if r.code == 200 {
                     reset_count += 1;
                 }
@@ -3399,6 +3421,13 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
     let configured = configured_vehicles(version);
     let mut vehicles = Vec::with_capacity(configured.len().max(1));
     for (vid, _) in configured {
+        let vid = vid.as_str();
+        let cfg = crate::fleet_config::find_vehicle(vid);
+        let fleet_mode = cfg.as_ref().map(|c| c.mode.as_str()).unwrap_or("SIM");
+        let mode_str = if fleet_mode == "REAL" { "REAL_AGV" } else { "MAP_SIMULATION" };
+        let cfg_port = cfg.as_ref().map(|c| c.port);
+        let cfg_host = cfg.as_ref().map(|c| c.host.clone()).unwrap_or_else(|| "127.0.0.1".into());
+        let cfg_color = cfg.as_ref().map(|c| c.color.clone()).unwrap_or_else(|| "#266549".into());
         let observed = state
             .traffic
             .observations
@@ -3463,7 +3492,9 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                     .unwrap_or(battery_percent.round() as u64);
                 let charging = value["charging"].as_bool().unwrap_or(false);
                 json!({
-                    "vehicle_id":vid,"online":true,"mode":"MAP_SIMULATION","map_version":version.id,"coordinate_units":"mm",
+                    "vehicle_id":vid,"online":true,"mode":mode_str,"fleet_mode":fleet_mode,
+                    "port":cfg_port,"host":cfg_host,"color":cfg_color,
+                    "map_version":version.id,"coordinate_units":"mm",
                     "current_node":value["current_node"],"station":value["current_node"],
                     "x":value["x"],"y":value["y"],"road_edge":value["edge"],
                     "route_path":value["remaining_path"].as_array().map(|_| &value["remaining_path"]).unwrap_or(&value["path"]),
@@ -3475,7 +3506,8 @@ pub(crate) fn fleet(state: &RcsState) -> Option<Vec<Value>> {
                 })
             }
             _ => {
-                json!({"vehicle_id":vid,"online":false,"mode":"MAP_SIMULATION","map_version":version.id,
+                json!({"vehicle_id":vid,"online":false,"mode":mode_str,"fleet_mode":fleet_mode,
+                "port":cfg_port,"host":cfg_host,"color":cfg_color,"map_version":version.id,
                 "phase":"尚未確認啟用的 場域地圖","dispatch_eligible":false,
                 "dispatch_reason":"尚未確認啟用的 場域地圖",
                 "error":format!("{vid} 尚未確認啟用的 場域地圖。")})

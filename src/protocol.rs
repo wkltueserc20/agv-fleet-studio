@@ -612,11 +612,12 @@ fn command(s: &mut Store, c: &Command, rid: &str) -> Response {
     }
     if c.method == "GET" && (p == "robots" || p.starts_with("robots/")) {
         if let Some(ver) = operating_custom_map() {
-            let robots: Vec<Value> = VEHICLES
-                .iter()
-                .map(|(vid, _)| {
+            let robots: Vec<Value> = crate::fleet_config::active_vehicles()
+                .into_iter()
+                .map(|cfg| {
+                    let vid = cfg.vehicle_id.as_str();
                     let m = s.missions.iter().find(|m| {
-                        m.client == c.client && m.robot.as_deref() == Some(*vid) && !terminal(m)
+                        m.client == c.client && m.robot.as_deref() == Some(vid) && !terminal(m)
                     });
                     match http(RCS, "GET", &format!("/api/maps/simulation?vehicle={vid}"), Value::Null) {
                         Ok(res) => {
@@ -1022,7 +1023,7 @@ fn advance(
         "ASSIGN" => {
             let to = target(m);
             let candidates: Vec<String> = if m.plan.robot_ids.is_empty() {
-                VEHICLES.iter().map(|(id, _)| id.to_string()).collect()
+                crate::fleet_config::active_vehicles().into_iter().map(|v| v.vehicle_id).collect()
             } else {
                 m.plan.robot_ids.clone()
             };
@@ -1605,7 +1606,7 @@ pub fn start(role: &str) -> Result<(), String> {
                 }) {
                     let _ = j;
                     if m.plan.robot_ids.is_empty() {
-                        excluded.extend(VEHICLES.iter().map(|(id, _)| id.to_string()));
+                        excluded.extend(crate::fleet_config::active_vehicles().into_iter().map(|v| v.vehicle_id));
                     } else {
                         excluded.extend(m.plan.robot_ids.iter().cloned());
                     }

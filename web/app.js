@@ -29,7 +29,39 @@ function taskKindPill(kind,jobId,chargeMove){
   return el;
 }
 const labels={QUEUED:'等待派車',DISPATCHING:'交付車端',RUNNING:'執行中',COMPLETED:'已完成',CANCELED:'已取消',FAILED:'失敗',INTERRUPTED:'待確認'};
-const fleetConfig=[{id:'CT-SIM-01',port:8212,color:'#266549'},{id:'CT-SIM-02',port:8213,color:'#326b95'},{id:'CT-SIM-03',port:8214,color:'#865a1e'}];
+let fleetConfig=[{id:'CT-SIM-01',port:8212,host:'127.0.0.1',mode:'SIM',color:'#266549',enabled:true},{id:'CT-SIM-02',port:8213,host:'127.0.0.1',mode:'SIM',color:'#326b95',enabled:true},{id:'CT-SIM-03',port:8214,host:'127.0.0.1',mode:'SIM',color:'#865a1e',enabled:true}];
+let fleetConfigRaw=[];
+let lastFleetSelectKey='';
+function syncFleetConfigFromSnapshot(s){
+  const raw=Array.isArray(s?.fleet_config)&&s.fleet_config.length?s.fleet_config:null;
+  if(raw){
+    fleetConfigRaw=raw;
+    fleetConfig=raw.filter(v=>v.enabled!==false).map(v=>({id:v.vehicle_id,port:v.port,host:v.host||'127.0.0.1',mode:v.mode||'SIM',color:v.color||'#266549',enabled:v.enabled!==false}));
+  }else if(Array.isArray(s?.vehicles)&&s.vehicles.length&&role!=='agv'){
+    fleetConfig=s.vehicles.map(v=>({id:v.vehicle_id,port:v.port,host:v.host||'127.0.0.1',mode:v.fleet_mode||(String(v.mode||'').includes('REAL')?'REAL':'SIM'),color:v.color||'#266549',enabled:true}));
+  }
+  if(role==='agv')return;
+  const activeIds=fleetConfig.map(c=>c.id);
+  const selKey=activeIds.join('|');
+  if(selKey===lastFleetSelectKey||!activeIds.length)return;
+  lastFleetSelectKey=selKey;
+  const reqSel=$('requested-vehicle');
+  if(reqSel){
+    const cur=reqSel.value;
+    reqSel.replaceChildren();
+    const autoOpt=document.createElement('option');autoOpt.value='';autoOpt.textContent='RCS 自動選車';reqSel.append(autoOpt);
+    activeIds.forEach(id=>{const o=document.createElement('option');o.value=id;o.textContent=id;reqSel.append(o);});
+    reqSel.value=activeIds.includes(cur)?cur:'';
+  }
+  const obsSel=$('observe-vehicle');
+  if(obsSel){
+    const cur=obsSel.value||observed;
+    obsSel.replaceChildren();
+    activeIds.forEach(id=>{const o=document.createElement('option');o.value=id;o.textContent=id;obsSel.append(o);});
+    obsSel.value=activeIds.includes(cur)?cur:activeIds[0];
+    observed=obsSel.value;
+  }
+}
 let snapshot=null,requestId=null,busy=false,observed=role==='agv'?ownVehicle:'CT-SIM-01';
 const labTime=ms=>new Date(Number(ms)+8*3600000).toISOString().replace('T',' ').replace('Z',' +08:00');
 const titles={central:['外部介接入口：提出任務需求','同一張佇列，由 RCS 選擇三台車中可執行的車輛。','建立搬運任務'],rcs:['RCS 調度：三台車同時執行','依任務順序，選取料點最近的空閒車；忙碌、暫停或離線的車不派單。','派車控制'],agv:[ownVehicle+'：模擬車上電腦','本頁控制 '+ownVehicle+'；另外兩台車由各自的獨立程序執行。','此頁操作車：'+ownVehicle]};
@@ -540,7 +572,7 @@ if(role==='rcs'){
 function render(s){
   if(role==='agv') renderAgvProfile(s.vehicle);
 
-  snapshot=s;document.dispatchEvent(new CustomEvent('rcs-snapshot',{detail:s}));const r=s.rcs;
+  snapshot=s;syncFleetConfigFromSnapshot(s);document.dispatchEvent(new CustomEvent('rcs-snapshot',{detail:s}));const r=s.rcs;
   renderCharging(r);
   light('rcs-light',!!r,role==='agv'?'本車獨立操作頁':r?'RCS 已連線':'RCS 未連線');const warnings=[];
   if(s.rcs_error)warnings.push('RCS 未連線：'+s.rcs_error);if(r?.storage_error)warnings.push('任務儲存異常：'+r.storage_error);
@@ -883,51 +915,161 @@ async function runVehicleSimAction(vid,actionPayload,okMsg){
   }catch(e){showToast(e.message,true);}
 }
 function isSimulatedVehicle(v){
+  const fm=String(v?.fleet_mode||'').toUpperCase();
+  if(fm==='REAL')return false;
+  if(fm==='SIM')return true;
   const m=String(v?.mode||'').toUpperCase();
   return !m||m.includes('SIM');
 }
+async function saveFleetConfigList(nextVehicles){
+  const res=await api('/api/fleet/config',{vehicles:nextVehicles});
+  showToast(res.message||'車隊設定已儲存至 data/fleet.json');
+  const banner=$('vm-restart-banner');
+  if(banner){
+    if(res.requires_restart){
+      banner.hidden=false;
+      banner.textContent='⚠️ '+res.message;
+    }else{
+      banner.hidden=true;
+    }
+  }
+  await pollOnce();
+  return res;
+}
+function nextFreeSimPort(list){
+  const used=new Set([8210,8211,8215,8216,...list.filter(v=>!v.host||v.host==='127.0.0.1'||v.host==='localhost').map(v=>Number(v.port))]);
+  let p=8212;
+  while(used.has(p))p++;
+  return p;
+}
+function nextSimVehicleId(list){
+  const used=new Set(list.map(v=>v.vehicle_id.toUpperCase()));
+  for(let i=1;i<=99;i++){
+    const cand='CT-SIM-'+String(i).padStart(2,'0');
+    if(!used.has(cand))return cand;
+  }
+  return 'CT-SIM-'+Date.now().toString().slice(-3);
+}
+const FC_PALETTE=['#266549','#326b95','#865a1e','#7c3aed','#0f766e','#be123c','#1d4ed8','#b45309'];
+let fcEditingId=null;
+function openFleetConfigDialog(editId=null){
+  const dlg=$('fleet-config-dialog');
+  if(!dlg||role!=='rcs')return;
+  fcEditingId=editId;
+  const currentList=fleetConfigRaw.length?fleetConfigRaw:fleetConfig.map(c=>({vehicle_id:c.id,mode:c.mode||'SIM',host:c.host||'127.0.0.1',port:c.port||8212,color:c.color||'#266549',enabled:c.enabled!==false}));
+  const existing=editId?currentList.find(v=>v.vehicle_id===editId):null;
+  $('fc-dialog-title').textContent=existing?('編輯車輛設定：'+existing.vehicle_id):'新增車輛（寫入 data/fleet.json）';
+  $('fc-id').value=existing?existing.vehicle_id:nextSimVehicleId(currentList);
+  $('fc-id').readOnly=Boolean(existing);
+  $('fc-mode').value=existing?(existing.mode||'SIM'):'SIM';
+  $('fc-host').value=existing?(existing.host||'127.0.0.1'):'127.0.0.1';
+  $('fc-port').value=existing?existing.port:nextFreeSimPort(currentList);
+  const col=existing?(existing.color||'#266549'):FC_PALETTE[currentList.length%FC_PALETTE.length];
+  $('fc-color').value=col;
+  if($('fc-color-hex'))$('fc-color-hex').textContent=col;
+  $('fc-enabled').checked=existing?(existing.enabled!==false):true;
+  $('fc-error').textContent='';
+  $('fc-delete').hidden=!existing||currentList.length<=1;
+  dlg.showModal();
+}
+if($('vm-add-btn'))$('vm-add-btn').onclick=()=>openFleetConfigDialog(null);
+if($('fc-dialog-close'))$('fc-dialog-close').onclick=()=>$('fleet-config-dialog').close();
+if($('fc-cancel'))$('fc-cancel').onclick=()=>$('fleet-config-dialog').close();
+if($('fc-color'))$('fc-color').oninput=()=>{if($('fc-color-hex'))$('fc-color-hex').textContent=$('fc-color').value;};
+if($('fc-mode'))$('fc-mode').onchange=()=>{
+  if(fcEditingId)return;
+  const currentList=fleetConfigRaw.length?fleetConfigRaw:[];
+  if($('fc-mode').value==='SIM'){
+    $('fc-host').value='127.0.0.1';
+    $('fc-port').value=nextFreeSimPort(currentList);
+  }else{
+    if($('fc-host').value==='127.0.0.1')$('fc-host').value='192.168.10.101';
+    $('fc-port').value=8212;
+  }
+};
+if($('fc-delete'))$('fc-delete').onclick=async()=>{
+  if(!fcEditingId)return;
+  const currentList=(fleetConfigRaw.length?fleetConfigRaw:[]).map(v=>({...v}));
+  const next=currentList.filter(v=>v.vehicle_id!==fcEditingId);
+  try{
+    await saveFleetConfigList(next);
+    $('fleet-config-dialog').close();
+  }catch(e){$('fc-error').textContent=e.message;}
+};
+if($('fleet-config-form'))$('fleet-config-form').onsubmit=async e=>{
+  e.preventDefault();
+  $('fc-error').textContent='';
+  const currentList=(fleetConfigRaw.length?fleetConfigRaw:fleetConfig.map(c=>({vehicle_id:c.id,mode:c.mode||'SIM',host:c.host||'127.0.0.1',port:c.port||8212,color:c.color||'#266549',enabled:c.enabled!==false}))).map(v=>({...v}));
+  const entry={
+    vehicle_id:$('fc-id').value.trim(),
+    mode:$('fc-mode').value,
+    host:$('fc-host').value.trim(),
+    port:Number($('fc-port').value),
+    color:$('fc-color').value,
+    enabled:$('fc-enabled').checked,
+  };
+  const idx=fcEditingId?currentList.findIndex(v=>v.vehicle_id===fcEditingId):-1;
+  if(idx>=0)currentList[idx]=entry;
+  else currentList.push(entry);
+  try{
+    await saveFleetConfigList(currentList);
+    $('fleet-config-dialog').close();
+  }catch(err){$('fc-error').textContent=err.message;}
+};
 function renderVehiclesPanel(s){
   const grid=$('vehicles-grid');
   if(!grid||role==='agv')return;
-  const list=s.vehicles||[];
-  const onlineCount=list.filter(v=>v.online!==false).length;
-  const busyCount=list.filter(v=>v.status==='MOVING'||Boolean(v.active)).length;
-  const simCount=list.filter(isSimulatedVehicle).length;
-  const realCount=list.length-simCount;
-  if($('vm-kpi-total'))$('vm-kpi-total').textContent=String(list.length);
+  const liveList=s.vehicles||[];
+  const liveById=new Map(liveList.map(v=>[v.vehicle_id,v]));
+  const cfgList=Array.isArray(s.fleet_config)&&s.fleet_config.length
+    ? s.fleet_config
+    : liveList.map(v=>({vehicle_id:v.vehicle_id,mode:isSimulatedVehicle(v)?'SIM':'REAL',host:v.host||'127.0.0.1',port:v.port||8212,color:v.color||'#266549',enabled:true}));
+  const mergedList=cfgList.map(c=>{
+    const live=liveById.get(c.vehicle_id);
+    if(live)return {...live,fleet_mode:c.mode,host:c.host,port:c.port,color:c.color,enabled:c.enabled!==false};
+    return {vehicle_id:c.vehicle_id,fleet_mode:c.mode,mode:c.mode==='REAL'?'REAL_AGV':'SIMULATION',host:c.host,port:c.port,color:c.color,enabled:c.enabled!==false,online:false,phase:c.enabled===false?'已停用（維修／下線）':'等待連線'};
+  });
+
+  const activeList=mergedList.filter(v=>v.enabled!==false);
+  const onlineCount=activeList.filter(v=>v.online!==false).length;
+  const busyCount=activeList.filter(v=>v.status==='MOVING'||Boolean(v.active)).length;
+  const simCount=mergedList.filter(isSimulatedVehicle).length;
+  const realCount=mergedList.length-simCount;
+  if($('vm-kpi-total'))$('vm-kpi-total').textContent=String(mergedList.length);
   if($('vm-kpi-online'))$('vm-kpi-online').textContent=String(onlineCount);
   if($('vm-kpi-busy'))$('vm-kpi-busy').textContent=String(busyCount);
   if($('vm-kpi-sim'))$('vm-kpi-sim').textContent=String(simCount);
   if($('vm-kpi-real'))$('vm-kpi-real').textContent=String(realCount);
 
-  const filtered=list.filter(v=>{
+  const filtered=mergedList.filter(v=>{
+    const disabled=v.enabled===false;
     const faulted=Boolean(v.faulted||v.execution_fault||v.status==='FAULTED');
     const offline=v.online===false;
     const busyNow=v.status==='MOVING'||Boolean(v.active);
     const chg=Boolean(v.charging);
-    if(vmFilter==='busy')return busyNow&&!faulted&&!offline;
-    if(vmFilter==='idle')return !busyNow&&!chg&&!faulted&&!offline;
-    if(vmFilter==='charging')return chg&&!faulted&&!offline;
-    if(vmFilter==='alert')return faulted||offline;
+    if(vmFilter==='busy')return !disabled&&busyNow&&!faulted&&!offline;
+    if(vmFilter==='idle')return !disabled&&!busyNow&&!chg&&!faulted&&!offline;
+    if(vmFilter==='charging')return !disabled&&chg&&!faulted&&!offline;
+    if(vmFilter==='alert')return disabled||faulted||offline;
     return true;
   });
 
   grid.replaceChildren();
   const isEbd=s.rcs?.roads?.graph?.units==='mm';
   filtered.forEach(v=>{
-    const cfg=fleetConfig.find(c=>c.id===v.vehicle_id)||{color:'#266549',port:v.port};
+    const disabled=v.enabled===false;
     const isSim=isSimulatedVehicle(v);
-    const offline=v.online===false;
-    const faulted=Boolean(v.faulted||v.execution_fault||v.status==='FAULTED');
-    const busyNow=v.status==='MOVING'||Boolean(v.active);
-    const charging=Boolean(v.charging);
+    const offline=!disabled&&v.online===false;
+    const faulted=!disabled&&Boolean(v.faulted||v.execution_fault||v.status==='FAULTED');
+    const busyNow=!disabled&&(v.status==='MOVING'||Boolean(v.active));
+    const charging=!disabled&&Boolean(v.charging);
     const batt=Number.isFinite(v.battery_percent)?v.battery_percent:Number(v.battery||0);
     const card=document.createElement('article');
-    card.className='vm-card'+(faulted?' vm-fault':'')+(offline?' vm-offline':'');
+    card.className='vm-card'+(disabled?' vm-disabled':'')+(faulted?' vm-fault':'')+(offline?' vm-offline':'');
 
     const head=document.createElement('div');head.className='vm-card-head';
     const title=document.createElement('div');title.className='vm-card-title';
-    const dot=document.createElement('span');dot.className='fleet-dot';dot.style.background=cfg.color;
+    const dot=document.createElement('span');dot.className='fleet-dot';dot.style.background=v.color||'#266549';
     const nameEl=document.createElement('span');nameEl.textContent=v.vehicle_id+(v.display_name&&v.display_name!==v.vehicle_id?' · '+v.display_name:'');
     title.append(dot,nameEl);
     const badges=document.createElement('div');badges.className='vm-card-badges';
@@ -935,23 +1077,23 @@ function renderVehiclesPanel(s){
     modeBadge.className='badge '+(isSim?'vm-mode-sim':'vm-mode-real');
     modeBadge.textContent=isSim?'模擬車 SIM':'實體車 REAL';
     const stBadge=document.createElement('span');
-    stBadge.className='badge '+(offline||faulted?'FAILED':busyNow?'RUNNING':charging?'COMPLETED':'');
-    stBadge.textContent=offline?'離線':faulted?'故障異常':busyNow?'執行中':charging?'充電中':'待命';
+    stBadge.className='badge '+(disabled?'CANCELED':offline||faulted?'FAILED':busyNow?'RUNNING':charging?'COMPLETED':'');
+    stBadge.textContent=disabled?'已停用':offline?'離線':faulted?'故障異常':busyNow?'執行中':charging?'充電中':'待命';
     badges.append(modeBadge,stBadge);
     head.append(title,badges);
 
     const meta=document.createElement('div');meta.className='vm-meta-grid';
-    const nodeTxt=v.current_node?stationDisplayName(v.current_node)+'（Tag '+v.current_node+'）':(v.station?stationDisplayName(v.station):'行駛路段中');
-    const coordTxt=(Number.isFinite(v.x)&&Number.isFinite(v.y))?(isEbd?`${Math.round(v.x)}, ${Math.round(v.y)} mm`:`${Math.round(v.x)}%, ${Math.round(v.y)}%`):'—';
+    const nodeTxt=disabled?'—':v.current_node?stationDisplayName(v.current_node)+'（Tag '+v.current_node+'）':(v.station?stationDisplayName(v.station):offline?'—':'行駛路段中');
+    const coordTxt=(!disabled&&Number.isFinite(v.x)&&Number.isFinite(v.y))?(isEbd?`${Math.round(v.x)}, ${Math.round(v.y)} mm`:`${Math.round(v.x)}%, ${Math.round(v.y)}%`):'—';
     const rd=v.readiness||{};
-    const ctrlTxt=(rd.control_mode||'AUTO')+' / '+(rd.safety_state||'NORMAL');
+    const ctrlTxt=disabled?'已下線':(rd.control_mode||'AUTO')+' / '+(rd.safety_state||'NORMAL');
     const items=[
       ['當前位置',nodeTxt],
       ['即時座標',coordTxt],
-      ['電量狀態',batt.toFixed(1)+'%'+(charging?'（充電中）':'')],
-      ['載貨狀態',v.loaded?'載料中':'空車'],
+      ['電量狀態',disabled?'—':(batt.toFixed(1)+'%'+(charging?'（充電中）':''))],
+      ['載貨狀態',disabled?'—':(v.loaded?'載料中':'空車')],
       ['控制與安全',ctrlTxt],
-      ['端點位址',v.port?('本機 :'+v.port):'RCS 納管'],
+      ['端點位址',(v.host||'127.0.0.1')+':'+(v.port||'—')],
     ];
     items.forEach(([k,val])=>{
       const box=document.createElement('div');box.className='vm-meta-item';
@@ -966,15 +1108,17 @@ function renderVehiclesPanel(s){
     const tLine=document.createElement('div');
     tLine.textContent=(activeId?('目前任務：'+activeId+' ｜ '):'')+(v.phase||(offline?'離線中':'待命'))+(busyNow?('（'+prog+'%）'):'');
     const bar=document.createElement('div');bar.className='bar';
-    const fill=document.createElement('div');fill.style.width=(busyNow?prog:Math.round(batt))+'%';
+    const fill=document.createElement('div');fill.style.width=(disabled?0:busyNow?prog:Math.round(batt))+'%';
     if(!busyNow)fill.style.background=batt<25?'#d97706':'#266549';
     bar.append(fill);
     taskBox.append(tLine,bar);
 
     const actions=document.createElement('div');actions.className='vm-actions';
-    const trackBtn=document.createElement('button');trackBtn.type='button';trackBtn.className='button';trackBtn.textContent='在地圖追蹤此車';
-    trackBtn.onclick=()=>{observe(v.vehicle_id);setView('overview',true);};
-    actions.append(trackBtn);
+    if(!disabled){
+      const trackBtn=document.createElement('button');trackBtn.type='button';trackBtn.className='button';trackBtn.textContent='在地圖追蹤此車';
+      trackBtn.onclick=()=>{observe(v.vehicle_id);setView('overview',true);};
+      actions.append(trackBtn);
+    }
     if(activeId){
       const canBtn=document.createElement('button');canBtn.type='button';canBtn.className='button danger';canBtn.textContent='取消目前任務';
       canBtn.onclick=async()=>{
@@ -983,10 +1127,21 @@ function renderVehiclesPanel(s){
       };
       actions.append(canBtn);
     }
+    if(role==='rcs'){
+      const editBtn=document.createElement('button');editBtn.type='button';editBtn.className='button';editBtn.textContent='編輯設定';
+      editBtn.onclick=()=>openFleetConfigDialog(v.vehicle_id);
+      const toggleBtn=document.createElement('button');toggleBtn.type='button';toggleBtn.className='button'+(disabled?' primary':'');
+      toggleBtn.textContent=disabled?'重新啟用':'停用下線';
+      toggleBtn.onclick=async()=>{
+        const next=cfgList.map(c=>c.vehicle_id===v.vehicle_id?{...c,enabled:disabled}:{...c});
+        try{await saveFleetConfigList(next);}catch(e){showToast(e.message,true);}
+      };
+      actions.append(editBtn,toggleBtn);
+    }
 
     card.append(head,meta,taskBox,actions);
 
-    if(isSim){
+    if(isSim&&!disabled){
       const simBox=document.createElement('div');simBox.className='vm-sim-box';
       const simHead=document.createElement('div');simHead.className='vm-sim-head';
       simHead.innerHTML='<span>模擬測試工具（僅模擬車顯示，實車自動隱藏）</span>';
@@ -1015,9 +1170,10 @@ function renderVehiclesPanel(s){
         const goRcs=document.createElement('a');goRcs.className='button';goRcs.href=workbenchUrls[8211]+'/#vehicles';goRcs.textContent='前往 RCS 執行單車模擬控制 →';
         simActions.append(goRcs);
       }
-      if(cfg.port&&workbenchUrls[cfg.port]){
-        const dbg=document.createElement('a');dbg.className='button';dbg.href=workbenchUrls[cfg.port]+'/';dbg.target='_blank';dbg.rel='noopener';
-        dbg.textContent='獨立模擬除錯頁 (:'+cfg.port+') ↗';
+      if(v.port){
+        const dbgUrl=workbenchUrls[v.port]||('http://'+(v.host||'127.0.0.1')+':'+v.port);
+        const dbg=document.createElement('a');dbg.className='button';dbg.href=dbgUrl+'/';dbg.target='_blank';dbg.rel='noopener';
+        dbg.textContent='獨立模擬除錯頁 (:'+v.port+') ↗';
         simActions.append(dbg);
       }
       simBox.append(simHead,simActions);

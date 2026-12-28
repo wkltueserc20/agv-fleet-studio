@@ -49,10 +49,16 @@ pub fn catalog() -> Value {
     entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/active-stations","title":"讀取可下單的場域站點","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"啟用地圖的站點代號與 Tag"}}));
     entries.push(json!({"scope":"internal","role":"central","method":"GET","path":"/api/maps/simulation","title":"讀取場域多車模擬進度","direction":"操作畫面 → 介接入口 → RCS","request":null,"response":{"data":"各車位置、載貨與到站結果"}}));
     entries.push(json!({"scope":"internal","role":"central","method":"POST","path":"/api/maps/move","title":"外部介接提交場域搬運／移動任務","direction":"操作畫面／外部系統 → 介接入口 → RCS","request":{"version":"啟用場域地圖版本","request_id":"UUID","kind":"TRANSPORT 或 MOVE","from":"起點／取料 Tag 或代號","to":"終點／放料 Tag 或代號","priority":"NORMAL 或 URGENT"},"response":{"task_id":"EXT-xxxxxxxx","queued":false}}));
+    entries.push(json!({"role":"rcs","method":"GET","path":"/api/fleet/config","title":"讀取車隊設定檔（fleet.json）","direction":"操作畫面 → RCS","request":null,"response":{"vehicles":[],"config_file":"data/fleet.json"},"notes":"讀取目前納管的所有車輛設定（含 SIM 模擬車與 REAL 實體車的車號、IP、埠號、顏色與啟用狀態）。"}));
+    entries.push(json!({"role":"rcs","method":"POST","path":"/api/fleet/config","title":"儲存車隊設定檔（fleet.json）","direction":"RCS 車輛管理頁 → RCS","request":{"vehicles":[{"vehicle_id":"CT-SIM-01","mode":"SIM","host":"127.0.0.1","port":8212,"color":"#266549","enabled":true}]},"response":{"ok":true,"requires_restart":false,"vehicles":[]},"notes":"驗證車號唯一性與本機保留埠後寫入 data/fleet.json。修改實車 IP、顏色或啟停即時熱更新；增減本機模擬車會提示重新啟動。"}));
+    entries.push(json!({"role":"central","method":"GET","path":"/api/fleet/config","title":"唯讀讀取車隊設定檔","direction":"外部介接畫面 → 介接服務 → RCS","request":null,"response":{"vehicles":[]},"notes":"唯讀代理 RCS 車隊設定清單；POST 修改於 8210 回 403。"}));
     entries.push(json!({"role":"rcs","method":"GET","path":"/api/logs","title":"查詢每日持久化 JSONL 日誌","direction":"操作畫面／介接入口 → RCS","request":{"service":"rcs 或 ecs","date":"YYYY-MM-DD（台北時間）","q":"可選關鍵字","limit":"1~1000（預設 300）"},"response":{"service":"rcs","date":"2026-12-16","total":12,"available_dates":["2026-12-16"],"entries":[]},"notes":"讀取 data/logs/{service}-{date}.jsonl，嚴格驗證日期格式防止路徑穿越；重啟與超過 150 筆即時緩衝後仍可完整查詢。"}));
     entries.push(json!({"role":"central","method":"GET","path":"/api/logs","title":"代理查詢每日持久化 JSONL 日誌","direction":"操作畫面 → 介接入口 → RCS","request":{"service":"rcs 或 ecs","date":"YYYY-MM-DD（台北時間）","q":"可選關鍵字"},"response":{"service":"rcs","date":"2026-12-16","total":12,"available_dates":["2026-12-16"],"entries":[]},"notes":"唯讀轉發 RCS /api/logs，跨機部署時於介接入口即可查閱歷史日誌。"}));
     entries.push(json!({"role":"wcs","method":"POST","path":"/api/map-job-sync","title":"同步場域搬運作業狀態至 WCS","direction":"RCS → WCS","request":{"job_id":"EXT-xxxxxxxx","request_id":"UUID","from":"TAG_11","to":"TAG_12","vehicle_id":"CT-SIM-01","step":"TO_SOURCE","status":"RUNNING","loaded":false,"message":"狀態更新"},"response":{"ok":true,"job_id":"EXT-xxxxxxxx"},"notes":"將場域地圖搬運生命週期（排隊／等料／取料／放料／完成／取消／異常）完整同步至 WCS 作業清單（保留 /api/ebd-job-sync 相容別名）。"}));
     entries.push(json!({"role":"ecs","method":"POST","path":"/api/map-handshake","title":"場域搬運雙邊防雙料設備握手","direction":"RCS → ECS","request":{"command_id":"UUID-PICK","job_id":"EXT-xxxxxxxx","vehicle_id":"CT-SIM-01","station":"TAG_11","action":"PICK","vehicle_loaded":false},"response":{"interaction":{"status":"COMPLETED"},"duplicate":false},"notes":"驗證來源有料／目標無料防疊料／車輛載貨狀態並自動翻轉物料信號（保留 /api/ebd-handshake 相容別名）。"}));
+    entries.push(json!({"role":"ecs","method":"GET","path":"/api/equipment/sources","title":"讀取 ECS 訊號來源設定（ecs-sources.json）","direction":"ECS 操作頁 → ECS","request":null,"response":{"sources":[],"config_file":"data/ecs-sources.json"},"notes":"讀取各站點設定的訊號來源類型（SIM / HTTP_API / MODBUS_TCP / TCP_SOCKET / OPC_UA）與點位對照表。"}));
+    entries.push(json!({"role":"ecs","method":"POST","path":"/api/equipment/sources","title":"儲存或還原站點訊號來源設定","direction":"ECS 操作頁 → ECS","request":{"station_id":"TAG_11","source_type":"MODBUS_TCP","host":"192.168.10.201","port":502,"unit_id":1,"poll_ms":1000,"points":{"material_ready":"coil:0","can_receive":"coil:1","fault":"coil:2"}},"response":{"ok":true,"sources":[]},"notes":"驗證後原子寫入 data/ecs-sources.json 並立即熱更新生效；action=remove 可還原為本機模擬（SIM）。"}));
+    entries.push(json!({"role":"ecs","method":"POST","path":"/api/equipment/external/signals","title":"外部系統／PLC 閘道推播機台即時訊號","direction":"外部控制器／PLC 閘道 → ECS","request":{"station_id":"TAG_11","material_ready":true,"can_receive":false,"fault":false,"source_name":"1F PLC 閘道"},"response":{"ok":true,"station_id":"TAG_11"},"notes":"供 HTTP_API 或外部 PLC 橋接程式即時寫入機台有料／可收料／故障狀態並記錄至 ECS 每日日誌。"}));
     entries.push(json!({"role":"ecs","method":"POST","path":"/api/equipment/sim/batch-material","title":"批次設定全部機台有料／無料","direction":"內部 ECS 操作頁 → ECS","request":{"material_ready":false},"response":{"ok":true,"material_ready":false},"notes":"一鍵將目前啟用地圖所有機台設為全部有料或全部無料，並寫入 ecs 每日 JSONL 稽核日誌。"}));
     entries.push(json!({"role":"agv","method":"GET","path":"/api/sim/map","title":"讀取車端場域模擬即時狀態","direction":"RCS → AGV","request":null,"response":{"vehicle_id":"CT-SIM-01","status":"READY","current_node":"1","x":2460.0,"y":8160.0,"battery_percent":95.0,"loaded":false,"charging":false},"notes":"場域地圖模式下 RCS 輪詢各車即時座標、電量、載貨與剩餘路徑（保留 /api/sim/ebd 相容別名）。"}));
     entries.push(json!({"role":"agv","method":"POST","path":"/api/sim/map","title":"下發車端場域路徑與控制指令","direction":"RCS → AGV","request":{"id":"UUID","task_id":"EXT-xxxxxxxx","version":3,"revision":38,"path":[["1",2460.0,8160.0],["11",12000.0,8160.0]],"pickup_index":1},"response":{"simulation":{"status":"MOVING","progress":0.0}},"notes":"RCS 下發場域搬運／移動／讓位／取消／故障／倍速／電量控制指令給模擬車（保留 /api/sim/ebd 相容別名）。"}));
@@ -196,7 +202,7 @@ mod tests {
     fn inventory_has_unique_routes_and_correct_counts() {
         let v = super::catalog();
         let entries = v["entries"].as_array().unwrap();
-        assert_eq!(entries.len(), 125);
+        assert_eq!(entries.len(), 131);
         let mut keys = std::collections::HashSet::new();
         let mut count = 0;
         for e in entries {
@@ -209,6 +215,6 @@ mod tests {
                 1
             };
         }
-        assert_eq!(count, 183);
+        assert_eq!(count, 189);
     }
 }
