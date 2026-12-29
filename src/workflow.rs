@@ -734,11 +734,12 @@ fn jobs_handler(r: &Request) -> Response {
     if r.method=="POST"&&r.path=="/api/attention/test-webhook"{return attention::test_webhook(shared);}
     if matches!(r.method.as_str(),"GET"|"POST")&&r.path=="/api/policy"{return limits::wcs_policy(shared,r);}
     if r.method=="GET" && r.path=="/api/dashboard" {
+        let map_mode = if operating_custom_map().is_some() { "CUSTOM_MAP" } else { "FIXED_MAP" };
         let jobs={let s=shared.lock().unwrap();json!({"jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error})};
         let equipment=http(ECS,"GET","/api/equipment",Value::Null);
         let mut traces:Vec<Value>=trace_store().lock().unwrap().iter().map(|t|json!(t)).collect();
         if let Ok(v)=http(ECS,"GET","/api/traces",Value::Null){if let Some(items)=v["traces"].as_array(){traces.extend(items.iter().cloned());}}
-        return ok(json!({"jobs":jobs["jobs"],"policy":jobs["policy"],"storage_error":jobs["storage_error"],"equipment":equipment.as_ref().ok(),"equipment_error":equipment.as_ref().err(),"traffic":traces,"attention":attention::snapshot(shared)}));
+        return ok(json!({"map_mode":map_mode,"jobs":jobs["jobs"],"policy":jobs["policy"],"storage_error":jobs["storage_error"],"equipment":equipment.as_ref().ok(),"equipment_error":equipment.as_ref().err(),"traffic":traces,"attention":attention::snapshot(shared)}));
     }
     if r.method=="POST" && r.path=="/api/map-switched" {
         if r.source!="rcs" { return error(403, "僅供 RCS 切換地圖同步使用"); }
@@ -838,7 +839,8 @@ fn jobs_handler(r: &Request) -> Response {
         return ok(json!({"job": job}));
     }
     if r.method=="GET" && matches!(r.path.as_str(),"/api/jobs"|"/api/state") {
-        let s=shared.lock().unwrap();return ok(json!({"role":"wcs","jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
+        let map_mode = if operating_custom_map().is_some() { "CUSTOM_MAP" } else { "FIXED_MAP" };
+        let s=shared.lock().unwrap();return ok(json!({"role":"wcs","map_mode":map_mode,"jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
     }
     if r.method=="POST" && r.path=="/api/jobs" {
         #[derive(Deserialize)] struct NewJob {request_id:String,from:String,to:String,#[serde(default)]requested_vehicle:Option<String>}

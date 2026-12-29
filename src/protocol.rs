@@ -349,12 +349,13 @@ fn custom_map_stations_list() -> Vec<Value> {
 fn validate_custom_map(p: &Plan, stations_res: &Value) -> Result<(), (u16, String)> {
     if !identifier(&p.mission_code)
         || p.steps.is_empty()
+        || p.steps.len() > 32
         || !(1..=100).contains(&p.priority)
         || (!p.extra.is_null() && !p.extra.is_object())
     {
         return Err((
             400,
-            "missionCode, steps or priority (1..100) is invalid".into(),
+            "missionCode, steps (1..32) or priority (1..100) is invalid".into(),
         ));
     }
     if p.robot_type.as_deref().is_some_and(|t| t != "LIFT") {
@@ -363,6 +364,8 @@ fn validate_custom_map(p: &Plan, stations_res: &Value) -> Result<(), (u16, Strin
     if p.robot_ids.iter().any(|id| vehicle_port(id).is_none()) {
         return Err((400, "Unknown robotId".into()));
     }
+    let mut loaded = false;
+    let mut last_lift_code: Option<&str> = None;
     for step in &p.steps {
         if step.target.r#type != "NODE" {
             return Err((422, "Custom map v1 currently supports target.type = NODE only".into()));
@@ -370,23 +373,40 @@ fn validate_custom_map(p: &Plan, stations_res: &Value) -> Result<(), (u16, Strin
         if step.wait_for != "NONE" {
             return Err((422, "Custom map v1 currently supports waitFor = NONE only".into()));
         }
+        if !matches!(step.action.as_str(), "NONE" | "LIFT" | "DROP") {
+            return Err((422, "Only NONE, LIFT, and DROP actions are supported".into()));
+        }
         if !custom_map_has_node(stations_res, &step.target.code) {
             return Err((400, format!("Unknown custom map node/station: {}", step.target.code)));
         }
-    }
-    match p.steps.as_slice() {
-        [only] if only.action == "NONE" => Ok(()),
-        [pick, drop] if pick.action == "LIFT" && drop.action == "DROP" => {
-            if pick.target.code.eq_ignore_ascii_case(&drop.target.code) {
-                return Err((400, "LIFT and DROP targets must be different".into()));
+        match step.action.as_str() {
+            "LIFT" => {
+                if loaded {
+                    return Err((409, "LIFT requires an empty robot".into()));
+                }
+                loaded = true;
+                last_lift_code = Some(step.target.code.as_str());
             }
-            Ok(())
+            "DROP" => {
+                if !loaded {
+                    return Err((409, "DROP requires a preceding LIFT".into()));
+                }
+                if last_lift_code.is_some_and(|c| c.eq_ignore_ascii_case(&step.target.code)) {
+                    return Err((400, "LIFT and DROP targets must be different".into()));
+                }
+                loaded = false;
+                last_lift_code = None;
+            }
+            _ => {}
         }
-        _ => Err((
-            422,
-            "Custom map v1 supports 1-step MOVE (NONE) or 2-step TRANSPORT (LIFT -> DROP)".into(),
-        )),
     }
+    if loaded {
+        return Err((
+            422,
+            "Simulation requires a final DROP before releasing the robot".into(),
+        ));
+    }
+    Ok(())
 }
 #[derive(Serialize, Deserialize)]
 struct Command {
@@ -1238,11 +1258,38 @@ fn advance(
     }
     Ok(())
 }
+fn custom_station_code_and_tag(code: &str) -> (String, String) {
+    if let Ok(res) = http(RCS, "GET", "/api/maps/active-stations", Value::Null) {
+        let inner = res.get("data").filter(|v| v.is_object()).unwrap_or(&res);
+        if let Some(by_tag) = inner["stations"]["by_tag"].as_object() {
+            for (tag, st) in by_tag {
+                let st_code = st["code"].as_str().unwrap_or("");
+                let name = st["name"].as_str().unwrap_or("");
+                if tag.eq_ignore_ascii_case(code)
+                    || st_code.eq_ignore_ascii_case(code)
+                    || (!name.is_empty() && name.eq_ignore_ascii_case(code))
+                {
+                    let canon = if !st_code.is_empty() {
+                        st_code.to_owned()
+                    } else {
+                        format!("TAG_{tag}")
+                    };
+                    return (canon, tag.to_owned());
+                }
+            }
+        }
+    }
+    (code.to_owned(), code.to_owned())
+}
+
 fn advance_custom_map(
     m: &mut Mission,
     ver: u64,
     events: &mut Vec<(&'static str, String)>,
 ) -> Result<(), String> {
+    if m.plan.steps.len() > 2 {
+        return advance_custom_map_multistep(m, ver, events);
+    }
     match m.stage.as_str() {
         "CUSTOM_DISPATCH" => {
             let req_id = m
@@ -1374,12 +1421,271 @@ fn advance_custom_map(
         _ => Ok(()),
     }
 }
+
+fn advance_custom_map_multistep(
+    m: &mut Mission,
+    ver: u64,
+    events: &mut Vec<(&'static str, String)>,
+) -> Result<(), String> {
+    if m.index >= m.plan.steps.len() {
+        m.status = "COMPLETED".into();
+        m.loaded = false;
+        m.error = None;
+        m.finished = Some(now());
+        events.push(("MISSION_COMPLETED", "Custom map multi-step mission completed".into()));
+        return Ok(());
+    }
+    let step = m.plan.steps[m.index].clone();
+    match m.stage.as_str() {
+        "CUSTOM_DISPATCH" => {
+            let hash = <Sha256 as sha2::Digest>::digest(
+                format!("{}-step-{}", m.id, m.index).as_bytes(),
+            );
+            let mut b = [0u8; 16];
+            b.copy_from_slice(&hash[..16]);
+            b[6] = (b[6] & 0x0f) | 0x40;
+            b[8] = (b[8] & 0x3f) | 0x80;
+            let step_req_id = Uuid::from_bytes(b).to_string();
+            let (canon_code, tag_id) = custom_station_code_and_tag(&step.target.code);
+            // If the locked robot is already idle at this step's target, go straight to action.
+            if let Some(ref vid) = m.robot {
+                if let Ok(fleet) = http(RCS, "GET", "/api/vehicles", Value::Null) {
+                    if let Some(car) = fleet["vehicles"]
+                        .as_array()
+                        .and_then(|vs| vs.iter().find(|v| v["vehicle_id"].as_str() == Some(vid.as_str())))
+                    {
+                        let cur = car["current_node"].as_str().unwrap_or("");
+                        if car["online"] == true
+                            && car["status"].as_str() != Some("MOVING")
+                            && (cur.eq_ignore_ascii_case(&tag_id)
+                                || cur.eq_ignore_ascii_case(&step.target.code)
+                                || cur.eq_ignore_ascii_case(&canon_code))
+                        {
+                            m.resolved = Some(step.target.code.clone());
+                            m.stage = "CUSTOM_STEP_ACTION".into();
+                            m.status = "RUNNING".into();
+                            m.error = None;
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            let priority = if m.plan.priority >= 80 { "URGENT" } else { "NORMAL" };
+            let vehicle_id = m.robot.clone().or_else(|| m.plan.robot_ids.first().cloned());
+            let body = json!({
+                "version": ver,
+                "request_id": step_req_id,
+                "kind": "MOVE",
+                "from": "",
+                "to": step.target.code,
+                "vehicle_id": vehicle_id,
+                "priority": priority,
+            });
+            let (status, res) = http_response(RCS, "POST", "/api/maps/move", body)?;
+            if status >= 400 {
+                let err_msg = res["error"]
+                    .as_str()
+                    .unwrap_or("Custom map step dispatch rejected by RCS")
+                    .to_owned();
+                if status == 400 {
+                    m.status = "FAILED".into();
+                    m.finished = Some(now());
+                    m.error = Some(err_msg.clone());
+                    events.push(("MISSION_FAILED", err_msg));
+                } else {
+                    m.status = "WAITING".into();
+                    m.error = Some(err_msg);
+                }
+                return Ok(());
+            }
+            m.custom_request_id = Some(step_req_id);
+            if let Some(tid) = res["task_id"].as_str() {
+                m.custom_task_id = Some(tid.to_owned());
+                if !m.tasks.iter().any(|x| x == tid) {
+                    m.tasks.push(tid.to_owned());
+                }
+            }
+            if m.robot.is_none() {
+                m.robot = res["simulation"]["vehicle_id"]
+                    .as_str()
+                    .or(res["vehicle_id"].as_str())
+                    .map(str::to_owned);
+            }
+            m.resolved = Some(step.target.code.clone());
+            m.stage = "CUSTOM_STEP_MOVE".into();
+            if res["queued"] == true {
+                m.status = "WAITING".into();
+                m.error = res["wait_reason"].as_str().map(str::to_owned);
+            } else {
+                m.status = "RUNNING".into();
+                m.error = None;
+            }
+            if m.index == 0 {
+                events.push((
+                    "MISSION_STARTED",
+                    format!("Custom map multi-step mission started ({} steps)", m.plan.steps.len()),
+                ));
+            }
+            Ok(())
+        }
+        "CUSTOM_STEP_MOVE" => {
+            let state = http(RCS, "GET", "/api/state", Value::Null)?;
+            let task = state["tasks"].as_array().and_then(|ts| {
+                ts.iter().find(|t| {
+                    m.custom_task_id
+                        .as_deref()
+                        .is_some_and(|tid| t["id"].as_str() == Some(tid))
+                        || m.custom_request_id
+                            .as_deref()
+                            .is_some_and(|rid| t["request_id"].as_str() == Some(rid))
+                })
+            });
+            let Some(task) = task else {
+                return Err("Waiting for custom map step task record in RCS".into());
+            };
+            if let Some(vid) = task["assigned_vehicle"].as_str() {
+                m.robot = Some(vid.to_owned());
+            }
+            let st = task["status"].as_str().unwrap_or("");
+            let phase = task["phase"].as_str().unwrap_or("");
+            match st {
+                "QUEUED" => {
+                    m.status = "WAITING".into();
+                    m.error = task["wait_reason"].as_str().map(str::to_owned);
+                }
+                "RUNNING" => {
+                    m.status = "RUNNING".into();
+                    m.error = None;
+                }
+                "COMPLETED" => {
+                    m.stage = "CUSTOM_STEP_ACTION".into();
+                    m.status = "RUNNING".into();
+                    m.error = None;
+                }
+                "CANCELED" => {
+                    if m.loaded {
+                        attention(m, "Multi-step move cancelled while loaded; manual cargo verification required");
+                        events.push(("MISSION_ATTENTION_REQUIRED", "Multi-step move cancelled while loaded".into()));
+                    } else {
+                        m.status = "CANCELLED".into();
+                        m.finished = Some(now());
+                        events.push(("MISSION_CANCELLED", "Custom map multi-step mission cancelled".into()));
+                    }
+                }
+                "INTERRUPTED" | "FAULTED" => {
+                    let msg = if phase.is_empty() {
+                        "Custom map multi-step move interrupted; manual verification required"
+                    } else {
+                        phase
+                    };
+                    attention(m, msg);
+                    events.push(("MISSION_ATTENTION_REQUIRED", msg.into()));
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        "CUSTOM_STEP_ACTION" => {
+            if step.action == "NONE" {
+                events.push((
+                    "STEP_COMPLETED",
+                    format!("Step {} waypoint {} reached", m.index + 1, step.target.code),
+                ));
+                m.index += 1;
+                m.custom_task_id = None;
+                m.custom_request_id = None;
+                if m.index >= m.plan.steps.len() {
+                    m.status = "COMPLETED".into();
+                    m.loaded = false;
+                    m.error = None;
+                    m.finished = Some(now());
+                    events.push(("MISSION_COMPLETED", "Custom map multi-step mission completed".into()));
+                } else {
+                    m.stage = "CUSTOM_DISPATCH".into();
+                }
+                return Ok(());
+            }
+            let pick = step.action == "LIFT";
+            let vid = m.robot.clone().ok_or("Missing assigned vehicle for multi-step handshake")?;
+            let (canon_station, _) = custom_station_code_and_tag(&step.target.code);
+            let cmd_id = format!("{}-S{}-{}", m.id, m.index + 1, if pick { "PICK" } else { "DROP" });
+            let (code, body) = http_response(
+                workflow::ECS,
+                "POST",
+                "/api/map-handshake",
+                json!({
+                    "command_id": cmd_id,
+                    "job_id": m.id,
+                    "vehicle_id": vid,
+                    "station": canon_station,
+                    "action": if pick { "PICK" } else { "DROP" },
+                    "vehicle_loaded": m.loaded,
+                }),
+            )?;
+            if code == 409 {
+                m.status = "WAITING".into();
+                m.error = Some(
+                    body["error"]
+                        .as_str()
+                        .unwrap_or("Waiting for ECS station readiness / interlocks")
+                        .to_owned(),
+                );
+                return Ok(());
+            }
+            if code >= 400 {
+                let err_msg = body["error"].as_str().unwrap_or("ECS handshake failed").to_owned();
+                attention(m, &err_msg);
+                events.push(("MISSION_ATTENTION_REQUIRED", err_msg));
+                return Ok(());
+            }
+            if body["interaction"]["status"].as_str() == Some("COMPLETED") {
+                m.loaded = pick;
+                m.error = None;
+                events.push((
+                    "STEP_COMPLETED",
+                    format!(
+                        "Step {} {} completed at {}",
+                        m.index + 1,
+                        if pick { "LIFT" } else { "DROP" },
+                        canon_station
+                    ),
+                ));
+                m.index += 1;
+                m.custom_task_id = None;
+                m.custom_request_id = None;
+                if m.index >= m.plan.steps.len() {
+                    m.status = "COMPLETED".into();
+                    m.loaded = false;
+                    m.finished = Some(now());
+                    events.push(("MISSION_COMPLETED", "Custom map multi-step mission completed".into()));
+                } else {
+                    m.stage = "CUSTOM_DISPATCH".into();
+                }
+            } else {
+                m.status = "WAITING".into();
+                m.error = Some(
+                    body["interaction"]["phase"]
+                        .as_str()
+                        .unwrap_or("Waiting for ECS handshake completion")
+                        .to_owned(),
+                );
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
 fn cancel(m: &mut Mission, events: &mut Vec<(&'static str, String)>) -> Result<(), String> {
     if m.custom_map_version.is_some() {
         let Some(tid) = m.custom_task_id.clone() else {
-            m.status = "CANCELLED".into();
-            m.finished = Some(now());
-            events.push(("MISSION_CANCELLED", "Cancelled before custom map dispatch".into()));
+            if m.loaded {
+                attention(m, "Custom map mission cancelled while loaded; manual cargo verification required");
+                events.push(("MISSION_ATTENTION_REQUIRED", "Cancelled while loaded".into()));
+            } else {
+                m.status = "CANCELLED".into();
+                m.finished = Some(now());
+                events.push(("MISSION_CANCELLED", "Cancelled before custom map dispatch".into()));
+            }
             return Ok(());
         };
         let _ = http_response(RCS, "POST", &format!("/api/cancel/{tid}"), json!({}));
@@ -1777,5 +2083,62 @@ mod tests {
     fn loaded_missions_cannot_release_the_vehicle() {
         let p:Plan=serde_json::from_value(json!({"missionCode":"X","steps":[{"target":{"type":"NODE","code":"A"},"action":"LIFT"}]})).unwrap();
         assert_eq!(validate(&p).unwrap_err().0, 422);
+    }
+    #[test]
+    fn custom_map_multistep_validation_enforces_cargo_rules() {
+        let stations = json!({
+            "graph": { "nodes": { "1": {}, "11": {}, "12": {}, "13": {} } },
+            "stations": {
+                "by_tag": {
+                    "1": {"code": "TAG_1", "name": "TAG_1"},
+                    "11": {"code": "TAG_11", "name": "TAG_11"},
+                    "12": {"code": "TAG_12", "name": "TAG_12"},
+                    "13": {"code": "TAG_13", "name": "TAG_13"}
+                }
+            }
+        });
+        // Valid 3-step: waypoint NONE -> LIFT -> DROP
+        let p3: Plan = serde_json::from_value(json!({
+            "missionCode": "MS-3",
+            "steps": [
+                {"target": {"type": "NODE", "code": "TAG_1"}, "action": "NONE"},
+                {"target": {"type": "NODE", "code": "TAG_11"}, "action": "LIFT"},
+                {"target": {"type": "NODE", "code": "TAG_12"}, "action": "DROP"}
+            ]
+        })).unwrap();
+        assert!(validate_custom_map(&p3, &stations).is_ok());
+
+        // Valid 4-step: LIFT -> DROP -> LIFT -> DROP
+        let p4: Plan = serde_json::from_value(json!({
+            "missionCode": "MS-4",
+            "steps": [
+                {"target": {"type": "NODE", "code": "TAG_11"}, "action": "LIFT"},
+                {"target": {"type": "NODE", "code": "TAG_12"}, "action": "DROP"},
+                {"target": {"type": "NODE", "code": "TAG_12"}, "action": "LIFT"},
+                {"target": {"type": "NODE", "code": "TAG_13"}, "action": "DROP"}
+            ]
+        })).unwrap();
+        assert!(validate_custom_map(&p4, &stations).is_ok());
+
+        // Reject double LIFT (409)
+        let double_lift: Plan = serde_json::from_value(json!({
+            "missionCode": "MS-BAD1",
+            "steps": [
+                {"target": {"type": "NODE", "code": "TAG_11"}, "action": "LIFT"},
+                {"target": {"type": "NODE", "code": "TAG_12"}, "action": "LIFT"},
+                {"target": {"type": "NODE", "code": "TAG_13"}, "action": "DROP"}
+            ]
+        })).unwrap();
+        assert_eq!(validate_custom_map(&double_lift, &stations).unwrap_err().0, 409);
+
+        // Reject ending loaded (422)
+        let ends_loaded: Plan = serde_json::from_value(json!({
+            "missionCode": "MS-BAD2",
+            "steps": [
+                {"target": {"type": "NODE", "code": "TAG_1"}, "action": "NONE"},
+                {"target": {"type": "NODE", "code": "TAG_11"}, "action": "LIFT"}
+            ]
+        })).unwrap();
+        assert_eq!(validate_custom_map(&ends_loaded, &stations).unwrap_err().0, 422);
     }
 }

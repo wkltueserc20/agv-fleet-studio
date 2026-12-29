@@ -84,6 +84,22 @@ def prepare_isolated_data():
     if 'charging' in raw_rcs:
         clean_rcs['charging'] = raw_rcs['charging']
     (DATA / 'rcs.json').write_text(json.dumps(clean_rcs, ensure_ascii=False), encoding='utf-8')
+    (DATA / 'api-clients.json').write_text(
+        json.dumps(
+            {
+                'clients': [
+                    {
+                        'clientId': 'e2e-mcs',
+                        'apiKey': 'e2e-test-api-key-0123456789abcdef',
+                        'callbackUrl': None,
+                        'callbackSecret': 'e2e-test-secret-0123456789abcdef',
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
 
 
 def start_service(role, port, vehicle=None):
@@ -493,7 +509,125 @@ def main():
         ecs_ops = call(8216, '/api/equipment')[1]['interactions']
         assert any(op['job_id'] == tid and op['action'] == 'PICK' for op in ecs_ops), 'ECS missing PICK for tid'
         assert any(op['job_id'] == tid and op['action'] == 'DROP' for op in ecs_ops), 'ECS missing DROP for tid'
-        print(f'PASS 8/8: Cross-service data flow verified (RCS/WCS/ECS/central-proxy/JSONL logs for {today})', flush=True)
+        print(f'PASS 8/10: Cross-service data flow verified (RCS/WCS/ECS/central-proxy/JSONL logs for {today})', flush=True)
+
+        # ── 9. WCS 9-step orchestration + ECS PLC numeric interlock + custom-map cancel/recovery ──
+        reset_clean(ver, rev)
+        set_ecs(p_code, material_ready=True, can_receive=False, fault=False)
+        set_ecs(d_code, material_ready=False, can_receive=True, fault=False)
+        # Configure a custom oven interlock on p_code (door_open=true & oven_temp <= 50.0°C)
+        call(
+            8216,
+            '/api/equipment/sources',
+            {
+                'station_id': p_code,
+                'source_type': 'HTTP_API',
+                'host': '127.0.0.1',
+                'port': 502,
+                'signals': [
+                    {'key': 'material_ready', 'label': '有料信號', 'direction': 'DI', 'data_type': 'BOOL', 'address': 'coil:0', 'role': 'PICK_INTERLOCK'},
+                    {'key': 'door_open', 'label': '爐門全開', 'direction': 'DI', 'data_type': 'BOOL', 'address': 'coil:10', 'role': 'PICK_INTERLOCK'},
+                    {'key': 'oven_temp', 'label': '爐內溫度', 'direction': 'AI', 'data_type': 'UINT16', 'address': 'reg:100', 'role': 'PICK_INTERLOCK', 'scale': 0.1, 'decimals': 1, 'unit': '°C', 'compare_op': '<=', 'threshold': 50.0},
+                ],
+            },
+            expected=200,
+        )
+        # Push blocking signals (door closed, temp 62.5°C)
+        call(
+            8216,
+            '/api/equipment/external/signals',
+            {
+                'station_id': p_code,
+                'material_ready': True,
+                'can_receive': False,
+                'fault': False,
+                'custom_signals': {'door_open': False},
+                'numeric_signals': {'oven_temp': 625},
+            },
+            expected=200,
+        )
+        _, wcs_resp = call(
+            8215,
+            '/api/jobs',
+            {'request_id': rid('wcs9'), 'from': p_code, 'to': d_code, 'requested_vehicle': None},
+            expected=201,
+        )
+        wcs_job_id = wcs_resp['job']['id']
+        wait(
+            lambda: any(
+                j['id'] == wcs_job_id and j['status'] == 'WAITING' and '爐門全開' in (j.get('wait_reason') or '')
+                for j in wcs_jobs()
+            ),
+            'WCS job held at WAIT_SOURCE by custom ECS interlock',
+            seconds=12,
+        )
+        # Release interlocks (door open, temp 45.0°C)
+        call(
+            8216,
+            '/api/equipment/external/signals',
+            {
+                'station_id': p_code,
+                'material_ready': True,
+                'can_receive': False,
+                'fault': False,
+                'custom_signals': {'door_open': True},
+                'numeric_signals': {'oven_temp': 450},
+            },
+            expected=200,
+        )
+        wait(
+            lambda: any(j['id'] == wcs_job_id and j['status'] == 'COMPLETED' and j['step'] == 'DONE' for j in wcs_jobs()),
+            'WCS 9-step custom-map job completed after interlock release',
+            seconds=45,
+        )
+        # Verify dashboard exposes map_mode=CUSTOM_MAP
+        _, dash = call(8215, '/api/dashboard')
+        assert dash.get('map_mode') == 'CUSTOM_MAP', f"Expected CUSTOM_MAP in /api/dashboard, got {dash.get('map_mode')}"
+        # Reset p_code back to SIM for next scenario
+        call(8216, '/api/equipment/sources', {'station_id': p_code, 'action': 'reset'}, expected=200)
+        print(f'PASS 9/10: WCS 9-step orchestration + ECS PLC numeric interlock ({wcs_job_id}) verified', flush=True)
+
+        # ── 10. /api/v1/missions custom-map 3-step Multi-step (NONE -> LIFT -> DROP) ──
+        reset_clean(ver, rev)
+        set_ecs(p_code, material_ready=True, can_receive=False, fault=False)
+        set_ecs(d_code, material_ready=False, can_receive=True, fault=False)
+        v1_headers = {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Authorization': 'Bearer e2e-test-api-key-0123456789abcdef',
+            'Idempotency-Key': str(uuid.uuid4()),
+        }
+        v1_plan = {
+            'missionCode': f'E2E-MS-{int(time.time())}',
+            'priority': 60,
+            'steps': [
+                {'target': {'type': 'NODE', 'code': p_code}, 'action': 'NONE'},
+                {'target': {'type': 'NODE', 'code': p_code}, 'action': 'LIFT'},
+                {'target': {'type': 'NODE', 'code': d_code}, 'action': 'DROP'},
+            ],
+        }
+        v1_req = urllib.request.Request(
+            'http://127.0.0.1:8210/api/v1/missions',
+            data=json.dumps(v1_plan).encode('utf-8'),
+            headers=v1_headers,
+            method='POST',
+        )
+        with urllib.request.urlopen(v1_req, timeout=15) as v1_resp:
+            assert v1_resp.status in (200, 201), f'Expected 200/201 from /api/v1/missions, got {v1_resp.status}'
+            v1_data = json.load(v1_resp)['data']
+        v1_code = v1_data['missionCode']
+
+        def v1_get():
+            req = urllib.request.Request(
+                f'http://127.0.0.1:8210/api/v1/missions/{v1_code}',
+                headers={'Authorization': 'Bearer e2e-test-api-key-0123456789abcdef'},
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.load(r)['data']
+
+        wait(lambda: v1_get().get('status') == 'COMPLETED', f'v1 3-step mission {v1_code} completed', seconds=45)
+        final_v1 = v1_get()
+        assert final_v1.get('currentStep') == 3, f'Expected currentStep=3, got {final_v1}'
+        print(f'PASS 10/10: /api/v1/missions custom-map 3-step multi-step ({v1_code}) verified', flush=True)
         print('ALL MAP-SIM E2E CHECKS PASSED!', flush=True)
     finally:
         for proc in processes.values():

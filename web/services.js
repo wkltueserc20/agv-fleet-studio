@@ -101,15 +101,31 @@ function renderJobs(){
     txt('div',job.id,identity,'mono');const badges=txt('div','',head,'job-badges');pill(badges,job.status);if(job.paused)pill(badges,'PAUSED');
     const body=txt('div','',card,'service-job-body');
     txt('div',job.status==='COMPLETED'?'移動與設備交接均已完成':job.status==='CANCELED'?'取消已確認，未執行後續作業':job.status==='RESUMING'?'核對原車與設備後接續原作業':job.status==='RECOVERING'?'人工確認已保存，核對車況與設備後解除保留':job.status==='CANCELING'?'取消處理中，正在確認停止與資源狀態':job.status==='INTERRUPTED'?'保留用車與進度，等待人工確認':(job.paused?'流程暫停於：':job.status==='WAITING'?'正在等待：':'目前步驟：')+(steps[job.step]||job.step),body,'job-stage-caption');
-    const stages=txt('div','',body,'job-stages'),current=Object.keys(steps).indexOf(job.step);
-    Object.entries(steps).forEach(([step,label],index)=>txt('span',label,stages,'job-stage'+(step===job.step?(['CANCELED','INTERRUPTED'].includes(job.status)?' stopped':' current'):index<current?' done':'')));
+    const stepList=Object.entries(steps),current=Math.max(0,Object.keys(steps).indexOf(job.step));
+    const pct=job.status==='COMPLETED'?100:Math.round(((current+(job.status==='RUNNING'?0.5:0))/Math.max(1,stepList.length-1))*100);
+    const track=txt('div','',body,'job-progress-track');
+    const fill=txt('div','',track,'job-progress-fill'+(job.status==='COMPLETED'?' done':['CANCELED','INTERRUPTED'].includes(job.status)?' stopped':job.status==='WAITING'?' waiting':''));
+    fill.style.width=Math.min(100,Math.max(6,pct))+'%';
+    const stages=txt('div','',body,'job-stages');
+    stepList.forEach(([step,label],index)=>{
+      const isCur=step===job.step;
+      const cls='job-stage'+(job.status==='COMPLETED'||index<current?' done':isCur?(['CANCELED','INTERRUPTED'].includes(job.status)?' stopped':job.status==='WAITING'?' waiting':' current'):'');
+      const chip=txt('span','',stages,cls);
+      txt('i',job.status==='COMPLETED'||index<current?'✓':String(index+1),chip,'job-stage-num');
+      chip.append(document.createTextNode(label));
+    });
     const context=txt('div','',body,'job-context');txt('span','作業用車：'+(job.vehicle_id||'尚未指派'),context);txt('span',job.status==='INTERRUPTED'?'載貨／交接結果待確認':'WCS 最近載貨紀錄：'+(job.loaded?'模擬已取料':'模擬未載貨'),context);
-    if(job.wait_reason)txt('div',job.wait_reason,body,'job-wait'+(job.status==='INTERRUPTED'?' interrupted':''));
+    if(job.wait_reason){
+      const isInterlock=/交接條件|互鎖|ECS|故障|有料|可收料|門檻/.test(job.wait_reason)&&job.status==='WAITING';
+      const wBox=txt('div','',body,'job-wait'+(job.status==='INTERRUPTED'?' interrupted':isInterlock?' interlock':''));
+      txt('span',job.wait_reason,wBox);
+      if(isInterlock){const link=txt('a','前往 ECS 檢視訊號 ↗',wBox,'job-ecs-link');link.href='http://127.0.0.1:8216/';link.target='_blank';link.rel='noopener';}
+    }
     if(job.alarm){const a=job.alarm,box=txt('div','',body,'equipment-alarm');txt('strong',(job.recovery?.state==='DONE'?'歷史異常（已人工對帳） · ':'')+a.owner+' · '+a.code+' · '+a.station,box);txt('span',a.message,box);txt('span','發生 '+time(a.occurred_at)+(a.command_id?' ／ '+a.command_id:''),box);txt('span',job.recovery?.state==='DONE'?'處理：人工確認與模擬復歸已完成，保留此異常紀錄。':'處理：確認異常後接續原作業，或取消並人工結案。',box);}
     if(job.wait_deadline_at)txt('div','WCS 本步等待期限：'+time(job.wait_deadline_at)+'（包含流程暫停時間）',body,'job-wait-clock');
     txt('div','RCS 子任務：'+(job.task_ids.join('、')||'尚未建立；已在站點時會省略原地移動'),body,'job-children');
     if(job.cancel_requested_at){const cancel=txt('div','',body,'job-cancel-info');txt('strong','取消處理：'+({REQUESTED:'已提出要求',STOPPING:'正在協調停止',VERIFYING:'確認最終結果',MANUAL_REVIEW:'待人工對帳',DONE:'已取消',MANUALLY_RESOLVED:'人工確認已結案',TOO_LATE:'交接已完成，未撤銷'}[job.cancel_phase]||'處理中'),cancel);txt('div','提出 '+time(job.cancel_requested_at)+(job.canceled_at?' ／ 取消確認 '+time(job.canceled_at):''),cancel,'mono');if(job.cancel_reason)txt('div','原因：'+job.cancel_reason,cancel);}
-    if(job.recovery){const info=txt('div','',body,'job-recovery-info'),r=job.recovery;txt('strong','人工復歸：'+({REQUESTED:'已保存確認',VERIFYING:'核對中',BLOCKED:'尚未完成，可用原內容重試',DONE:'已完成'}[r.state]||r.state),info);txt('div','處理人：'+r.confirmation.operator+' ／ 模擬位置：'+(r.confirmation.target||'未指派車輛'),info);txt('div',r.confirmation.note,info);txt('div','提出 '+time(r.requested_at)+(r.resolved_at?' ／ 完成 '+time(r.resolved_at):''),info,'mono');}
+    if(job.recovery){const info=txt('div','',body,'job-recovery-info'),r=job.recovery;txt('strong','人工復歸：'+({REQUESTED:'已保存確認',VERIFYING:'核對中',BLOCKED:'尚未完成，可用原內容重試',DONE:'已完成'}[r.state]||r.state),info);txt('div','處理人：'+r.confirmation.operator+' ／ 復歸位置：'+(r.confirmation.target||(job.vehicle_id?'維持場域原位（自訂地圖）':'未指派車輛')),info);txt('div',r.confirmation.note,info);txt('div','提出 '+time(r.requested_at)+(r.resolved_at?' ／ 完成 '+time(r.resolved_at):''),info,'mono');}
     if(job.continuations?.length){const info=txt('div','',body,'job-recovery-info');for(const a of job.continuations){txt('strong','人工接續：'+({DONE:'已接續',BLOCKED:'尚未通過核對',REQUESTED:'已保存確認',VERIFYING:'核對中'}[a.state]||a.state)+' · '+(steps[a.step]||a.step),info);txt('div',a.confirmation.operator+' · '+a.confirmation.note,info);txt('div','提出 '+time(a.requested_at)+(a.resumed_at?' ／ 接續 '+time(a.resumed_at):''),info);if(a.original_alarm)txt('div','原異常：'+a.original_alarm.code,info);}}
     const bottom=txt('div','',body,'job-bottom'),details=document.createElement('details');details.open=openHistory.has(job.id);details.ontoggle=()=>details.open?openHistory.add(job.id):openHistory.delete(job.id);bottom.append(details);txt('summary','流程時間點',details);const timeline=txt('ol','',details,'job-history');
     job.events.forEach(event=>{const item=txt('li',event.message,timeline);txt('time',time(event.at),item);});
@@ -602,21 +618,28 @@ el('job-filter').onchange=renderJobs;el('job-search').oninput=renderJobs;if(el('
 el('refresh').onclick=()=>{actionError='';refresh();};
 async function poll(){await refresh();setTimeout(poll,1000);}poll();
 
-let recoveryJob=null,recoveryConfirmation=null;
+let recoveryJob=null,recoveryConfirmation=null,recoveryCustomMap=false;
+function isCustomMapMode(){return snapshot?.map_mode==='CUSTOM_MAP'||(snapshot?.equipment?.devices||[]).some(d=>/^TAG_|^\d+$/.test(d.id));}
 function openRecovery(job){
   recoveryJob=job;const form=el('recovery-form');form.reset();recoveryConfirmation=job.recovery?.confirmation||null;
+  recoveryCustomMap=isCustomMapMode();
   el('recovery-job').textContent=job.id+' · '+(job.vehicle_id||'未指派車輛');el('recovery-error').hidden=true;
+  if(el('recovery-target-wrap'))el('recovery-target-wrap').hidden=recoveryCustomMap;
+  if(el('recovery-custom-hint'))el('recovery-custom-hint').hidden=!recoveryCustomMap;
+  if(el('recovery-sim-pos-label'))el('recovery-sim-pos-label').textContent=recoveryCustomMap
+    ?'確認場域車輛維持目前 Tag 位置，僅解除作業保留（不強制傳送至舊版點位）'
+    :'同意直接設定模擬車位置至所選點位（非行駛或真車控制）';
   for(const name of ['operator','note','target','vehicle_stopped','cargo_cleared','equipment_reset','roads_clear','simulation_position']){
     const field=form.elements.namedItem(name);field.disabled=!!recoveryConfirmation;
     if(recoveryConfirmation){if(field.type==='checkbox')field.checked=recoveryConfirmation[name];else field.value=recoveryConfirmation[name]||'';}
   }
-  if(!job.vehicle_id)form.elements.namedItem('target').disabled=true;
-  el('recovery-submit').disabled=false;el('recovery-submit').textContent=recoveryConfirmation?'用原確認內容重試':'確認處理並開始模擬復歸';el('recovery-dialog').showModal();
+  if(!job.vehicle_id||recoveryCustomMap)form.elements.namedItem('target').disabled=true;
+  el('recovery-submit').disabled=false;el('recovery-submit').textContent=recoveryConfirmation?'用原確認內容重試':(recoveryCustomMap?'確認處理並解除保留':'確認處理並開始模擬復歸');el('recovery-dialog').showModal();
 }
 el('recovery-close').onclick=()=>el('recovery-dialog').close();
 el('recovery-form').onsubmit=async event=>{
   event.preventDefault();const form=event.currentTarget;
-  const confirmation=recoveryConfirmation||{request_id:crypto.randomUUID(),operator:form.elements.namedItem('operator').value.trim(),note:form.elements.namedItem('note').value.trim(),target:recoveryJob.vehicle_id?form.elements.namedItem('target').value:null,...Object.fromEntries(['vehicle_stopped','cargo_cleared','equipment_reset','roads_clear','simulation_position'].map(name=>[name,form.elements.namedItem(name).checked]))};
+  const confirmation=recoveryConfirmation||{request_id:crypto.randomUUID(),operator:form.elements.namedItem('operator').value.trim(),note:form.elements.namedItem('note').value.trim(),target:(recoveryJob.vehicle_id&&!recoveryCustomMap)?form.elements.namedItem('target').value:null,...Object.fromEntries(['vehicle_stopped','cargo_cleared','equipment_reset','roads_clear','simulation_position'].map(name=>[name,form.elements.namedItem(name).checked]))};
   if(!confirmation.operator.trim()||!confirmation.note.trim()||new TextEncoder().encode(confirmation.operator).length>120||new TextEncoder().encode(confirmation.note).length>1000){el('recovery-error').textContent='請填寫處理人及處理說明；處理人最多 120、說明最多 1000 個 UTF-8 位元組。';el('recovery-error').hidden=false;return;}
   recoveryConfirmation=confirmation;el('recovery-submit').disabled=true;
   for(const field of form.elements)if(field.name)field.disabled=true;

@@ -51,7 +51,7 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
         if job.status=="RECOVERING"{let mut out=ok(json!({"job":job,"duplicate":true}));out.code=202;return out;}
     }
     if job.status!="INTERRUPTED"||job.cancel_requested_at.is_none(){return error(409,"僅能復歸已取消且待人工確認的作業；重啟中斷的作業請先取消");}
-    if job.vehicle_id.is_some()&&c.target.is_none(){return error(400,"有作業用車時必須選擇模擬復歸點");}
+    if operating_custom_map().is_none()&&job.vehicle_id.is_some()&&c.target.is_none(){return error(400,"有作業用車時必須選擇模擬復歸點");}
     job.recovery=Some(Recovery{confirmation:c,state:"REQUESTED".into(),requested_at:now(),deadline_at:now()+60_000,resolved_at:None,evidence:Value::Null});
     job.status="RECOVERING".into();job.paused=false;job.updated_at=now();
     job.wait_reason=Some("人工確認已保存，正在核對設備與車況，尚未解除保留".into());
