@@ -252,12 +252,29 @@ pub fn start(role: &str) -> Result<(),String> {
         thread::spawn(move||loop {
             thread::sleep(Duration::from_millis(500));
             let jobs={let s=state.lock().unwrap(); if s.storage_error.is_some(){continue;} s.jobs.clone()};
+            let busy_vehicles: std::collections::HashSet<String> = jobs
+                .iter()
+                .filter(|j| !matches!(j.status.as_str(), "COMPLETED" | "CANCELED"))
+                .filter_map(|j| j.vehicle_id.clone())
+                .collect();
+            let custom_ver = operating_custom_map();
             for mut job in jobs {
                 if matches!(job.status.as_str(),"COMPLETED"|"CANCELED"|"INTERRUPTED"){continue;}
                 if job.status=="RECOVERING"{recovery::advance(&mut job);}
                 else if job.cancel_requested_at.is_some(){cancel::advance(&mut job);}
                 else if job.status=="RESUMING"{continuation::advance(&mut job);}
-                else {limits::monitor(&mut job);if job.status!="INTERRUPTED"&&!job.paused{step(&mut job);}}
+                else {
+                    limits::monitor(&mut job);
+                    if job.status!="INTERRUPTED"&&!job.paused {
+                        if let Some(vid) = custom_ver {
+                            if !is_map_task_id(&job.id) {
+                                step_custom_map(&mut job, vid, &busy_vehicles);
+                            }
+                        } else {
+                            step(&mut job);
+                        }
+                    }
+                }
                 let mut s=state.lock().unwrap();
                 if let Some(current)=s.jobs.iter_mut().find(|j|j.id==job.id) {
                     // A cancel arriving during an HTTP operation must survive
@@ -306,6 +323,279 @@ pub fn start(role: &str) -> Result<(),String> {
         });
     }
     Ok(())
+}
+
+fn resolve_custom_station(input: &str) -> Option<(String, String)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let map = http(RCS, "GET", "/api/map", Value::Null).ok()?;
+    let nodes = map["graph"]["nodes"]
+        .as_array()
+        .or_else(|| map["nodes"].as_array())?;
+    for n in nodes {
+        if n["kind"].as_str() != Some("station") {
+            continue;
+        }
+        let id = n["id"].as_str().unwrap_or("");
+        let code = n["code"].as_str().unwrap_or("");
+        if id.eq_ignore_ascii_case(trimmed) || (!code.is_empty() && code.eq_ignore_ascii_case(trimmed)) {
+            let canonical = if !code.is_empty() { code.to_owned() } else { id.to_owned() };
+            return Some((canonical, id.to_owned()));
+        }
+    }
+    None
+}
+
+fn device_ready_custom(station: &str, pick: bool) -> Result<Result<(), String>, String> {
+    let state = http(ECS, "GET", "/api/equipment", Value::Null)?;
+    if !state["storage_error"].is_null() {
+        return Err("ECS 儲存異常，暫停前進".into());
+    }
+    let Some(device) = state["devices"]
+        .as_array()
+        .and_then(|ds| ds.iter().find(|d| d["id"].as_str() == Some(station)))
+    else {
+        return Ok(Err(format!("找不到 ECS 設備 {station}")));
+    };
+    let fault = device["fault"].as_bool().unwrap_or(false);
+    let mat = device["material_ready"].as_bool().unwrap_or(false);
+    let recv = device["can_receive"].as_bool().unwrap_or(false);
+    if fault {
+        return Ok(Err(format!("等待 {station} 解除設備故障")));
+    }
+    if pick && !mat {
+        return Ok(Err(format!("等待 {station} 有料信號（material_ready=true）")));
+    }
+    if !pick && !recv {
+        return Ok(Err(format!("等待 {station} 可收料信號（can_receive=true）")));
+    }
+    if !pick && mat {
+        return Ok(Err(format!("防疊料等待：{station} 目前已有料，等待清空後再送往放料")));
+    }
+    let custom_bool: std::collections::BTreeMap<String, bool> =
+        serde_json::from_value(device["custom_signals"].clone()).unwrap_or_default();
+    let custom_num: std::collections::BTreeMap<String, f64> =
+        serde_json::from_value(device["numeric_signals"].clone()).unwrap_or_default();
+    if let Some(src_val) = state["sources"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|s| s["station_id"].as_str() == Some(station)))
+    {
+        if let Ok(src_cfg) = serde_json::from_value::<crate::ecs_sources::EcsSourceConfig>(src_val.clone()) {
+            let action = if pick { "PICK" } else { "DROP" };
+            if let Err(reason) = crate::ecs_sources::evaluate_signals_list(
+                station, action, &src_cfg.signals, mat, recv, fault, &custom_bool, &custom_num,
+            ) {
+                return Ok(Err(reason));
+            }
+        }
+    }
+    Ok(Ok(()))
+}
+
+fn deterministic_uuid(seed: &str) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x100000001b3u64.wrapping_mul(0x9e3779b97f4a7c15);
+    for (i, &b) in seed.as_bytes().iter().enumerate() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 ^= (b as u64).wrapping_add((i as u64).wrapping_mul(31));
+        h2 = h2.wrapping_mul(0x9e3779b97f4a7c15);
+    }
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&h1.to_be_bytes());
+    bytes[8..].copy_from_slice(&h2.to_be_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
+fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collections::HashSet<String>) {
+    let result = (|| -> Result<(), String> {
+        match job.step.as_str() {
+            "WAIT_SOURCE" => match device_ready_custom(&job.from, true)? {
+                Ok(()) => change(job, "RESERVE", "ECS 來源設備與自訂互鎖皆就緒，準備鎖車"),
+                Err(reason) => wait(job, reason),
+            },
+            "RESERVE" => {
+                if let Some(req_v) = job.requested_vehicle.clone() {
+                    let fleet = http(RCS, "GET", "/api/vehicles", Value::Null)?;
+                    let vehicles = fleet["vehicles"].as_array().ok_or("無法讀取 RCS 車輛清單")?;
+                    let ok_car = vehicles.iter().any(|v| {
+                        v["vehicle_id"].as_str() == Some(req_v.as_str())
+                            && v["online"] == true
+                            && v["status"].as_str() != Some("MOVING")
+                            && v["status"].as_str() != Some("FAULTED")
+                            && !busy_vehicles.contains(&req_v)
+                    });
+                    if ok_car {
+                        job.vehicle_id = Some(req_v.clone());
+                        change(job, "TO_SOURCE", &format!("WCS 已鎖定指定用車 {req_v}，交由 RCS 派車前往取料站"));
+                    } else {
+                        wait(job, format!("等待指定車輛 {req_v} 上線空閒（WCS 排程等待中）"));
+                    }
+                } else {
+                    change(job, "TO_SOURCE", "WCS 委由 RCS 依場域路網自動挑選最近可達空閒車");
+                }
+            }
+            "TO_SOURCE" | "TO_DEST" => {
+                let source = job.step == "TO_SOURCE";
+                let target = if source { job.from.clone() } else { job.to.clone() };
+                let req_id = deterministic_uuid(&format!("{}-{}", job.id, if source { "source" } else { "dest" }));
+                let existing = http(RCS, "GET", "/api/state", Value::Null)?;
+                let task = existing["tasks"]
+                    .as_array()
+                    .and_then(|ts| ts.iter().find(|t| t["request_id"].as_str() == Some(req_id.as_str())))
+                    .cloned();
+                if let Some(task) = task {
+                    let tid = task["id"].as_str().unwrap_or("").to_owned();
+                    if !tid.is_empty() && !job.task_ids.contains(&tid) {
+                        job.task_ids.push(tid.clone());
+                    }
+                    if job.vehicle_id.is_none() {
+                        if let Some(av) = task["assigned_vehicle"].as_str() {
+                            job.vehicle_id = Some(av.to_owned());
+                        }
+                    }
+                    match task["status"].as_str().unwrap_or("") {
+                        "COMPLETED" => change(
+                            job,
+                            if source { "PICK" } else { "DROP" },
+                            &format!("RCS 已確認車輛抵達 {target}，交由 ECS 執行設備握手"),
+                        ),
+                        "CANCELED" | "FAILED" | "INTERRUPTED" => {
+                            let note = task["note"]
+                                .as_str()
+                                .or(task["phase"].as_str())
+                                .unwrap_or("RCS 移動子任務中止");
+                            interrupt(job, &format!("RCS 子任務 {tid} 異常：{note}"));
+                        }
+                        _ => {
+                            let detail = task["wait_reason"]
+                                .as_str()
+                                .or(task["phase"].as_str())
+                                .unwrap_or("執行中");
+                            wait(job, format!("等待 RCS 移動子任務 {tid}：{detail}"));
+                        }
+                    }
+                    return Ok(());
+                }
+                let vid_opt = job.vehicle_id.clone();
+                if !source && vid_opt.is_none() {
+                    return Err("缺少 WCS 鎖定用車".into());
+                }
+                if let Some(ref vid) = vid_opt {
+                    let fleet = http(RCS, "GET", "/api/vehicles", Value::Null)?;
+                    let car = fleet["vehicles"]
+                        .as_array()
+                        .and_then(|vs| vs.iter().find(|v| v["vehicle_id"].as_str() == Some(vid.as_str())))
+                        .ok_or("等待用車即時狀態")?;
+                    let cur_node = car["current_node"].as_str().unwrap_or("");
+                    let target_tag = resolve_custom_station(&target).map(|(_, id)| id).unwrap_or_else(|| target.clone());
+                    if car["online"] == true
+                        && car["status"].as_str() != Some("MOVING")
+                        && (cur_node == target_tag || cur_node.eq_ignore_ascii_case(&target))
+                    {
+                        change(
+                            job,
+                            if source { "PICK" } else { "DROP" },
+                            &format!("{vid} 已在目標站點 {target}，直接進入 ECS 設備握手"),
+                        );
+                        return Ok(());
+                    }
+                }
+                let (code, body) = http_response(
+                    RCS,
+                    "POST",
+                    "/api/maps/move",
+                    json!({
+                        "version": version_id,
+                        "vehicle_id": vid_opt,
+                        "priority": "NORMAL",
+                        "request_id": req_id,
+                        "kind": "MOVE",
+                        "from": "",
+                        "to": target
+                    }),
+                )?;
+                if code >= 400 {
+                    let msg = body["error"].as_str().unwrap_or("RCS 派車拒絕").to_owned();
+                    if code == 400 {
+                        interrupt(job, &format!("RCS 無法規劃路徑至 {target}：{msg}"));
+                    } else {
+                        wait(job, format!("等待 RCS 接受移動指令：{msg}"));
+                    }
+                    return Ok(());
+                }
+                if job.vehicle_id.is_none() {
+                    if let Some(av) = body["simulation"]["vehicle_id"].as_str().or(body["vehicle_id"].as_str()) {
+                        job.vehicle_id = Some(av.to_owned());
+                    }
+                }
+                if let Some(tid) = body["task_id"].as_str() {
+                    if !job.task_ids.contains(&tid.to_owned()) {
+                        job.task_ids.push(tid.to_owned());
+                    }
+                }
+                let who = job.vehicle_id.as_deref().unwrap_or("RCS 選派車輛");
+                wait(job, format!("WCS 已委派 RCS 移動 {who} 前往 {target}"));
+            }
+            "PICK" | "DROP" => {
+                let pick = job.step == "PICK";
+                let station = if pick { job.from.clone() } else { job.to.clone() };
+                let vid = job.vehicle_id.clone().ok_or("缺少 WCS 鎖定用車")?;
+                let (code, body) = http_response(
+                    ECS,
+                    "POST",
+                    "/api/map-handshake",
+                    json!({
+                        "command_id": format!("{}-{}", job.id, job.step),
+                        "job_id": job.id,
+                        "vehicle_id": vid,
+                        "station": station,
+                        "action": if pick { "PICK" } else { "DROP" },
+                        "vehicle_loaded": !pick
+                    }),
+                )?;
+                if code == 409 {
+                    let reason = body["error"].as_str().unwrap_or("等待 ECS 設備條件就緒").to_owned();
+                    wait(job, reason);
+                    return Ok(());
+                }
+                if code >= 400 {
+                    let reason = body["error"].as_str().unwrap_or("ECS 握手失敗").to_owned();
+                    return Err(reason);
+                }
+                if body["interaction"]["status"].as_str() == Some("COMPLETED") {
+                    job.loaded = pick;
+                    change(
+                        job,
+                        if pick { "WAIT_DEST" } else { "RELEASE" },
+                        if pick {
+                            "WCS 已確認 ECS 取料握手完成，檢查目的站就緒"
+                        } else {
+                            "WCS 已確認 ECS 放料握手完成，準備結案"
+                        },
+                    );
+                } else {
+                    wait(job, format!("等待 ECS 設備握手：{}", body["interaction"]["phase"].as_str().unwrap_or("交接中")));
+                }
+            }
+            "WAIT_DEST" => match device_ready_custom(&job.to, false)? {
+                Ok(()) => change(job, "TO_DEST", "ECS 目的設備可收料且自訂互鎖就緒，派車送往放料站"),
+                Err(reason) => wait(job, reason),
+            },
+            "RELEASE" => {
+                change(job, "DONE", "WCS 整張搬運作業（RCS 移動＋ECS 雙邊握手）已完成");
+            }
+            _ => interrupt(job, "未知流程步驟"),
+        }
+        Ok(())
+    })();
+    if let Err(reason) = result {
+        wait(job, reason);
+    }
 }
 
 fn device_ready(job: &Job, station: &str, pick: bool) -> Result<bool,String> {
@@ -551,11 +841,26 @@ fn jobs_handler(r: &Request) -> Response {
         let s=shared.lock().unwrap();return ok(json!({"role":"wcs","jobs":s.jobs,"policy":s.policy,"storage_error":s.storage_error}));
     }
     if r.method=="POST" && r.path=="/api/jobs" {
-        if operating_custom_map().is_some() {return error(409,"場域地圖模式請由 /api/maps/move 提交搬運或移動任務。");}
         #[derive(Deserialize)] struct NewJob {request_id:String,from:String,to:String,#[serde(default)]requested_vehicle:Option<String>}
-        let n:NewJob=match parse(r){Ok(v)=>v,Err(e)=>return e};
-        if n.request_id.is_empty()||n.request_id.len()>100||n.from==n.to||!equipment_station(&n.from)||!equipment_station(&n.to)
-            ||n.requested_vehicle.as_deref().is_some_and(|id|vehicle_port(id).is_none()) {return error(400,"無效作業請求");}
+        let mut n:NewJob=match parse(r){Ok(v)=>v,Err(e)=>return e};
+        if n.request_id.is_empty()||n.request_id.len()>100||n.requested_vehicle.as_deref().is_some_and(|id|vehicle_port(id).is_none()) {
+            return error(400,"無效作業請求");
+        }
+        if operating_custom_map().is_some() {
+            let Some((from_code, _)) = resolve_custom_station(&n.from) else {
+                return error(400, "取料站必須是現行場域地圖的有效站點");
+            };
+            let Some((to_code, _)) = resolve_custom_station(&n.to) else {
+                return error(400, "放料站必須是現行場域地圖的有效站點");
+            };
+            if from_code == to_code {
+                return error(400, "取料站與放料站不可相同");
+            }
+            n.from = from_code;
+            n.to = to_code;
+        } else if n.from==n.to||!equipment_station(&n.from)||!equipment_station(&n.to) {
+            return error(400,"無效作業請求");
+        }
         let mut s=shared.lock().unwrap();
         if s.storage_error.is_some(){return error(503,"WCS 儲存異常，無法確認作業已持久保存");}
         if let Some(job)=s.jobs.iter().find(|j|j.request_id==n.request_id) {
@@ -887,7 +1192,7 @@ fn equipment_handler(r: &Request) -> Response {
         return if s.storage_error.is_none(){ok(json!({"ok":true,"material_ready":v.material_ready}))}else{error(503,"批次信號保存失敗")};
     }
     if r.method=="POST" && matches!(r.path.as_str(), "/api/map-handshake" | "/api/ebd-handshake") {
-        if r.source!="rcs" { return error(403, "僅供 RCS 場域設備握手使用"); }
+        if r.source!="rcs" && r.source!="wcs" { return error(403, "僅供 WCS／RCS 場域設備握手使用"); }
         #[derive(Deserialize)]struct MapOp{command_id:String,job_id:String,vehicle_id:String,station:String,action:String,#[serde(default)]vehicle_loaded:Option<bool>}
         let v:MapOp=match parse(r){Ok(v)=>v,Err(e)=>return e};
         if !matches!(v.action.as_str(),"PICK"|"DROP")||v.command_id.is_empty()||v.command_id.len()>180||v.station.is_empty()||v.station.len()>64||vehicle_port(&v.vehicle_id).is_none(){return error(400,"無效設備交接資料");}

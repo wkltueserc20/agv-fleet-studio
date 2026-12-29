@@ -16,9 +16,9 @@ const libraryCatalog = Object.freeze(Object.fromEntries(Shared3DCatalog.map(row=
   const native=Object.entries(factoryModels.catalog).find(([,model])=>model.id===row.fleet);
   if(native&&row.id==='AGV-004'){
     return [native[0],{...native[1],dimensions:'長 1,376 × 寬 1,076 × 高 2,440 mm（CAD 底盤與龍門）',
-      viewer:'/assets/shared-library/uph-r3.mjs?v=ct1125-r72#ct1125-latest',shared:true,
+      viewer:'/assets/shared-library/uph-r3.mjs?v=ct1125-r73#ct1125-latest',shared:true,
       usage:'2026/12/28 最新 GLB · 模型庫預覽',
-      detail:'115CT1125-00-0000_Web.glb。Solid Edge CAD，266 網格／2,328 節點。GLB 原檔未內嵌動畫，沿用 3D 庫旋轉及縮放。'}];
+      detail:'115CT1125-00-0000_Web.glb。Solid Edge CAD，266 網格／2,328 節點。原始 GLB 未內嵌動畫；模型庫依 CAD 機構加入 11 種動作（雙節各 600 mm、升降示範 600 mm）。'}];
   }
   if(native)return native;
   const [dimensions,detail]=sharedLibraryExtras[row.key];
@@ -184,7 +184,7 @@ function showModelLibrary(hash){
   rollerControls.hidden=kind!=='roller';
   rollerControls.disabled=!libraryViewers.get(model.viewer)?.viewer;
   animationControls.hidden=kind!=='compact-lifting-hd'&&kind!=='ovenAgv';
-  if(catalogId(model)==='AGV-004')animationControls.hidden=true;
+  if(catalogId(model)==='AGV-004')animationControls.hidden=false;
   animationSelect.disabled=animationPlay.disabled=animationReset.disabled=true;
   $('library-copy-status').textContent='';
   const loadStatus=$('library-model-load');
@@ -204,7 +204,7 @@ function showModelLibrary(hash){
         refreshRollerStatus(viewer);
         runLibraryAnimation(viewer,refreshRollerStatus);
       }
-      if(loaded&&(kind==='ovenAgv'||kind==='compact-lifting-hd')){
+      if(loaded&&(kind==='ovenAgv'||kind==='compact-lifting-hd'||catalogId(model)==='AGV-004')){
         const viewer=libraryViewers.get(model.viewer).viewer;
         const selected=animationSelect.value;
         animationSelect.replaceChildren(...viewer.clips.map(clip=>new Option(animationLabels[clip]||clip,clip)));

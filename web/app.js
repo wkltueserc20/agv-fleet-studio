@@ -776,22 +776,18 @@ $('task-form').onsubmit=async e=>{
   $('submit').textContent='派發中…';
   busyControls(true);if(!requestId)requestId=crypto.randomUUID();
   try{
-    if(ebd){
+    if(ebd&&!isTransport){
       const graph=snapshot.rcs.roads.graph;
       const v=role==='rcs'
-        ? await api('/api/maps/simulation',isTransport
-            ? {version:graph.version_id,revision:graph.revision,vehicle_id:vid,priority,action:'transport',request_id:requestId,from:$('from').value,to:$('to').value}
-            : {version:graph.version_id,revision:graph.revision,vehicle_id:vid,priority,action:'move',request_id:requestId,target:$('to').value})
-        : await api('/api/maps/move',{version:graph.version_id,vehicle_id:vid,priority,request_id:requestId,kind:isTransport?'TRANSPORT':'MOVE',from:$('from').value,to:$('to').value});
+        ? await api('/api/maps/simulation',{version:graph.version_id,revision:graph.revision,vehicle_id:vid,priority,action:'move',request_id:requestId,target:$('to').value})
+        : await api('/api/maps/move',{version:graph.version_id,vehicle_id:vid,priority,request_id:requestId,kind:'MOVE',from:$('from').value,to:$('to').value});
       const assigned=v.simulation?.vehicle_id||v.vehicle_id||vid||'AGV';
       const routeText=v.simulation?.path?.join(' → ')||'';
       const prefix=vid?('已派發 '+assigned):('RCS 自動指派 '+assigned);
       message(v.queued
         ? (prefix+' 已排入等待：'+(v.wait_reason||'等待阻擋車輛自動讓位'))
-        : isTransport
-          ? prefix+' 搬運：'+stationDisplayName($('from').value)+' → '+stationDisplayName($('to').value)+(routeText?'（'+routeText+'）':'')
-          : prefix+' 前往 '+stationDisplayName($('to').value)+(routeText?'（'+routeText+'）':''));
-      $('last-created').hidden=false;$('last-created').textContent=(isTransport?'場域搬運（':'場域移動（')+assigned+'）：'+(v.task_id||v.simulation?.id||requestId);
+        : prefix+' 前往 '+stationDisplayName($('to').value)+(routeText?'（'+routeText+'）':''));
+      $('last-created').hidden=false;$('last-created').textContent='場域移動（'+assigned+'）：'+(v.task_id||v.simulation?.id||requestId);
       $('order-tracking').hidden=!v.task_id;
       if(v.task_id)trackTask(v.task_id);
       setComposer(false);
@@ -800,7 +796,7 @@ $('task-form').onsubmit=async e=>{
       const workflow=$('task-kind').value==='WORKFLOW';
       const v=await api(workflow?'/api/jobs':'/api/tasks',{request_id:requestId,kind:workflow?undefined:'MOVE',priority,from:$('from').value,to:$('to').value,requested_vehicle:vid});
       const item=workflow?v.job:v.task;
-      message((v.duplicate?'找到同一張：':workflow?'WCS 已建立整張作業：':'RCS 已建立移動任務：')+item.id);
+      message((v.duplicate?'找到同一張：':workflow?'WCS 已建立整張搬運作業（由 WCS 驅動 RCS 與 ECS）：':'RCS 已建立移動任務：')+item.id);
       $('last-created').hidden=false;$('order-tracking').hidden=false;$('last-created').textContent='最近建立：'+item.id;
       if(workflow){setComposer(false);trackWorkflow(item.id);}else trackTask(item.id);
       requestId=null;

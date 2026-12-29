@@ -119,33 +119,39 @@ pub fn rcs(shared:&Shared<RcsState>,r:&Request)->Response{
         return if receipt.confirmation==v.confirmation&&receipt.vehicle_id==v.vehicle_id{ok(json!({"receipt":receipt,"duplicate":true}))}else{error(409,"作業已有不同復歸紀錄")};
     }
     if !canceled(&s,&v.job_id){return error(409,"作業尚未建立取消屏障");}
+    let custom_map = s.maps.custom_map_id().is_some();
     let lock=s.job_locks.iter().find(|l|l.job_id==v.job_id).cloned();
-    if lock.as_ref().map(|l|l.vehicle_id.as_str())!=v.vehicle_id.as_deref(){return error(409,"作業車號與保留不符；不操作可能屬於其他作業的車輛");}
+    if !custom_map && lock.as_ref().map(|l|l.vehicle_id.as_str())!=v.vehicle_id.as_deref(){return error(409,"作業車號與保留不符；不操作可能屬於其他作業的車輛");}
     let ids:Vec<String>=s.tasks.iter().filter(|t|t.job_id.as_deref()==Some(&v.job_id)).map(|t|t.id.clone()).collect();
     let related=|t:&Task|t.job_id.as_deref()==Some(&v.job_id)||t.parent_task.as_ref().is_some_and(|id|ids.contains(id));
     if s.tasks.iter().any(|t|related(t)&&!terminal(&t.status)){return error(409,"作業或關聯讓位任務尚未停止");}
     if let Some(id)=&v.vehicle_id {
-        let Some(target)=v.confirmation.target.as_deref()else{return error(400,"缺少復歸點");};
         let fleet=fleet_states();s.traffic.refresh(&fleet);
         let Some(car)=fleet.iter().find(|c|c["vehicle_id"]==*id&&c["online"]==true)else{return error(409,"車輛未連線，不能復歸");};
         if !car["active"].is_null()||car["pending_callbacks"]!=0||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000
             ||s.tasks.iter().any(|t|t.assigned_vehicle.as_deref()==Some(id)&&!terminal(&t.status)) {return error(409,"車輛仍在執行、回報未送完或車況過期");}
-        if s.roads.leases.iter().any(|l|l.vehicle_id==*id&&!ids.contains(&l.task_id))||s.traffic.leases.iter().any(|l|l.vehicle_id==*id&&!ids.contains(&l.task_id)){return error(409,"該車存在其他作業的預約，不跨作業清除");}
-        let mut blockers=s.traffic.blockers(target,id);blockers.extend(s.roads.conflict(&[target.into()],id));
-        if !blockers.is_empty(){return error(409,&format!("復歸點被占用或預約：{}",blockers.join("；")));}
-        let port=vehicle_port(id).unwrap();
-        let position=match http(port,"POST","/api/sim/position",json!({"node":target})){Ok(p)=>p,Err(e)=>return error(502,&format!("模擬位置未確認，保留資源：{e}"))};
-        if position["current_node"]!=target||!position["road_edge"].is_null()||!position["active"].is_null(){return error(409,"車端未確認復歸位置");}
-        s.roads.leases.retain(|l|l.vehicle_id!=*id);
-        s.traffic.leases.retain(|l|l.vehicle_id!=*id);
-        for task in s.tasks.iter_mut().filter(|t|ids.contains(&t.id)){for route in &mut task.routes{route.released_at.get_or_insert(now());}}
-        fleet_health::reconcile(&mut s,&position);
+        if !custom_map {
+            let Some(target)=v.confirmation.target.as_deref()else{return error(400,"缺少復歸點");};
+            if s.roads.leases.iter().any(|l|l.vehicle_id==*id&&!ids.contains(&l.task_id))||s.traffic.leases.iter().any(|l|l.vehicle_id==*id&&!ids.contains(&l.task_id)){return error(409,"該車存在其他作業的預約，不跨作業清除");}
+            let mut blockers=s.traffic.blockers(target,id);blockers.extend(s.roads.conflict(&[target.into()],id));
+            if !blockers.is_empty(){return error(409,&format!("復歸點被占用或預約：{}",blockers.join("；")));}
+            let port=vehicle_port(id).unwrap();
+            let position=match http(port,"POST","/api/sim/position",json!({"node":target})){Ok(p)=>p,Err(e)=>return error(502,&format!("模擬位置未確認，保留資源：{e}"))};
+            if position["current_node"]!=target||!position["road_edge"].is_null()||!position["active"].is_null(){return error(409,"車端未確認復歸位置");}
+            s.roads.leases.retain(|l|l.vehicle_id!=*id);
+            s.traffic.leases.retain(|l|l.vehicle_id!=*id);
+            for task in s.tasks.iter_mut().filter(|t|ids.contains(&t.id)){for route in &mut task.routes{route.released_at.get_or_insert(now());}}
+            fleet_health::reconcile(&mut s,&position);
+        } else {
+            s.roads.leases.retain(|l|l.vehicle_id!=*id);
+            s.traffic.leases.retain(|l|l.vehicle_id!=*id);
+        }
     }
     let receipt=Receipt{job_id:v.job_id.clone(),vehicle_id:v.vehicle_id,confirmation:v.confirmation,at:now()};
     s.job_locks.retain(|l|l.job_id!=v.job_id);
     if let Some(f)=s.job_cancellations.iter_mut().find(|f|f.job_id==v.job_id){f.released_at.get_or_insert(now());}
     s.job_recoveries.push(receipt.clone());
-    log_event(&mut s,"SYSTEM",&format!("人工復歸 {}：{}；原任務結果保留，模擬車位置已確認，作業保留解除",v.job_id,receipt.confirmation.operator));
+    log_event(&mut s,"SYSTEM",&format!("人工復歸 {}：{}；{}",v.job_id,receipt.confirmation.operator,if custom_map{"場域地圖模式確認車輛已待命，原作業結案解除保留"}else{"原任務結果保留，模擬車位置已確認，作業保留解除"}));
     save(&mut s);
     if s.storage_error.is_some(){return error(503,"復歸紀錄尚未持久保存，停止放行");}
     ok(json!({"receipt":receipt,"simulation":true}))

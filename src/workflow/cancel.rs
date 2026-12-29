@@ -96,10 +96,12 @@ fn coordinate(job: &mut Job) -> Result<(),String> {
     // reachable RCS from receiving the cancellation, or vice versa.
     let rcs_fence=http(RCS,"POST","/api/job-cancel",json!({"job_id":job.id}));
     let ecs_stop=http(ECS,"POST","/api/interactions/cancel-job",json!({"job_id":job.id}));
+    let custom_map = operating_custom_map().is_some();
+    let known_ids = job.task_ids.clone();
     let before=http(RCS,"GET","/api/state",Value::Null);
     if let Ok(state)=&before {
         if let Some(tasks)=state["tasks"].as_array() {
-            for task in tasks.iter().filter(|t|t["job_id"]==job.id) {
+            for task in tasks.iter().filter(|t|t["job_id"]==job.id || t["id"].as_str().is_some_and(|id|known_ids.iter().any(|s|s==id))) {
                 if let Some(id)=task["id"].as_str() {
                     if !job.task_ids.iter().any(|s|s==id){job.task_ids.push(id.into());}
                     if matches!(task["status"].as_str(),Some("QUEUED"|"RUNNING"|"INTERRUPTED")) {
@@ -119,7 +121,7 @@ fn coordinate(job: &mut Job) -> Result<(),String> {
     let state=http(RCS,"GET","/api/state",Value::Null)?;
     if !state["storage_error"].is_null(){return Err("RCS 儲存異常，取消結果尚未持久確認".into());}
     let tasks=state["tasks"].as_array().ok_or("RCS 任務狀態格式不符")?;
-    let own:Vec<Value>=tasks.iter().filter(|t|t["job_id"]==job.id).cloned().collect();
+    let own:Vec<Value>=tasks.iter().filter(|t|t["job_id"]==job.id || t["id"].as_str().is_some_and(|id|job.task_ids.iter().any(|s|s==id))).cloned().collect();
     let own_ids:Vec<String>=own.iter().filter_map(|t|t["id"].as_str().map(str::to_owned)).collect();
     let related:Vec<Value>=tasks.iter().filter(|t|t["kind"]=="YIELD"&&t["parent_task"].as_str().is_some_and(|id|own_ids.iter().any(|s|s==id))).cloned().collect();
     let interactions=ecs_stop.as_ref().unwrap()["interactions"].as_array().ok_or("ECS 取消結果格式不符")?;
@@ -168,10 +170,10 @@ fn coordinate(job: &mut Job) -> Result<(),String> {
         if now().saturating_sub(verifying_since)<2000{return Err("車端已停止，等待 RCS 以最新車況確認道路預約是否可釋放".into());}
         manual(job,"車已停止，但仍有未確認清空的道路預約；保留用車與道路，需人工確認最終位置");return Ok(());
     }
-    if car.as_ref().is_some_and(|v|!v["road_edge"].is_null()||v["current_node"].as_str().and_then(node).is_none()) {
+    if !custom_map && car.as_ref().is_some_and(|v|!v["road_edge"].is_null()||v["current_node"].as_str().and_then(node).is_none()) {
         manual(job,"車輛未確認停在有效站點，不能解除作業用車");return Ok(());
     }
-    if job.vehicle_id.is_some()&&lock.is_none()&&!released_proof&&!dropped {
+    if !custom_map && job.vehicle_id.is_some()&&lock.is_none()&&!released_proof&&!dropped {
         manual(job,"作業用車保留紀錄缺失，無法確認先前是否已解除；不操作可能已屬其他作業的車輛");return Ok(());
     }
     if lock.is_some(){http(RCS,"POST","/api/job-unlock",json!({"job_id":job.id}))?;}

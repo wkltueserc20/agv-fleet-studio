@@ -19,7 +19,7 @@
     <div class="architecture-viewport" tabindex="0" aria-label="四層系統架構圖">
       <svg viewBox="0 0 1200 900" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
         <title id="arch-svg-title">AGV 調度系統四層白話架構圖（MCS、外部介接入口、WCS、RCS、ECS、AGV 與場域機台）</title>
-        <desc id="arch-svg-desc">第 1 層為上游派工端 MES 與 MCS 及現場人員；第 2 層為外部介接入口 8210 負責驗證與防越權；第 3 層為 WCS 8215 流程總管、RCS 8211 派車與交管大腦、ECS 8216 機台握手翻譯官；第 4 層為三台獨立 AGV 車端 8212 至 8214 與隨啟用地圖同步的場域機台。</desc>
+        <desc id="arch-svg-desc">第 1 層為上游派工端 MES 與 MCS 及現場人員；第 2 層為外部介接入口 8210 負責驗證與防越權；第 3 層為 WCS 8215 流程總管（直接協調 RCS 派車與 ECS 握手）、RCS 8211 派車交管與動態車隊大腦、ECS 8216 機台握手與 PLC 訊號翻譯官；第 4 層為由 fleet.json 動態管理的 AGV 車隊（支援模擬與實車混跑）與隨啟用地圖同步的場域機台。</desc>
         <defs>
           <pattern id="arch-grid" width="24" height="24" patternUnits="userSpaceOnUse">
             <circle cx="1" cy="1" r="1" fill="#e2e8f0"/>
@@ -100,89 +100,93 @@
             <rect x="190" y="188" width="960" height="92" rx="14"/>
             <text x="216" y="219" class="arch-heading">外部介接入口（大門／API Gateway）</text>
             <text x="1126" y="219" text-anchor="end" class="arch-port">:8210 ↗</text>
-            <text x="216" y="244" class="arch-body">像工廠警衛室＋接待櫃檯：驗證外部身分、阻擋內部危險操作（改地圖／復歸／切機台一律 403），把合法單號轉送廠區大腦</text>
-            <text x="216" y="266" class="arch-small">標準介接 /api/v1/* → WCS　｜　網頁場域下單 /api/maps/move（單號 EXT-）→ RCS　｜　可獨立部署於對外網段</text>
+            <text x="216" y="244" class="arch-body">像工廠警衛室＋接待櫃檯：驗證外部身分、阻擋內部危險操作（改地圖／改車隊／復歸／切機台一律 403），把合法單號轉送廠區大腦</text>
+            <text x="216" y="266" class="arch-small">整張搬運（/api/v1/*、/api/jobs）→ WCS 主控　｜　純點到點移動（/api/maps/move，EXT-）→ RCS　｜　可獨立部署於對外網段</text>
           </g>
         </a>
 
         <!-- Arrows Layer 2 -> Layer 3 -->
         <g class="arch-cmd">
-          <path d="M350 280 V360"/>
-          <path d="M670 280 V360"/>
+          <path d="M310 280 V380"/>
+          <path d="M670 280 V380"/>
         </g>
-        <g class="arch-pill"><rect x="218" y="302" width="264" height="24" rx="12"/><text x="350" y="318" text-anchor="middle">標準 v1／整張作業轉交 WCS</text></g>
-        <g class="arch-pill"><rect x="540" y="302" width="260" height="24" rx="12"/><text x="670" y="318" text-anchor="middle">場域下單（EXT-）直接轉交 RCS</text></g>
+        <g class="arch-pill"><rect x="184" y="298" width="252" height="24" rx="12"/><text x="310" y="314" text-anchor="middle">整張搬運／標準 v1 轉交 WCS</text></g>
+        <g class="arch-pill"><rect x="542" y="298" width="256" height="24" rx="12"/><text x="670" y="314" text-anchor="middle">純點到點移動（EXT-）轉交 RCS</text></g>
 
         <!-- Webhook Return Arrow WCS -> MCS -->
-        <path class="arch-rep" d="M210 360 V286 H172 V80 H190"/>
+        <path class="arch-rep" d="M210 380 V286 H172 V80 H190"/>
         <g class="arch-pill arch-pill-rep"><rect x="164" y="302" width="38" height="22" rx="6"/><text x="183" y="317" text-anchor="middle">推送</text></g>
+
+        <!-- Direct WCS -> ECS Handshake Bridge (above Layer 3 cards) -->
+        <path class="arch-cmd-single" d="M430 380 V350 H1015 V380"/>
+        <g class="arch-pill"><rect x="706" y="338" width="268" height="24" rx="12"/><text x="840" y="354" text-anchor="middle">WCS 直連 ECS：查條件＋取放料握手</text></g>
 
         <!-- Layer 3 Nodes: WCS, RCS, ECS -->
         <a href="http://127.0.0.1:8215/" target="_blank" rel="noopener" aria-label="開啟WCS流程總管8215">
           <g class="arch-node arch-wcs">
-            <rect x="190" y="360" width="290" height="176" rx="14"/>
-            <text x="212" y="392" class="arch-heading">WCS · 流程總管</text>
-            <text x="460" y="392" text-anchor="end" class="arch-port">:8215 ↗</text>
-            <text x="212" y="418" class="arch-body">記住「這張單現在走到哪一步」</text>
-            <text x="212" y="444" class="arch-small">• 追蹤排隊 → 取料 → 放料 → 完工</text>
-            <text x="212" y="465" class="arch-small">• 逾時黃／紅告警與待人工確認清單</text>
-            <text x="212" y="486" class="arch-small">• 完工／異常透過 Webhook 推回 MCS</text>
-            <text x="212" y="518" class="arch-api">data/wcs.json · missions-v1.json</text>
+            <rect x="190" y="380" width="290" height="164" rx="14"/>
+            <text x="212" y="409" class="arch-heading">WCS · 流程總管（真正主控）</text>
+            <text x="460" y="409" text-anchor="end" class="arch-port">:8215 ↗</text>
+            <text x="212" y="434" class="arch-body">統籌 9 步搬運流程，驅動 RCS 與 ECS</text>
+            <text x="212" y="458" class="arch-small">• 委派 RCS 純移動、直連 ECS 取放料握手</text>
+            <text x="212" y="478" class="arch-small">• 來源／目的條件與自訂互鎖卡關檢查</text>
+            <text x="212" y="498" class="arch-small">• 逾時告警、人工復歸與 Webhook 推回 MCS</text>
+            <text x="212" y="528" class="arch-api">data/wcs.json · missions-v1.json</text>
           </g>
         </a>
 
         <a href="http://127.0.0.1:8211/" target="_blank" rel="noopener" aria-label="開啟RCS派車交管8211">
           <g class="arch-node arch-rcs">
-            <rect x="520" y="360" width="320" height="176" rx="14"/>
-            <text x="542" y="392" class="arch-heading">RCS · 交通警察與派車大腦</text>
-            <text x="820" y="392" text-anchor="end" class="arch-port">:8211 ↗</text>
-            <text x="542" y="418" class="arch-body">決定「派哪台車、走哪條路不撞車」</text>
-            <text x="542" y="444" class="arch-small">• 自動選最近空車、有向路徑規劃</text>
-            <text x="542" y="465" class="arch-small">• 1,500 mm 時空防撞、自動讓位（YLD-）</text>
-            <text x="542" y="486" class="arch-small">• 低電量自動回充（CHG-）與地圖版本管理</text>
-            <text x="542" y="518" class="arch-api">data/rcs.json · data/logs/rcs-*.jsonl</text>
+            <rect x="520" y="380" width="320" height="164" rx="14"/>
+            <text x="542" y="409" class="arch-heading">RCS · 派車交管與車隊大腦</text>
+            <text x="820" y="409" text-anchor="end" class="arch-port">:8211 ↗</text>
+            <text x="542" y="434" class="arch-body">決定「派哪台車、走哪條路不撞車」</text>
+            <text x="542" y="458" class="arch-small">• 選最近可達空車、有向路徑與 1,500 mm 防撞</text>
+            <text x="542" y="478" class="arch-small">• 動態車隊管理（支援 SIM／REAL 混跑）</text>
+            <text x="542" y="498" class="arch-small">• 自動讓位（YLD-）、低電回充與地圖版本</text>
+            <text x="542" y="528" class="arch-api">data/rcs.json · data/fleet.json</text>
           </g>
         </a>
 
         <a href="http://127.0.0.1:8216/" target="_blank" rel="noopener" aria-label="開啟ECS設備握手8216">
           <g class="arch-node arch-ecs">
-            <rect x="880" y="360" width="270" height="176" rx="14"/>
-            <text x="902" y="392" class="arch-heading">ECS · 機台翻譯官</text>
-            <text x="1130" y="392" text-anchor="end" class="arch-port">:8216 ↗</text>
-            <text x="902" y="418" class="arch-body">確認「機台有沒有料、能不能放」</text>
-            <text x="902" y="444" class="arch-small">• 隨啟用地圖自動同步全部機台</text>
-            <text x="902" y="465" class="arch-small">• 取料驗有料／放料驗無料防疊料</text>
-            <text x="902" y="486" class="arch-small">• 交接完成自動翻轉物料信號</text>
-            <text x="902" y="518" class="arch-api">data/ecs.json · data/logs/ecs-*.jsonl</text>
+            <rect x="880" y="380" width="270" height="164" rx="14"/>
+            <text x="902" y="409" class="arch-heading">ECS · 機台與訊號翻譯官</text>
+            <text x="1130" y="409" text-anchor="end" class="arch-port">:8216 ↗</text>
+            <text x="902" y="434" class="arch-body">管理「機台訊號、互鎖門檻與握手」</text>
+            <text x="902" y="458" class="arch-small">• 隨啟用地圖同步站點、防雙料／防疊料</text>
+            <text x="902" y="478" class="arch-small">• DI/DO/AI/AO、PLC 數值型態與條件門檻</text>
+            <text x="902" y="498" class="arch-small">• 自訂點位模板與多站批次套用（保留 IP）</text>
+            <text x="902" y="528" class="arch-api">data/ecs.json · data/ecs-sources.json</text>
           </g>
         </a>
 
         <!-- Horizontal Coordination Arrows in Layer 3 -->
         <g class="arch-cmd">
-          <path d="M480 426 H520"/>
-          <path d="M840 426 H880"/>
+          <path d="M480 446 H520"/>
         </g>
-        <path class="arch-rep" d="M520 470 H480"/>
-        <text x="500" y="416" text-anchor="middle" class="arch-tiny">派車</text>
-        <text x="500" y="488" text-anchor="middle" class="arch-tiny-rep">同步</text>
-        <text x="860" y="416" text-anchor="middle" class="arch-tiny">握手</text>
+        <path class="arch-rep" d="M520 490 H480"/>
+        <path class="arch-rep" d="M840 468 H880"/>
+        <text x="500" y="436" text-anchor="middle" class="arch-tiny">移動</text>
+        <text x="500" y="508" text-anchor="middle" class="arch-tiny-rep">回報</text>
+        <text x="860" y="458" text-anchor="middle" class="arch-tiny-rep">地圖</text>
 
         <!-- Arrows Layer 3 -> Layer 4 -->
         <g class="arch-cmd">
-          <path d="M600 536 V632"/>
+          <path d="M600 544 V632"/>
         </g>
-        <path class="arch-rep" d="M740 632 V536"/>
-        <g class="arch-pill"><rect x="442" y="568" width="150" height="24" rx="12"/><text x="517" y="584" text-anchor="middle">派發路徑 /api/sim/map</text></g>
-        <g class="arch-pill arch-pill-rep"><rect x="750" y="568" width="186" height="24" rx="12"/><text x="843" y="584" text-anchor="middle">每秒心跳 + 任務里程碑回報</text></g>
+        <path class="arch-rep" d="M740 632 V544"/>
+        <g class="arch-pill"><rect x="442" y="572" width="150" height="24" rx="12"/><text x="517" y="588" text-anchor="middle">派發路徑 /api/sim/map</text></g>
+        <g class="arch-pill arch-pill-rep"><rect x="750" y="572" width="186" height="24" rx="12"/><text x="843" y="588" text-anchor="middle">每秒心跳 + 任務里程碑回報</text></g>
 
-        <path class="arch-cmd-single" d="M1015 536 V632"/>
-        <g class="arch-pill"><rect x="945" y="568" width="140" height="24" rx="12"/><text x="1015" y="584" text-anchor="middle">讀寫站點有料信號</text></g>
+        <path class="arch-cmd-single" d="M1015 544 V632"/>
+        <g class="arch-pill"><rect x="942" y="572" width="146" height="24" rx="12"/><text x="1015" y="588" text-anchor="middle">讀寫 DI/DO/AI/AO 訊號</text></g>
 
-        <!-- Layer 4 Left: 3 AGVs -->
+        <!-- Layer 4 Left: Dynamic AGV Fleet -->
         <g class="arch-vehicle-group">
           <rect x="190" y="632" width="600" height="148" rx="14"/>
-          <text x="212" y="660" class="arch-heading">現場 AGV 車隊（三台獨立程序，未來直接跑在車載 Linux 電腦）</text>
-          <text x="212" y="681" class="arch-small">每台車各自回報即時 mm 座標、電量、載貨狀態與到站進度，斷線時 RCS 保守鎖定最後已知位置</text>
+          <text x="212" y="660" class="arch-heading">現場 AGV 車隊（由 data/fleet.json 動態管理，支援模擬與實車混跑）</text>
+          <text x="212" y="681" class="arch-small">預設啟動 3 台獨立模擬車端（:8212–8214），可在 RCS「車輛管理」動態增刪模擬車或註冊實車 IP</text>
         </g>
         <a href="http://127.0.0.1:8212/" target="_blank" rel="noopener" aria-label="開啟CT-SIM-01車端8212">
           <g class="arch-vehicle">
@@ -229,8 +233,8 @@
         </g>
         <g class="arch-planned">
           <rect x="830" y="806" width="320" height="56" rx="10"/>
-          <text x="990" y="831" class="arch-label">未來現場 PLC / 電動門 / 電梯</text>
-          <text x="990" y="850" class="arch-small">目前由 ECS 模擬信號，後續接真實 PLC 點位</text>
+          <text x="990" y="831" class="arch-label">現場 PLC / 烘箱 / 電動門 / 電梯對接</text>
+          <text x="990" y="850" class="arch-small">ECS 已支援 SIM／HTTP／Modbus 數值點位與自訂模板</text>
         </g>
       </svg>
     </div>
@@ -240,21 +244,21 @@
   <div class="arch-story">
     <div class="arch-story-head">
       <h3>30 秒看懂：一張搬運單怎麼跑完？</h3>
-      <span>不用懂程式，照順序看這 5 步就知道每個人在做什麼</span>
+      <span>不用懂程式，照順序看這 5 步就知道 WCS、RCS、ECS 各自負責什麼</span>
     </div>
     <ol class="arch-steps">
       <li><span class="arch-step-num">1</span><div><strong>上游提出需求</strong><p>客戶的 <b>MCS</b>（或現場人員）說：「請把物料從 A 機台搬到 B 機台。」</p></div></li>
-      <li><span class="arch-step-num">2</span><div><strong>大門驗票把關（:8210）</strong><p><b>外部介接入口</b>核對 API Key 與防重送單號，確認沒問題就轉給內部大腦，危險設定一律擋在門外。</p></div></li>
-      <li><span class="arch-step-num">3</span><div><strong>派車與防撞（RCS :8211）</strong><p><b>RCS</b> 挑出最近且電量足夠的空車，算好不撞車的路線派給 <b>AGV</b>；若有車擋路就自動請它先讓位。</p></div></li>
-      <li><span class="arch-step-num">4</span><div><strong>機台握手防雙料（ECS :8216）</strong><p>到站時 <b>ECS</b> 確認「來源有料、目標無料、車上沒重複載貨」，交接完自動翻轉機台狀態。</p></div></li>
-      <li><span class="arch-step-num">5</span><div><strong>完工回報（WCS :8215）</strong><p><b>AGV</b> 回報完成後，<b>WCS</b> 更新整張作業為完工並透過 Webhook 通知 <b>MCS</b>，所有紀錄寫入每日日誌。</p></div></li>
+      <li><span class="arch-step-num">2</span><div><strong>大門驗票把關（:8210）</strong><p><b>外部介接入口</b>核對 API Key 與防重送單號，將「整張搬運作業」交給 <b>WCS</b>；若只是純點到點移動才直交 <b>RCS</b>。</p></div></li>
+      <li><span class="arch-step-num">3</span><div><strong>WCS 查機台條件（:8215 ⇄ :8216）</strong><p><b>WCS</b> 先向 <b>ECS</b> 確認來源機台有料、無故障，且自訂互鎖（如爐門全開、溫度門檻）皆達標才放行。</p></div></li>
+      <li><span class="arch-step-num">4</span><div><strong>RCS 派車防撞（:8211 → AGV）</strong><p><b>WCS</b> 委派 <b>RCS</b> 挑出最近可達空車、規劃路徑與防撞讓位，由 <b>AGV</b> 執行純移動並回報到站。</p></div></li>
+      <li><span class="arch-step-num">5</span><div><strong>WCS 握手結案（:8215 ⇄ :8216）</strong><p>到站後 <b>WCS</b> 直接呼叫 <b>ECS</b> 完成取／放料握手並翻轉機台訊號，全程走完 9 步後結案並透過 Webhook 通知 <b>MCS</b>。</p></div></li>
     </ol>
   </div>
 
   <div class="architecture-readout">
     <div><strong>如果現場還沒有 MCS？</strong><p>沒關係！現場人員可以直接打開 <b>外部介接入口 :8210</b> 網頁手動下單，等於先用網頁代替 MCS 發任務；將來接上 MCS 時完全不用改系統架構。</p></div>
-    <div><strong>為什麼要分成這麼多服務？</strong><p>把「大門（:8210）、流程（WCS）、交管（RCS）、機台（ECS）、車端（AGV）」拆開，將來每台 AGV 直接跑在車上 Linux 電腦、:8210 放在對外網段，互不干擾也更安全。</p></div>
-    <div><strong>目前哪些是真實運作、哪些是模擬？</strong><p><b>真實運作</b>：多服務通訊、場域地圖交管、讓位、防雙料邏輯、權限與每日日誌。<br><b>本機模擬</b>：車輛馬達移動與機台 PLC 電氣信號（已預留對接層）。</p></div>
+    <div><strong>為什麼 WCS 要直接管 RCS 與 ECS？</strong><p>讓 <b>RCS 專心管車與交通</b>、<b>ECS 專心管機台訊號與 PLC 點位</b>、<b>WCS 專心管 9 步搬運流程與例外復歸</b>，三方職責清楚，日後接實車或接真實 PLC 互不干擾。</p></div>
+    <div><strong>目前哪些是真實運作、哪些是模擬？</strong><p><b>真實運作</b>：7 服務通訊、WCS 9 步主控、動態車隊（<code>fleet.json</code> 支援模擬／實車混跑）、ECS 訊號來源（SIM／HTTP／Modbus PLC 數值型態與模板）、交管與每日日誌。<br><b>本機模擬</b>：車輛馬達移動與機台預設模擬訊號。</p></div>
   </div>
 </section>
 <style>
