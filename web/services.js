@@ -36,7 +36,12 @@ function equipment(){return service==='ecs'?snapshot:snapshot?.equipment;}
 function setPanel(panel,updateHash=false){
   if(!['jobs','devices','interactions','attention'].includes(panel)||(service==='ecs'&&['jobs','attention'].includes(panel)))panel=service==='wcs'?'jobs':'devices';
   activePanel=panel;
-  document.querySelectorAll('[role=tabpanel]').forEach(node=>node.hidden=node.id!=='service-'+panel);
+  document.querySelectorAll('[role=tabpanel]').forEach(node=>{
+    const show=node.id==='service-'+panel;
+    const wasHidden=node.hidden;
+    node.hidden=!show;
+    if(show&&wasHidden&&window.UiMotion)window.UiMotion.animateEnter(node,{y:5,duration:0.18});
+  });
   document.querySelectorAll('[data-panel]').forEach(node=>{
     const selected=node.dataset.panel===panel;
     node.setAttribute('aria-selected',String(selected));
@@ -78,9 +83,25 @@ function renderMetrics(){
   const metrics=service==='wcs'?
     [['既有作業進行中',jobs.filter(j=>!['COMPLETED','CANCELED','INTERRUPTED'].includes(j.status)).length,''],['既有作業等待',jobs.filter(j=>j.status==='WAITING'&&!j.paused).length,'warning'],['既有作業完成',jobs.filter(j=>j.status==='COMPLETED').length,'success'],['待處理／核對（全部）',snapshot?.attention?.summary?.total??jobs.filter(j=>j.status==='INTERRUPTED').length,'danger']]:
     [['設備總數',eq?.devices?.length||0,''],['故障設備',(eq?.devices||[]).filter(d=>d.fault).length,'danger'],['交接中',operations.filter(op=>['REQUESTED','ALLOWED'].includes(op.status)).length,'warning'],['交接待確認',operations.filter(op=>uncertainStatuses.includes(op.status)&&!reviewed(op,eq)).length,'danger']];
-  const key=JSON.stringify(metrics);if(el('service-metrics').dataset.key===key)return;
-  el('service-metrics').dataset.key=key;el('service-metrics').replaceChildren();
-  metrics.forEach(([label,value,tone])=>{const card=txt('div','',el('service-metrics'),'metric-card');card.dataset.tone=tone;txt('span',label,card);txt('strong',String(value),card);});
+  const host=el('service-metrics');
+  if(host.children.length!==metrics.length){
+    host.replaceChildren();
+    metrics.forEach(([label,value,tone])=>{
+      const card=txt('div','',host,'metric-card');card.dataset.tone=tone;
+      txt('span',label,card);
+      const numEl=txt('strong','',card);
+      if(window.UiMotion)window.UiMotion.setNumber(numEl,value,{decimals:0});else numEl.textContent=String(value);
+      if(window.UiMotion)window.UiMotion.animateEnter(card,{y:6,duration:0.22});
+    });
+  } else {
+    metrics.forEach(([label,value,tone],i)=>{
+      const card=host.children[i];
+      card.dataset.tone=tone;
+      const lbl=card.querySelector('span'),numEl=card.querySelector('strong');
+      if(lbl&&lbl.textContent!==label)lbl.textContent=label;
+      if(numEl){if(window.UiMotion)window.UiMotion.setNumber(numEl,value,{decimals:0});else numEl.textContent=String(value);}
+    });
+  }
 }
 function renderJobs(){
   if(!snapshot)return;
@@ -105,7 +126,8 @@ function renderJobs(){
     const pct=job.status==='COMPLETED'?100:Math.round(((current+(job.status==='RUNNING'?0.5:0))/Math.max(1,stepList.length-1))*100);
     const track=txt('div','',body,'job-progress-track');
     const fill=txt('div','',track,'job-progress-fill'+(job.status==='COMPLETED'?' done':['CANCELED','INTERRUPTED'].includes(job.status)?' stopped':job.status==='WAITING'?' waiting':''));
-    fill.style.width=Math.min(100,Math.max(6,pct))+'%';
+    const targetPct=Math.min(100,Math.max(6,pct));
+    if(window.UiMotion)window.UiMotion.animateWidth(fill,targetPct);else fill.style.width=targetPct+'%';
     const stages=txt('div','',body,'job-stages');
     stepList.forEach(([step,label],index)=>{
       const isCur=step===job.step;
@@ -119,7 +141,7 @@ function renderJobs(){
       const isInterlock=/交接條件|互鎖|ECS|故障|有料|可收料|門檻/.test(job.wait_reason)&&job.status==='WAITING';
       const wBox=txt('div','',body,'job-wait'+(job.status==='INTERRUPTED'?' interrupted':isInterlock?' interlock':''));
       txt('span',job.wait_reason,wBox);
-      if(isInterlock){const link=txt('a','前往 ECS 檢視訊號 ↗',wBox,'job-ecs-link');link.href='http://127.0.0.1:8216/';link.target='_blank';link.rel='noopener';}
+      if(isInterlock){const link=txt('a','前往 ECS 檢視訊號 ↗',wBox,'job-ecs-link');link.href='http://127.0.0.1:8216/';link.target='_blank';link.rel='noopener';if(window.UiMotion)window.UiMotion.animateEnter(wBox,{y:4,duration:0.2});}
     }
     if(job.alarm){const a=job.alarm,box=txt('div','',body,'equipment-alarm');txt('strong',(job.recovery?.state==='DONE'?'歷史異常（已人工對帳） · ':'')+a.owner+' · '+a.code+' · '+a.station,box);txt('span',a.message,box);txt('span','發生 '+time(a.occurred_at)+(a.command_id?' ／ '+a.command_id:''),box);txt('span',job.recovery?.state==='DONE'?'處理：人工確認與模擬復歸已完成，保留此異常紀錄。':'處理：確認異常後接續原作業，或取消並人工結案。',box);}
     if(job.wait_deadline_at)txt('div','WCS 本步等待期限：'+time(job.wait_deadline_at)+'（包含流程暫停時間）',body,'job-wait-clock');
@@ -523,7 +545,15 @@ function renderDevices(){
         const condTxt=(sig.compare_op&&sig.threshold!=null)?` · 條件 ${sig.compare_op} ${fmtNumVal(sig.threshold,sig.decimals,sig.unit)}`:'';
         const scaleTxt=scale!==1?` · ×${scale}`:'';
         txt('span',`${dt}${sig.address?' · '+sig.address:''}${scaleTxt}${condTxt}`,left,'sig-sub');
-        txt('span',hasVal?fmtNumVal(scaled,sig.decimals,sig.unit):'未回報',top,'signal-num-val');
+        const numValEl=txt('span','',top,'signal-num-val');
+        if(hasVal){
+          const dec=Number(sig.decimals||0);
+          const suf=sig.unit?' '+sig.unit:'';
+          if(window.UiMotion)window.UiMotion.setNumber(numValEl,scaled,{decimals:dec,suffix:suf});
+          else numValEl.textContent=fmtNumVal(scaled,sig.decimals,sig.unit);
+        } else {
+          numValEl.textContent='未回報';
+        }
         if(service==='ecs'){
           const edit=txt('div','',box,'signal-num-edit');
           const inp=document.createElement('input');

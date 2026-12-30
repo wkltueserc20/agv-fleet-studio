@@ -1,4 +1,4 @@
-let trackedTask=null,consoleTasksKey='';
+var trackedTask=null,consoleTasksKey='';
 function setComposer(open){document.body.classList.toggle('composer-open',open);$('compose-backdrop').hidden=!open;$('mobile-order-toggle').setAttribute('aria-expanded',String(open));}
 $('mobile-order-toggle').onclick=()=>setComposer(!document.body.classList.contains('composer-open'));$('mobile-order-close').onclick=()=>setComposer(false);$('compose-backdrop').onclick=()=>setComposer(false);document.addEventListener('keydown',e=>{if(e.key==='Escape')setComposer(false);});
 function setView(view,updateHash=false){
@@ -13,7 +13,12 @@ function setView(view,updateHash=false){
     }
   }
   setComposer(false);$('mobile-order-toggle').hidden=view!=='overview'||role==='agv';
-  document.querySelectorAll('[role="tabpanel"]').forEach(p=>p.hidden=p.id!=='view-'+view);
+  document.querySelectorAll('[role="tabpanel"]').forEach(p=>{
+    const show=p.id==='view-'+view;
+    const wasHidden=p.hidden;
+    p.hidden=!show;
+    if(show&&wasHidden&&window.UiMotion)window.UiMotion.animateEnter(p,{y:5,duration:0.18});
+  });
   document.querySelectorAll('[data-view]').forEach(button=>{
     const active = button.dataset.view===view;
     button.setAttribute('aria-selected',String(active));
@@ -111,8 +116,110 @@ function renderConsole(s){
     }
   }
   $('current-jobs').replaceChildren();
-  const recent=[...ordered].sort((a,b)=>(b.created_at||0)-(a.created_at||0)).slice(0,15);
-  recent.forEach(task=>{
+  const allWcs=(typeof workflowSnapshot!=='undefined'&&Array.isArray(workflowSnapshot?.jobs)?workflowSnapshot.jobs:[]);
+  const recentWcs=[...allWcs].sort((a,b)=>(b.created_at||0)-(a.created_at||0)).slice(0,15);
+  const wcsById=new Map(recentWcs.map(j=>[j.id,j]));
+  const childrenByJob=new Map();
+  const attachedTaskIds=new Set();
+  for(const job of recentWcs){
+    const kids=ordered.filter(t=>t.job_id===job.id||(Array.isArray(job.task_ids)&&job.task_ids.includes(t.id)))
+      .sort((a,b)=>(a.created_at||0)-(b.created_at||0));
+    if(kids.length){
+      childrenByJob.set(job.id,kids);
+      kids.forEach(k=>attachedTaskIds.add(k.id));
+    }
+  }
+  const standaloneRcs=[...ordered]
+    .filter(t=>!attachedTaskIds.has(t.id)&&!(t.job_id&&wcsById.has(t.job_id)))
+    .sort((a,b)=>(b.created_at||0)-(a.created_at||0))
+    .slice(0,15);
+  const combined=[
+    ...recentWcs.map(job=>({kind:'wcs',at:job.created_at||0,active:!['COMPLETED','CANCELED'].includes(job.status),job})),
+    ...standaloneRcs.map(task=>({kind:'rcs',at:task.created_at||0,active:!['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(task.status),task})),
+  ].sort((a,b)=>(b.active-a.active)||(b.at-a.at)).slice(0,20);
+
+  combined.forEach(entry=>{
+    if(entry.kind==='wcs'){
+      const job=entry.job;
+      const kids=childrenByJob.get(job.id)||[];
+      const isActive=!['COMPLETED','CANCELED'].includes(job.status);
+      const isSel=typeof selectedWorkflow!=='undefined'&&selectedWorkflow===job.id;
+      const wrap=document.createElement('div');
+      wrap.className='job-group'+(kids.length?' has-subtasks':'');
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='job-card'+(isSel?' selected':'')+(isActive?' active':'')+(job.status==='WAITING'?' waiting':'');
+      b.dataset.wcsJob=job.id;
+      b.setAttribute('aria-pressed',String(isSel));
+      const main=document.createElement('div');main.className='job-card-main';
+      const title=document.createElement('div');title.className='job-card-title';
+      const pillEl=document.createElement('span');
+      pillEl.className='kind-pill '+(job.status==='WAITING'||job.status==='INTERRUPTED'||job.status==='CANCELING'?'kind-wcs-wait':'kind-transport');
+      pillEl.textContent=job.status==='COMPLETED'?'搬運':job.status==='CANCELED'?'搬運':job.status==='INTERRUPTED'?'WCS 待確認':job.status==='CANCELING'?'WCS 取消中':job.status==='WAITING'?'WCS 等待中':'搬運';
+      title.append(pillEl);
+      const route=document.createElement('strong');route.textContent=stationDisplayName(job.from)+' → '+stationDisplayName(job.to);
+      title.append(route);
+      const sub=document.createElement('small');sub.className='job-card-sub';
+      const detailTxt=job.status==='CANCELED'?(job.cancel_reason||'已取消'):job.status==='COMPLETED'?'移動與設備交接已完成':(job.wait_reason||'');
+      sub.textContent=job.id+' · '+shortTime(job.created_at)+(detailTxt?' · '+detailTxt:'');
+      main.append(title,sub);
+      const meta=document.createElement('div');meta.className='job-card-meta';
+      const car=document.createElement('span');car.className='job-vehicle';car.textContent=job.vehicle_id||'尚未派車';
+      const st=document.createElement('span');st.className='badge '+(job.status||'WAITING');
+      st.textContent=job.status==='CANCELED'?'已取消':job.status==='COMPLETED'?'已完成':job.status==='INTERRUPTED'?'待人工確認':job.status==='CANCELING'?'取消中':job.status==='WAITING'?'等待條件':'執行中';
+      const stepLbl=document.createElement('span');stepLbl.className='job-progress';
+      stepLbl.textContent=job.status==='COMPLETED'?'100%':((typeof workflowSteps!=='undefined'&&workflowSteps[job.step])||job.step||'');
+      meta.append(car,st,stepLbl);
+      if(isActive&&!job.cancel_requested_at&&role!=='agv'){
+        const cancelBtn=document.createElement('span');
+        cancelBtn.className='job-cancel-btn';cancelBtn.role='button';cancelBtn.tabIndex=0;
+        cancelBtn.title='取消整張 WCS 作業（'+job.id+'）';cancelBtn.textContent='取消';
+        const doCancel=async e=>{
+          e.stopPropagation();e.preventDefault();
+          try{
+            await api('/api/jobs/'+encodeURIComponent(job.id)+'/cancel',{reason:'操作員從任務追蹤左側清單取消'});
+            message('已送出 WCS 作業取消要求：'+job.id);
+            if(typeof refreshWorkflow==='function')await refreshWorkflow();
+          }catch(err){message('取消失敗：'+err.message,true);}
+        };
+        cancelBtn.onclick=doCancel;
+        cancelBtn.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')doCancel(e);};
+        meta.append(cancelBtn);
+      }
+      b.append(main,meta);
+      b.onclick=()=>{
+        if(typeof trackWorkflow==='function')trackWorkflow(job.id);
+        if(kids.length)trackTask(kids[kids.length-1].id);
+        if(snapshot)renderConsole(snapshot);
+      };
+      wrap.append(b);
+      if(kids.length){
+        const subBox=document.createElement('div');
+        subBox.className='job-subtasks';
+        kids.forEach((child,idx)=>{
+          const cb=document.createElement('button');
+          cb.type='button';
+          cb.className='job-subtask-chip'+(trackedTask===child.id?' selected':'');
+          const legName=idx===0?'取料移動':idx===1?'放料移動':'移動 #'+(idx+1);
+          cb.innerHTML='';
+          const l1=document.createElement('span');l1.className='subtask-label';
+          l1.textContent='↳ '+legName+' · '+stationDisplayName(child.from)+' → '+stationDisplayName(child.to);
+          const l2=document.createElement('span');l2.className='subtask-meta';
+          l2.textContent=child.id+' · '+(labels[child.status]||child.status)+' '+child.progress+'%';
+          cb.append(l1,l2);
+          cb.onclick=e=>{
+            e.stopPropagation();
+            if(typeof trackWorkflow==='function')trackWorkflow(job.id);
+            trackTask(child.id);
+          };
+          subBox.append(cb);
+        });
+        wrap.append(subBox);
+      }
+      $('current-jobs').append(wrap);
+      return;
+    }
+    const task=entry.task;
     const isActive=!['COMPLETED','CANCELED','FAILED','INTERRUPTED'].includes(task.status);
     const b=document.createElement('button');
     b.type='button';
@@ -157,5 +264,6 @@ function renderConsole(s){
     b.onclick=()=>{trackTask(task.id);};
     $('current-jobs').append(b);
   });
-  if(!recent.length){const p=document.createElement('p');p.className='sub';p.textContent=s.rcs?'還沒有任務，從「即時調度」頁左側提出第一張搬運需求。':'等待 RCS 連線。';$('current-jobs').append(p);}
+  if(!combined.length){const p=document.createElement('p');p.className='sub';p.textContent=s.rcs?'還沒有任務，從「即時調度」頁左側提出第一張搬運需求。':'等待 RCS 連線。';$('current-jobs').append(p);}
 }
+document.addEventListener('workflow-snapshot',()=>{if(typeof snapshot!=='undefined'&&snapshot)renderConsole(snapshot);});

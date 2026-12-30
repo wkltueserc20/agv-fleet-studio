@@ -120,6 +120,22 @@ fn theme_asset(request: &Request) -> Option<Response> {
             extra_headers: vec!["Cache-Control: public, max-age=86400".into()],
         });
     }
+    let js_asset: Option<&[u8]> = match request.path.as_str() {
+        "/assets/vendor/number-flow/number-flow.mjs" => Some(include_bytes!("../web/vendor/number-flow/number-flow.mjs")),
+        "/assets/vendor/number-flow/lite.mjs" => Some(include_bytes!("../web/vendor/number-flow/lite.mjs")),
+        "/assets/vendor/number-flow/plugins.mjs" => Some(include_bytes!("../web/vendor/number-flow/plugins.mjs")),
+        "/assets/vendor/motion/motion.mjs" => Some(include_bytes!("../web/vendor/motion/motion.mjs")),
+        "/assets/ui-motion.mjs" => Some(include_bytes!("../web/ui-motion.mjs")),
+        _ => None,
+    };
+    if let Some(body) = js_asset {
+        return Some(Response {
+            code: 200,
+            body: body.to_vec(),
+            content_type: "text/javascript; charset=utf-8",
+            extra_headers: vec!["Cache-Control: public, max-age=3600".into()],
+        });
+    }
     let font: &[u8] = match request.path.as_str() {
         "/assets/astryx/figtree-400.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-400-normal.woff2"),
         "/assets/astryx/figtree-600.woff2" => include_bytes!("../web/vendor/astryx/figtree-latin-600-normal.woff2"),

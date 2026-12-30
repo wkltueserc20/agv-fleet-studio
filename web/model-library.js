@@ -26,7 +26,7 @@ const libraryCatalog = Object.freeze(Object.fromEntries(Shared3DCatalog.map(row=
     usage:'僅模型庫預覽 · 尚未配置到這個專案',
     viewer:'/assets/shared-library/uph-r3.mjs'+(row.key==='ct0804-collision'?'?v=ct0804-r5':row.key==='compact-lifting-hd'?'?v=agv005-motion':'')+'#'+row.key,shared:true}];
 })));
-let libraryKind='agv';
+var libraryKind='agv';
 const libraryLinks=new Map();
 const libraryViewers=new Map();
 const libraryAngle=$('library-angle');
@@ -43,7 +43,7 @@ const animationLabels={
   Rotate_CCW:'逆時針旋轉',Lift_Up:'升降台上升',Lift_Down:'升降台下降',Lift_Cycle:'升降循環',
   Fork_Extend:'伸出貨叉',Fork_Retract:'收回貨叉',Pick_Motion:'取料',Place_Motion:'放料',
 };
-let libraryFrame=0;
+var libraryFrame=0;
 
 function refreshRollerStatus(viewer){
   const output=$('library-roller-status');

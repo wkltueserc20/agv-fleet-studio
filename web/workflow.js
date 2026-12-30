@@ -1,4 +1,4 @@
-let selectedWorkflow=null,workflowSnapshot=null,lastWorkflowTask=null,nonWcsTaskNotice='';
+var selectedWorkflow=null,workflowSnapshot=null,lastWorkflowTask=null,nonWcsTaskNotice='';
 const workflowSteps={WAIT_SOURCE:'來源就緒',RESERVE:'保留用車',TO_SOURCE:'前往取料',PICK:'取料握手',WAIT_DEST:'目的地就緒',TO_DEST:'送往終點',DROP:'放料握手',RELEASE:'解除用車',DONE:'完成'};
 function trackWorkflow(id){selectedWorkflow=id;refreshWorkflow();}
 function syncWorkflowForTask(taskId,jobId,taskObj){

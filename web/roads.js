@@ -1,4 +1,4 @@
-let roadGraphKey='';
+var roadGraphKey='';
 function renderRoads(s){
   const roads=s.rcs?.roads,graph=roads?.graph,leases=roads?.reservations||[],cars=s.vehicles||[];
   showFactoryMapVersion(graph);

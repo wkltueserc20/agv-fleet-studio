@@ -262,7 +262,11 @@
       get('trace-list').append(empty);get('trace-empty').hidden=false;get('trace-detail').hidden=true;milestone();return;
     }
     if(!visible.some(t=>t.id===selected)) selected=(visible.find(t=>t.path==='/api/tasks'&&t.target==='rcs')||visible[0]).id;
+    const prevSeen=draw._seen||new Set();
+    const nextSeen=new Set();
+    const isInitial=prevSeen.size===0;
     visible.slice(0,60).forEach(t=>{
+      nextSeen.add(t.id);
       const b=document.createElement('button');b.type='button';b.className='api-entry';b.setAttribute('aria-pressed',String(t.id===selected));
       const title=document.createElement('strong');title.textContent=direction(t);
       const path=document.createElement('small');path.textContent=t.method+' '+t.path+(isV1(t)?' · '+v1Operation(t):'');
@@ -271,7 +275,9 @@
       const stamp=document.createElement('time');stamp.textContent=time(t.received_at??t.at);stamp.dateTime=new Date(t.received_at??t.at).toISOString();
       const status=document.createElement('span');status.textContent='HTTP '+t.status;if(Number(t.status)>=400)status.style.cssText='color:#b91c1c;font-weight:700';
       info.append(stamp,status);b.append(title,path,summary,info);b.onclick=()=>{selected=t.id;draw();};get('trace-list').append(b);
+      if(!isInitial&&!prevSeen.has(t.id)&&window.UiMotion)window.UiMotion.animateEnter(b,{y:-5,duration:0.2});
     });
+    draw._seen=nextSeen;
     show(visible.find(t=>t.id===selected));milestone();get('trace-list').scrollTop=savedScroll;
   }
   function applySnapshot(snapshot){

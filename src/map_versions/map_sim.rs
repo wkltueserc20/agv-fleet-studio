@@ -3198,6 +3198,8 @@ struct ExternalMove {
     kind: Option<String>,
     #[serde(default)]
     priority: Option<String>,
+    #[serde(default)]
+    job_id: Option<String>,
 }
 
 fn resolve_tag<'a>(version: &'a Version, key: &str) -> Option<&'a str> {
@@ -3249,6 +3251,26 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
     let from_owned = from.to_owned();
     let to_owned = to.to_owned();
     let req_id_copy = input.request_id.clone();
+    let job_id_opt = input
+        .job_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 120)
+        .map(str::to_owned);
+    let stamp_job_id = |resp: Response| -> Response {
+        if resp.code < 400 {
+            if let Some(ref jid) = job_id_opt {
+                let mut s = shared.lock().unwrap();
+                if let Some(t) = s.tasks.iter_mut().find(|tk| tk.request_id == req_id_copy) {
+                    if t.job_id.is_none() {
+                        t.job_id = Some(jid.clone());
+                        save(&mut s);
+                    }
+                }
+            }
+        }
+        resp
+    };
     let version_clone = version.clone();
     let forced_below = state.charging.policy.forced_below;
     let explicit_vid = input
@@ -3285,7 +3307,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                     "NORMAL"
                 };
                 let kind = if is_transport { "TRANSPORT" } else { "MOVE" };
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", None);
+                return stamp_job_id(queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", None));
             }
             Err(reason) => return error(409, &reason),
         }
@@ -3328,7 +3350,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
             } else {
                 "NORMAL"
             };
-            return queue_for_ecs_wait(
+            return stamp_job_id(queue_for_ecs_wait(
                 shared,
                 &version_clone,
                 &vid,
@@ -3339,7 +3361,7 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                 &reason,
                 wcs_step,
                 "EXT",
-            );
+            ));
         }
     }
     let reply = submit(
@@ -3384,13 +3406,13 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
                     save(&mut s);
                 }
             }
-            return yield_resp;
+            return stamp_job_id(yield_resp);
         }
         if explicit_vid.is_none() {
             let err_body: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
             let err_msg = err_body["error"].as_str().unwrap_or("");
             if err_msg.contains("被其他模擬車占用") || err_msg.contains("正在執行模擬移動") {
-                return queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", Some(err_msg));
+                return stamp_job_id(queue_unassigned_task(shared, &version_clone, &req_id_copy, kind, &from_owned, &to_owned, prio, "EXT", Some(err_msg)));
             }
         }
     }
@@ -3404,6 +3426,12 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         let chg = charging_tags_of(&version_clone).contains(&to_owned) && !is_transport;
         let mut state = shared.lock().unwrap();
         let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_owned, &to_owned, chg, &phase, "EXT");
+        if let Some(ref jid) = job_id_opt {
+            if let Some(t) = state.tasks.iter_mut().find(|tk| tk.id == tid) {
+                t.job_id = Some(jid.clone());
+                save(&mut state);
+            }
+        }
         drop(state);
         if is_transport {
             let fc = station_code_of(&version_clone, &from_owned);

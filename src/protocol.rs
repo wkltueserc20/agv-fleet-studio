@@ -1475,6 +1475,7 @@ fn advance_custom_map_multistep(
             let body = json!({
                 "version": ver,
                 "request_id": step_req_id,
+                "job_id": m.id,
                 "kind": "MOVE",
                 "from": "",
                 "to": step.target.code,

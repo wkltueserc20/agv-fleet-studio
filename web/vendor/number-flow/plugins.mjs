@@ -1,0 +1,3 @@
+/* esm.sh - number-flow@0.5.10/plugins */
+var u=(t,n)=>t==null?n:n==null?t:Math.max(t,n),a=new WeakMap,f={onUpdate(t,n,o){if(a.set(o,void 0),!o.computedTrend)return;let r=n.integer.concat(n.fraction).filter(e=>e.type==="integer"||e.type==="fraction"),i=t.integer.concat(t.fraction).filter(e=>e.type==="integer"||e.type==="fraction"),p=r.find(e=>!i.find(l=>l.pos===e.pos&&l.value===e.value)),s=i.find(e=>!r.find(l=>e.pos===l.pos&&e.value===l.value));a.set(o,u(p?.pos,s?.pos))},getDelta(t,n,o){let r=t-n,i=a.get(o.flow);if(!r&&i!=null&&i>=o.pos)return o.length*o.flow.computedTrend}};export{f as continuous};
+//# sourceMappingURL=plugins.mjs.map

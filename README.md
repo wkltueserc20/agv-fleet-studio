@@ -4,8 +4,8 @@
 
 - 新版標準上游介接：[使用說明](API_V1.md) · [本機整合工作台](http://127.0.0.1:8210/v1) · [OpenAPI](docs/openapi-v1.json) · [WCS 人工確認頁](http://127.0.0.1:8215/v1-review)
 - 自動化測試：
-  - Rust 單元測試：`powershell -NoProfile -File .\build.ps1 -Action test`（30 項）
-  - 場域地圖全流程 E2E 測試（須先執行 `.\stop.ps1`）：`python .\tests\map_sim_e2e.py`（7 大核心場景，使用獨立 `run/tests/` 隔離資料，不影響 `data/`）
+  - Rust 單元測試：`powershell -NoProfile -File .\build.ps1 -Action test`（38 項）
+  - 場域地圖全流程 E2E 測試（須先執行 `.\stop.ps1`）：`python .\tests\map_sim_e2e.py`（10 大核心場景，含 WCS 9 步主控、ECS PLC 數值互鎖與 `/api/v1` 多段任務，使用獨立 `run/tests/` 隔離資料，不影響 `data/`）
 
 
 GitHub：https://github.com/wkltueserc20/agv-fleet-studio
@@ -376,3 +376,18 @@ POST WCS `/api/attention/policy`接受warning_ms、critical_ms；1000≤黃色<�
 RCS資源只核對本作業及其關聯讓位任務；已經屬於其他作業的車輛預約不歸到舊作業。RCS離線、資料格式不完整或儲存異常時resources.known=false，畫面標示無法確認，不顯示假零值；WCS連線中斷保留上次畫面並顯示未更新。狀態為本次查詢快照，不是真車安全驗證。
 
 清單按鈕沿用確認後接續、取消及人工結案API，不另行繞過核對。提醒和政策設定不操作AGV、不自動釋放保留、不發送外部通知。外部介接8210不開放提醒管理API。指定人員通知、已讀／接手／值班升級、通知歷史及真車感測／正式權限仍待實作。
+
+
+## 使用之開源工具與離線套件清單
+
+本專案採「純 Rust 編譯內嵌 ＋ 零外網／零 Node.js 依賴」設計，所有前端開源套件皆離線內嵌於 `web/vendor/`：
+
+| 套件／工具 | 來源 Git / 版本 | 專案位置 | 用途 |
+|---|---|---|---|
+| **Astryx Neutral** | https://github.com/meta/astryx (`@astryxdesign/theme-neutral@0.7.17`) | `web/vendor/astryx/` | 全站設計 Token（色票、圓角、邊框）與 Figtree 離線字型 |
+| **Motion** | https://github.com/motiondivision/motion (`motion@12.6.2`) | `web/vendor/motion/` | Vanilla JS 物理彈簧微動效（分頁滑動底線、彈窗進場、進度條與新紀錄滑入） |
+| **NumberFlow** | https://github.com/barvian/number-flow (`number-flow@0.5.10`) | `web/vendor/number-flow/` | 原生 `<number-flow>` 數字滾動（KPI、電量、ECS PLC 數值點位） |
+| **Three.js** | https://github.com/mrdoob/three.js | `web/vendor/three/` | 3D 場域視角與 GLB 模型庫預覽 |
+| **SimuLab Engine** | 專案內建 | `web/vendor/simulab/` | 等角 2.5D 設備繪圖引擎 |
+| **Rust Crates** | `serde`, `serde_json`, `chrono`, `uuid`, `reqwest (rustls)`, `hmac`, `sha2` | `Cargo.toml` | 後端多服務 HTTP/JSON、日誌、API 認證與安全簽章 |
+| **Python 3 標準函式庫** | 無額外 pip 套件 | `tests/map_sim_e2e.py` | 10 大場景 7 服務端到端回歸驗證 |

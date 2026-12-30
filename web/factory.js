@@ -1,10 +1,10 @@
-let mapZoom=1,mapFitWidth=0,mapFitHeight=0;
-let factoryView='2d';
-let isoAngleDeg=0;
-let isoPitch=1;
-let isoOrbitMode=false;
-let isoDraggingOrbit=false;
-let isoDragRaf=0;
+var mapZoom=1,mapFitWidth=0,mapFitHeight=0;
+var factoryView='2d';
+var isoAngleDeg=0;
+var isoPitch=1;
+var isoOrbitMode=false;
+var isoDraggingOrbit=false;
+var isoDragRaf=0;
 // A host cookie shares this display preference across the workbench's local ports.
 const factoryViewCookie='agv_fleet_factory_view';
 function savedFactoryView(){
@@ -82,7 +82,7 @@ isoAngleLabel.onclick=resetFactoryIsoCamera;
 isoRotateBox.append(isoOrbitBtn,isoAngleLabel);
 const isoLabelToggle=document.createElement('button');
 isoLabelToggle.type='button';isoLabelToggle.id='map-labels-toggle';isoLabelToggle.textContent='標籤：自動分層';isoLabelToggle.title='切換地圖標籤顯示層級：自動分層（依縮放隱藏路徑數字）／全部顯示／僅顯示車輛';isoLabelToggle.setAttribute('aria-pressed','false');
-let mapLabelMode='auto',showSafetyRings=false;
+var mapLabelMode='auto',showSafetyRings=false;
 function declutter2dLabels(){
   const map=$('factory-map');
   if(!map)return;
@@ -214,7 +214,7 @@ function expandFactory(open){document.body.classList.toggle('map-expanded',open)
 $('map-expand').onclick=()=>expandFactory(!document.body.classList.contains('map-expanded'));
 $('map-order').hidden=role==='agv';$('map-order').onclick=()=>{expandFactory(false);if(window.matchMedia('(max-width:760px)').matches)setComposer(true);else{$('from').focus();$('order-panel').scrollIntoView({block:'nearest'});}};
 $('map-zoom-in').onclick=()=>zoomFactory(1.25);$('map-zoom-out').onclick=()=>zoomFactory(.8);$('map-fit').onclick=()=>{$('map-focus').value='all';sizeFactoryMap(true);};
-let sceneGraphRef=null,sceneTransform=null;
+var sceneGraphRef=null,sceneTransform=null;
 function getSceneTransform(graph){
   if(!graph||graph.units!=='mm')return null;
   if(sceneGraphRef===graph&&sceneTransform)return sceneTransform;
@@ -496,7 +496,7 @@ $('map-focus').onchange=()=>{
   factoryViewport.scrollTop=map.offsetHeight*y-factoryViewport.clientHeight/2;
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')expandFactory(false);});
-let mapDrag=null;
+var mapDrag=null;
 $('map-viewport').addEventListener('contextmenu',e=>{
   if(factoryView==='3d')e.preventDefault();
 });
@@ -834,7 +834,7 @@ function isoLabel(x,y,text,className,attributes={}){
   return factoryShape('text',{x,y,class:className,'text-anchor':'middle',...attributes},text);
 }
 const isoPoints=new Map(),isoEdges=new Map(),isoStops=new Map(),isoVehicles=new Map();
-let isoGraphKey='',isoLatest=null;
+var isoGraphKey='',isoLatest=null;
 
 function isoEqp004(cx,cy,sw,sd,height,labelText){
   // Parametric EQP-004 (guarded transfer cell) sized to exact .agvlayout w x h footprint, supports 360° camera rotation.
@@ -958,7 +958,7 @@ function isoElevator(cx,cy,sw,sd,height,labelText){
   }
   return group;
 }
-let sharedLibraryModulePromise=null;
+var sharedLibraryModulePromise=null;
 const sharedLibraryViewerCache=new Map();
 const sharedLibrarySpriteCache=new Map();
 function getSharedLibrarySprite(key,angleDeg){

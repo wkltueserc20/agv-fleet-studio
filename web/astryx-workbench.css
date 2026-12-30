@@ -967,3 +967,23 @@ html[data-astryx-theme="neutral"] {
 .job-wait.interlock{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff8eb;border-left:3px solid #c97a16;color:#7a4505;padding:8px 12px;border-radius:6px}
 .job-ecs-link{font-size:12px;font-weight:600;color:#0f766e;text-decoration:none;white-space:nowrap;padding:3px 8px;border:1px solid #99f6e4;border-radius:5px;background:#fff}
 .job-ecs-link:hover{background:#f0fdfa}
+
+/* NumberFlow & Motion micro-interactions (offline Astryx Neutral integration) */
+number-flow{font-variant-numeric:tabular-nums;display:inline-flex;align-items:baseline;vertical-align:baseline}
+.motion-tab-indicator{position:absolute;left:0;bottom:0;height:2.5px;border-radius:999px;background:var(--color-accent,#266549);pointer-events:none;z-index:2;opacity:0;will-change:transform,width}
+@media (prefers-reduced-motion: reduce){
+  .motion-tab-indicator{transition:none!important}
+}
+
+.kind-pill.kind-wcs-wait{background:#fff3d6;color:#8c5207;border:1px solid #f0c36d}
+
+/* Nested WCS parent JOB -> RCS child move subtasks */
+.job-group{display:flex;flex-direction:column;gap:4px}
+.job-subtasks{display:flex;flex-direction:column;gap:3px;padding-left:14px;border-left:2px solid var(--line,#d6e1d2);margin-left:10px}
+.job-subtask-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:5px 9px;border:1px solid var(--line,#dde4dd);border-radius:6px;background:var(--soft,#f7f9f7);font-size:11.5px;color:var(--ink,#1f2937);cursor:pointer}
+.job-subtask-chip:hover,.job-subtask-chip.selected{border-color:var(--green,#266549);background:#eef6f0}
+.subtask-label{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subtask-meta{font-size:11px;color:var(--muted,#64748b);white-space:nowrap}
+tr.history-subtask-row td{background:#fafcfa;font-size:12px;color:#475569;padding-top:6px;padding-bottom:6px;border-top:1px dashed var(--line,#e2e8e2)}
+tr.history-subtask-row td:first-child{padding-left:22px}
+.subtask-branch{font-size:11px;font-weight:600;color:#2e6942;background:#e8f3ec;padding:1px 6px;border-radius:4px}

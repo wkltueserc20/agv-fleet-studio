@@ -130,6 +130,14 @@ if (role==='rcs') {
     };
   }
 }
+function flowNum(node, value, opts) {
+  if (!node) return;
+  if (window.UiMotion && Number.isFinite(Number(value))) {
+    window.UiMotion.setNumber(node, Number(value), opts || { decimals: 0 });
+  } else {
+    node.textContent = value == null ? '—' : String(value);
+  }
+}
 function batteryReading(vehicle) {
   if(Number.isFinite(vehicle.battery_percent)) return vehicle.battery_percent.toFixed(2)+'%';
   return Number.isFinite(vehicle.battery) ? vehicle.battery+'%' : '—';
@@ -425,7 +433,9 @@ function renderAgvProfile(vehicle) {
   $('agv-info-id').textContent = vehicle.vehicle_id;
   $('agv-info-status').textContent = '已連線 · ' + status(vehicle);
   $('agv-info-node').textContent = vehicle.current_node || vehicle.station || '路段中';
-  $('agv-info-current-battery').textContent = batteryReading(vehicle);
+  const battVal = Number.isFinite(vehicle.battery_percent) ? vehicle.battery_percent : (Number.isFinite(vehicle.battery) ? vehicle.battery : null);
+  if (battVal !== null) flowNum($('agv-info-current-battery'), battVal, { decimals: Number.isFinite(vehicle.battery_percent) ? 2 : 0, suffix: '%' });
+  else $('agv-info-current-battery').textContent = '—';
   $('agv-info-distance').textContent = Number.isFinite(vehicle.distance_traveled) ?
     vehicle.distance_traveled.toFixed(2) : '—';
   $('agv-state-preview').textContent = JSON.stringify(vehicle,null,2);
@@ -600,7 +610,50 @@ function render(s){
       }
     }
   }
-  const tasks=r?.tasks||[];$('tasks').replaceChildren();
+  const rcsTasks=r?.tasks||[];
+  const rawWcsJobs=(typeof workflowSnapshot!=='undefined'&&Array.isArray(workflowSnapshot?.jobs)?workflowSnapshot.jobs:[]);
+  const histChildrenByJob=new Map();
+  const histAttachedTaskIds=new Set();
+  for(const j of rawWcsJobs){
+    const kids=rcsTasks.filter(t=>t.job_id===j.id||(Array.isArray(j.task_ids)&&j.task_ids.includes(t.id)))
+      .sort((a,b)=>(a.created_at||0)-(b.created_at||0));
+    if(kids.length){
+      histChildrenByJob.set(j.id,kids);
+      kids.forEach(k=>histAttachedTaskIds.add(k.id));
+    }
+  }
+  const wcsJobs=rawWcsJobs
+    .filter(j=>!rcsTasks.some(t=>t.id===j.id))
+    .map(j=>{
+      const stepName=(typeof workflowSteps!=='undefined'&&workflowSteps[j.step])||j.step||'';
+      const stepOrder=['WAIT_SOURCE','RESERVE','TO_SOURCE','PICK','WAIT_DEST','TO_DEST','DROP','RELEASE','DONE'];
+      const stepIdx=Math.max(0,stepOrder.indexOf(j.step));
+      const pct=j.status==='COMPLETED'?100:Math.round((stepIdx/(stepOrder.length-1))*100);
+      return {
+        _isWcs:true,
+        _children:histChildrenByJob.get(j.id)||[],
+        id:j.id,
+        kind:'TRANSPORT',
+        job_id:null,
+        charge_move:false,
+        from:j.from,
+        to:j.to,
+        assigned_vehicle:j.vehicle_id||null,
+        status:j.status==='WAITING'?'QUEUED':j.status,
+        raw_wcs_status:j.status,
+        progress:pct,
+        phase:'WCS 整張搬運 · '+stepName,
+        wait_reason:j.wait_reason||null,
+        wait_since:j.wait_started_at||j.updated_at,
+        note:j.cancel_reason||'',
+        created_at:j.created_at||0,
+        timing:{completed_at:j.status==='COMPLETED'?j.updated_at:null},
+        cancel_requested_at:j.cancel_requested_at||null,
+      };
+    });
+  const topRcsTasks=rcsTasks.filter(t=>!histAttachedTaskIds.has(t.id));
+  const tasks=[...topRcsTasks,...wcsJobs].sort((a,b)=>(a.created_at||0)-(b.created_at||0));
+  $('tasks').replaceChildren();
   const dateVal=$('history-date')?.value||'';
   const queryVal=($('history-search')?.value||'').trim().toLowerCase();
   const scopedTasks=tasks.filter(t=>{
@@ -613,10 +666,13 @@ function render(s){
   });
   const completedTasks=scopedTasks.filter(t=>t.status==='COMPLETED');
   const durations=completedTasks.map(t=>(t.timing?.completed_at&&t.created_at)?(t.timing.completed_at-t.created_at)/1000:null).filter(v=>Number.isFinite(v)&&v>=0);
-  if($('kpi-done'))$('kpi-done').textContent=String(completedTasks.length);
-  if($('kpi-avg-sec'))$('kpi-avg-sec').textContent=durations.length?(durations.reduce((a,b)=>a+b,0)/durations.length).toFixed(1)+'s':'—';
-  if($('kpi-yields'))$('kpi-yields').textContent=String(scopedTasks.filter(t=>t.kind==='YIELD').length);
-  if($('kpi-charges'))$('kpi-charges').textContent=String(scopedTasks.filter(t=>t.charge_move).length);
+  if($('kpi-done'))flowNum($('kpi-done'),completedTasks.length,{decimals:0});
+  if($('kpi-avg-sec')){
+    if(durations.length)flowNum($('kpi-avg-sec'),durations.reduce((a,b)=>a+b,0)/durations.length,{decimals:1,suffix:'s'});
+    else $('kpi-avg-sec').textContent='—';
+  }
+  if($('kpi-yields'))flowNum($('kpi-yields'),scopedTasks.filter(t=>t.kind==='YIELD').length,{decimals:0});
+  if($('kpi-charges'))flowNum($('kpi-charges'),scopedTasks.filter(t=>t.charge_move).length,{decimals:0});
   const isProblem=t=>['CANCELED','FAILED','INTERRUPTED'].includes(t.status);
   const isActive=t=>['QUEUED','DISPATCHING','RUNNING'].includes(t.status);
   const counts={
@@ -643,8 +699,34 @@ function render(s){
     const route=document.createElement('td');route.textContent=stationDisplayName(t.from)+' → '+stationDisplayName(t.to);
     const car=document.createElement('td');car.textContent=t.assigned_vehicle||'尚未指派／舊版未記錄';
     const state=document.createElement('td');const badge=document.createElement('span');badge.className='badge '+t.status;badge.textContent=labels[t.status]||t.status;const phase=document.createElement('small');phase.textContent=(t.wait_reason||(t.kind==='MOVE'&&t.job_id&&t.status==='COMPLETED'?'作業移動子任務到站':t.phase))+' · '+t.progress+'%';state.append(badge,phase);if(t.note){const n=document.createElement('small');n.textContent=t.note;state.append(n);}
-    const action=document.createElement('td');const actRow=document.createElement('div');actRow.className='kind-inline-row';const trk=document.createElement('button');trk.className='button';trk.type='button';trk.style.cssText='padding:3px 8px;min-height:26px;font-size:11.5px';trk.textContent='追蹤';trk.onclick=()=>{if(typeof trackTask==='function')trackTask(t.id);if(typeof setView==='function')setView('tracking',true);};actRow.append(trk);if(['QUEUED','RUNNING','DISPATCHING'].includes(t.status)){const b=document.createElement('button');b.className='cancel';b.type='button';b.textContent='取消';b.disabled=t.status==='DISPATCHING';b.onclick=async()=>{b.disabled=true;try{await api('/api/cancel/'+encodeURIComponent(t.id),{});message('已送出取消：'+t.id);}catch(e){message(e.message,true);}await pollOnce();};actRow.append(b);}action.append(actRow);
+    const action=document.createElement('td');const actRow=document.createElement('div');actRow.className='kind-inline-row';const trk=document.createElement('button');trk.className='button';trk.type='button';trk.style.cssText='padding:3px 8px;min-height:26px;font-size:11.5px';trk.textContent='追蹤';trk.onclick=()=>{if(t._isWcs){if(typeof trackWorkflow==='function')trackWorkflow(t.id);}else if(typeof trackTask==='function'){trackTask(t.id);}if(typeof setView==='function')setView('tracking',true);};actRow.append(trk);if(['QUEUED','RUNNING','DISPATCHING'].includes(t.status)&&!(t._isWcs&&t.cancel_requested_at)){const b=document.createElement('button');b.className='cancel';b.type='button';b.textContent='取消';b.disabled=t.status==='DISPATCHING';b.onclick=async()=>{b.disabled=true;try{if(t._isWcs){await api('/api/jobs/'+encodeURIComponent(t.id)+'/cancel',{reason:'操作員從歷史與日誌取消整張作業'});message('已送出 WCS 作業取消：'+t.id);if(typeof refreshWorkflow==='function')await refreshWorkflow();}else{await api('/api/cancel/'+encodeURIComponent(t.id),{});message('已送出取消：'+t.id);}}catch(e){message(e.message,true);}await pollOnce();};actRow.append(b);}action.append(actRow);
     if(t.wait_reason){const w=document.createElement('small');w.textContent='開始等待：'+labTime(t.wait_since);state.append(w);}tr.append(id,route,car,state,action);$('tasks').append(tr);
+    if(t._isWcs&&Array.isArray(t._children)&&t._children.length){
+      t._children.forEach((child,idx)=>{
+        const ctr=document.createElement('tr');ctr.className='history-subtask-row';
+        const cid=document.createElement('td');
+        const leg=idx===0?'取料移動':idx===1?'放料移動':'移動 #'+(idx+1);
+        cid.innerHTML='';
+        const cTitle=document.createElement('div');cTitle.className='kind-inline-row';
+        const arrow=document.createElement('span');arrow.className='subtask-branch';arrow.textContent='↳ '+leg;
+        const cCode=document.createElement('small');cCode.textContent=child.id;
+        cTitle.append(arrow,cCode);
+        const cWhen=document.createElement('small');cWhen.textContent=labTime(child.created_at);
+        cid.append(cTitle,cWhen);
+        const croute=document.createElement('td');croute.textContent=stationDisplayName(child.from)+' → '+stationDisplayName(child.to);
+        const ccar=document.createElement('td');ccar.textContent=child.assigned_vehicle||'—';
+        const cstate=document.createElement('td');
+        const cbadge=document.createElement('span');cbadge.className='badge '+child.status;cbadge.textContent=labels[child.status]||child.status;
+        const cphase=document.createElement('small');cphase.textContent=(child.status==='COMPLETED'?'作業移動子任務到站':child.phase)+' · '+child.progress+'%';
+        cstate.append(cbadge,cphase);
+        const cact=document.createElement('td');
+        const ctrk=document.createElement('button');ctrk.className='button';ctrk.type='button';ctrk.style.cssText='padding:2px 7px;min-height:24px;font-size:11px';ctrk.textContent='子任務明細';
+        ctrk.onclick=()=>{if(typeof trackWorkflow==='function')trackWorkflow(t.id);if(typeof trackTask==='function')trackTask(child.id);if(typeof setView==='function')setView('tracking',true);};
+        cact.append(ctrk);
+        ctr.append(cid,croute,ccar,cstate,cact);
+        $('tasks').append(ctr);
+      });
+    }
   });
   if(!filteredTasks.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=5;td.className='empty';td.textContent=r?(tasks.length?'此篩選條件下沒有符合的任務。':'目前沒有任務。先從介接服務建立搬運單。'):'RCS 離線，暫無法讀取任務。';tr.append(td);$('tasks').append(tr);}
   renderEventsPanel(r?.events||[]);
@@ -1031,11 +1113,11 @@ function renderVehiclesPanel(s){
   const busyCount=activeList.filter(v=>v.status==='MOVING'||Boolean(v.active)).length;
   const simCount=mergedList.filter(isSimulatedVehicle).length;
   const realCount=mergedList.length-simCount;
-  if($('vm-kpi-total'))$('vm-kpi-total').textContent=String(mergedList.length);
-  if($('vm-kpi-online'))$('vm-kpi-online').textContent=String(onlineCount);
-  if($('vm-kpi-busy'))$('vm-kpi-busy').textContent=String(busyCount);
-  if($('vm-kpi-sim'))$('vm-kpi-sim').textContent=String(simCount);
-  if($('vm-kpi-real'))$('vm-kpi-real').textContent=String(realCount);
+  if($('vm-kpi-total'))flowNum($('vm-kpi-total'),mergedList.length,{decimals:0});
+  if($('vm-kpi-online'))flowNum($('vm-kpi-online'),onlineCount,{decimals:0});
+  if($('vm-kpi-busy'))flowNum($('vm-kpi-busy'),busyCount,{decimals:0});
+  if($('vm-kpi-sim'))flowNum($('vm-kpi-sim'),simCount,{decimals:0});
+  if($('vm-kpi-real'))flowNum($('vm-kpi-real'),realCount,{decimals:0});
 
   const filtered=mergedList.filter(v=>{
     const disabled=v.enabled===false;
@@ -1193,12 +1275,36 @@ function updateTaskKind(){
   const kindPill=$('task-kind-pill');
   if(kindPill){kindPill.className='kind-pill '+(move?'kind-move':'kind-transport');kindPill.textContent=move?'點到點移動':'搬運';}
   $('submit').textContent=ebd?(move?'派車移動 →':'派車搬運 →'):move?'建立移動任務 →':'建立搬運作業 →';
+  const ecsDevSet=new Set((typeof workflowSnapshot!=='undefined'&&Array.isArray(workflowSnapshot?.equipment?.devices))?workflowSnapshot.equipment.devices.map(d=>String(d.id).toUpperCase()):[]);
+  const mapNodes=snapshot?.rcs?.roads?.graph?.nodes||{};
+  const isEcsStationOpt=(opt)=>{
+    if(!ecsDevSet.size)return true;
+    const val=String(opt.value||'').toUpperCase();
+    if(ecsDevSet.has(val)||ecsDevSet.has('TAG_'+val))return true;
+    const nodeInfo=mapNodes[opt.value];
+    const code=String(nodeInfo?.code||nodeInfo?.station_code||'').toUpperCase();
+    if(code&&ecsDevSet.has(code))return true;
+    const txtUpper=String(opt.textContent||'').toUpperCase();
+    for(const devId of ecsDevSet){if(txtUpper.startsWith(devId+' ')||txtUpper===devId||txtUpper.includes('('+devId+')'))return true;}
+    return false;
+  };
   for(const id of ['from','to']){
     for(const option of $(id).options){
-      option.disabled=!ebd&&!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);
+      if(!ebd){
+        option.disabled=!move&&!['A','B','C','WIP','CUT','CNC','OVEN','PACK'].includes(option.value);
+      } else {
+        option.disabled=!move&&!isEcsStationOpt(option);
+      }
       option.hidden=option.disabled;
     }
-    if($(id).selectedOptions[0]?.disabled)$(id).value=ebd?($(id).options[0]?.value||''):(id==='from'?'A':'B');
+    if($(id).selectedOptions[0]?.disabled){
+      const firstOk=[...$(id).options].find(o=>!o.disabled);
+      $(id).value=firstOk?firstOk.value:(ebd?($(id).options[0]?.value||''):(id==='from'?'A':'B'));
+    }
+  }
+  if(ebd&&!move&&$('from').value===$('to').value){
+    const alt=[...$('to').options].find(o=>!o.disabled&&o.value!==$('from').value);
+    if(alt)$('to').value=alt.value;
   }
   $('requested-vehicle').disabled=false;
   $('demo-batch').hidden=ebd;
@@ -1214,6 +1320,7 @@ function updateTaskKind(){
 };
 
 $('task-kind').onchange=updateTaskKind;updateTaskKind();
+document.addEventListener('workflow-snapshot',()=>{setTimeout(()=>{if(typeof snapshot!=='undefined'&&snapshot){updateTaskKind();render(snapshot);}},0);});
 
 document.querySelectorAll('[data-history-filter]').forEach(btn=>{
   btn.onclick=()=>{

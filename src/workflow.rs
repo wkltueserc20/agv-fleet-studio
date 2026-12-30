@@ -514,6 +514,7 @@ fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collecti
                         "vehicle_id": vid_opt,
                         "priority": "NORMAL",
                         "request_id": req_id,
+                        "job_id": job.id,
                         "kind": "MOVE",
                         "from": "",
                         "to": target
@@ -857,6 +858,20 @@ fn jobs_handler(r: &Request) -> Response {
             };
             if from_code == to_code {
                 return error(400, "取料站與放料站不可相同");
+            }
+            if let Ok(eq) = http(ECS, "GET", "/api/equipment", Value::Null) {
+                if let Some(devs) = eq["devices"].as_array() {
+                    if !devs.is_empty() {
+                        let has_from = devs.iter().any(|d| d["id"].as_str() == Some(from_code.as_str()));
+                        let has_to = devs.iter().any(|d| d["id"].as_str() == Some(to_code.as_str()));
+                        if !has_from {
+                            return error(400, &format!("取料站 {from_code} 不是 ECS 機台站（例如充電站或待命點），無法建立整張搬運作業"));
+                        }
+                        if !has_to {
+                            return error(400, &format!("放料站 {to_code} 不是 ECS 機台站（例如充電站或待命點），無法建立整張搬運作業"));
+                        }
+                    }
+                }
             }
             n.from = from_code;
             n.to = to_code;
