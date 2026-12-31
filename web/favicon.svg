@@ -1,9 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#266549"/>
-  <path d="M12 46h40" stroke="#9bc4ac" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 4"/>
-  <rect x="16" y="18" width="32" height="22" rx="6" fill="#f8faf7"/>
-  <rect x="21" y="23" width="14" height="12" rx="3" fill="#266549"/>
-  <path d="M39 24l6 5-6 5" fill="none" stroke="#266549" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="24" cy="43" r="4" fill="#d9efad" stroke="#183f2e" stroke-width="2"/>
-  <circle cx="40" cy="43" r="4" fill="#d9efad" stroke="#183f2e" stroke-width="2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Ching Tech 擎添工業">
+  <!-- Outer 4-quadrant ring -->
+  <path d="M32 32 L2 32 A30 30 0 0 1 32 2 Z" fill="#DFDFE1"/>
+  <path d="M32 32 L32 2 A30 30 0 0 1 62 32 Z" fill="#7BC0E5"/>
+  <path d="M32 32 L62 32 A30 30 0 0 1 32 62 Z" fill="#DFDFE1"/>
+  <path d="M32 32 L32 62 A30 30 0 0 1 2 32 Z" fill="#7BC0E5"/>
+  <!-- Inner 4-quadrant circle -->
+  <path d="M32 32 L13.5 32 A18.5 18.5 0 0 1 32 13.5 Z" fill="#1C9AD6"/>
+  <path d="M32 32 L32 13.5 A18.5 18.5 0 0 1 50.5 32 Z" fill="#E8F4FA"/>
+  <path d="M32 32 L50.5 32 A18.5 18.5 0 0 1 32 50.5 Z" fill="#1C9AD6"/>
+  <path d="M32 32 L32 50.5 A18.5 18.5 0 0 1 13.5 32 Z" fill="#E8F4FA"/>
+  <!-- CT monogram (vector paths) -->
+  <path d="M29.6 22.0 L29.6 28.2 L28.3 28.2 C27.6 25.0 26.2 23.0 24.4 23.0 C22.4 23.0 21.6 26.4 21.6 32.0 C21.6 37.6 22.6 41.0 24.9 41.0 C27.0 41.0 28.4 39.5 29.3 37.4 L30.2 38.0 C29.0 41.0 26.8 42.6 23.6 42.6 C18.1 42.6 14.6 38.3 14.6 32.0 C14.6 25.7 18.2 21.4 23.8 21.4 C25.8 21.4 27.4 22.1 28.3 22.9 L28.8 21.8 L29.6 21.8 Z" fill="#162159"/>
+  <path d="M32.6 21.8 L49.8 21.8 L49.8 27.4 L48.6 27.4 C48.0 24.4 46.8 23.2 44.4 23.2 L44.4 40.9 L46.6 41.3 L46.6 42.4 L35.8 42.4 L35.8 41.3 L38.0 40.9 L38.0 23.2 C35.6 23.2 34.4 24.4 33.8 27.4 L32.6 27.4 Z" fill="#162159"/>
 </svg>

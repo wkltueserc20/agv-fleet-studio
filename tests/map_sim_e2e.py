@@ -659,15 +659,15 @@ def main():
             f'WCS job {cjob_id} timed out at WAIT_DEST into INTERRUPTED',
             seconds=45,
         )
-        # Clear destination can_receive and continue with the SAME vehicle
+        # Clear destination can_receive and continue with the SAME vehicle via :8210 (做法 B)
         set_ecs(d_code, material_ready=False, can_receive=True, fault=False)
         call(
-            8215,
+            8210,
             f'/api/jobs/{cjob_id}/continue',
             {
                 'request_id': rid('cont-confirm'),
-                'operator': 'e2e-supervisor',
-                'note': 'destination cleared, continue same vehicle',
+                'operator': 'e2e-operator',
+                'note': 'destination cleared, continue same vehicle via central 8210',
                 'equipment_ready': True,
                 'vehicle_stopped': True,
                 'cargo_confirmed': True,
@@ -680,7 +680,7 @@ def main():
                 j['id'] == cjob_id and j['status'] == 'COMPLETED' and j['step'] == 'DONE'
                 for j in wcs_jobs()
             ),
-            f'WCS job {cjob_id} continued on custom map and completed DONE',
+            f'WCS job {cjob_id} continued via :8210 and completed DONE',
             seconds=45,
         )
         call(
@@ -689,7 +689,38 @@ def main():
             {'source_wait_ms': 300000, 'destination_wait_ms': 300000, 'equipment_response_ms': 120000},
             expected=200,
         )
-        print(f'PASS 11/11: WCS custom-map INTERRUPTED -> /continue (same vehicle) -> DONE ({cjob_id}) verified', flush=True)
+        print(f'PASS 11/12: WCS custom-map INTERRUPTED -> :8210 /continue (same vehicle) -> DONE ({cjob_id}) verified', flush=True)
+
+        # ── 12. WCS job whose source already has an idle car parked on it (unassigned) ──
+        reset_clean(ver, rev)
+        v3_now = vehicle_by_id('CT-SIM-03')
+        v3_tag = v3_now.get('current_node')
+        if v3_tag and v3_tag in by_tag and by_tag[v3_tag].get('purpose') not in ('waypoint', 'charge', 'park'):
+            src_code_12 = by_tag[v3_tag]['code']
+            dst_tag_12 = d_tag if d_tag != v3_tag else p_tag
+            dst_code_12 = by_tag[dst_tag_12]['code']
+            set_ecs(src_code_12, material_ready=True, can_receive=False, fault=False)
+            set_ecs(dst_code_12, material_ready=False, can_receive=True, fault=False)
+            _, job12_resp = call(
+                8210,
+                '/api/jobs',
+                {'request_id': rid('wcs-on-source'), 'from': src_code_12, 'to': dst_code_12, 'requested_vehicle': None},
+                expected=201,
+            )
+            job12_id = job12_resp['job']['id']
+            wait(
+                lambda: any(
+                    j['id'] == job12_id and j['status'] == 'COMPLETED' and j['step'] == 'DONE'
+                    for j in wcs_jobs()
+                ),
+                f'WCS job {job12_id} (idle car already on {src_code_12}) completed DONE without 400',
+                seconds=45,
+            )
+            job12_final = next(j for j in wcs_jobs() if j['id'] == job12_id)
+            assert job12_final.get('vehicle_id') == 'CT-SIM-03', f'Expected CT-SIM-03, got {job12_final}'
+            print(f'PASS 12/12: WCS unassigned job with idle car already on {src_code_12} -> {dst_code_12} completed DONE ({job12_id})', flush=True)
+        else:
+            print('SKIP 12/12: CT-SIM-03 spawn is not a transport station on this map', flush=True)
         print('ALL MAP-SIM E2E CHECKS PASSED!', flush=True)
     finally:
         for proc in processes.values():

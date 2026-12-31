@@ -1451,31 +1451,54 @@ fn advance_custom_map_multistep(
             b[8] = (b[8] & 0x3f) | 0x80;
             let step_req_id = Uuid::from_bytes(b).to_string();
             let (canon_code, tag_id) = custom_station_code_and_tag(&step.target.code);
-            // If the locked robot is already idle at this step's target, go straight to action.
-            if let Some(ref vid) = m.robot {
-                if let Ok(fleet) = http(RCS, "GET", "/api/vehicles", Value::Null) {
-                    if let Some(car) = fleet["vehicles"]
+            let vehicle_id = m.robot.clone().or_else(|| m.plan.robot_ids.first().cloned());
+            let need_empty = step.action == "LIFT";
+            // If the locked/requested robot (or an eligible idle robot when unassigned) is already at this step's target, go straight to action.
+            if let Ok(fleet) = http(RCS, "GET", "/api/vehicles", Value::Null) {
+                let matched_vid = if let Some(ref vid) = vehicle_id {
+                    fleet["vehicles"]
                         .as_array()
                         .and_then(|vs| vs.iter().find(|v| v["vehicle_id"].as_str() == Some(vid.as_str())))
-                    {
-                        let cur = car["current_node"].as_str().unwrap_or("");
-                        if car["online"] == true
-                            && car["status"].as_str() != Some("MOVING")
-                            && (cur.eq_ignore_ascii_case(&tag_id)
-                                || cur.eq_ignore_ascii_case(&step.target.code)
-                                || cur.eq_ignore_ascii_case(&canon_code))
-                        {
-                            m.resolved = Some(step.target.code.clone());
-                            m.stage = "CUSTOM_STEP_ACTION".into();
-                            m.status = "RUNNING".into();
-                            m.error = None;
-                            return Ok(());
-                        }
+                        .filter(|car| {
+                            let cur = car["current_node"].as_str().unwrap_or("");
+                            car["online"] == true
+                                && car["status"].as_str() != Some("MOVING")
+                                && car["status"].as_str() != Some("FAULTED")
+                                && (cur.eq_ignore_ascii_case(&tag_id)
+                                    || cur.eq_ignore_ascii_case(&step.target.code)
+                                    || cur.eq_ignore_ascii_case(&canon_code))
+                        })
+                        .and_then(|car| car["vehicle_id"].as_str().map(str::to_owned))
+                } else {
+                    fleet["vehicles"]
+                        .as_array()
+                        .and_then(|vs| {
+                            vs.iter().find(|car| {
+                                let cur = car["current_node"].as_str().unwrap_or("");
+                                car["online"] == true
+                                    && car["dispatch_eligible"] == true
+                                    && (!need_empty || car["loaded"] != true)
+                                    && car["status"].as_str() != Some("MOVING")
+                                    && car["status"].as_str() != Some("FAULTED")
+                                    && (cur.eq_ignore_ascii_case(&tag_id)
+                                        || cur.eq_ignore_ascii_case(&step.target.code)
+                                        || cur.eq_ignore_ascii_case(&canon_code))
+                            })
+                        })
+                        .and_then(|car| car["vehicle_id"].as_str().map(str::to_owned))
+                };
+                if let Some(vid) = matched_vid {
+                    if m.robot.is_none() {
+                        m.robot = Some(vid);
                     }
+                    m.resolved = Some(step.target.code.clone());
+                    m.stage = "CUSTOM_STEP_ACTION".into();
+                    m.status = "RUNNING".into();
+                    m.error = None;
+                    return Ok(());
                 }
             }
             let priority = if m.plan.priority >= 80 { "URGENT" } else { "NORMAL" };
-            let vehicle_id = m.robot.clone().or_else(|| m.plan.robot_ids.first().cloned());
             let body = json!({
                 "version": ver,
                 "request_id": step_req_id,
@@ -1486,6 +1509,7 @@ fn advance_custom_map_multistep(
                 "to": step.target.code,
                 "vehicle_id": vehicle_id,
                 "priority": priority,
+                "require_empty": need_empty && m.robot.is_none(),
             });
             let (status, res) = http_response(RCS, "POST", "/api/maps/move", body)?;
             if status >= 400 {

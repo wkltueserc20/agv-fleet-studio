@@ -487,16 +487,19 @@ fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collecti
                 if !source && vid_opt.is_none() {
                     return Err("缺少 WCS 鎖定用車".into());
                 }
+                let fleet = http(RCS, "GET", "/api/vehicles", Value::Null)?;
+                let target_tag = resolve_custom_station(&target)
+                    .map(|(_, id)| id)
+                    .unwrap_or_else(|| target.clone());
                 if let Some(ref vid) = vid_opt {
-                    let fleet = http(RCS, "GET", "/api/vehicles", Value::Null)?;
                     let car = fleet["vehicles"]
                         .as_array()
                         .and_then(|vs| vs.iter().find(|v| v["vehicle_id"].as_str() == Some(vid.as_str())))
                         .ok_or("等待用車即時狀態")?;
                     let cur_node = car["current_node"].as_str().unwrap_or("");
-                    let target_tag = resolve_custom_station(&target).map(|(_, id)| id).unwrap_or_else(|| target.clone());
                     if car["online"] == true
                         && car["status"].as_str() != Some("MOVING")
+                        && car["status"].as_str() != Some("FAULTED")
                         && (cur_node == target_tag || cur_node.eq_ignore_ascii_case(&target))
                     {
                         change(
@@ -506,7 +509,38 @@ fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collecti
                         );
                         return Ok(());
                     }
+                } else if source {
+                    if let Some(car) = fleet["vehicles"].as_array().and_then(|vs| {
+                        vs.iter().find(|v| {
+                            let Some(vid) = v["vehicle_id"].as_str() else {
+                                return false;
+                            };
+                            let cur_node = v["current_node"].as_str().unwrap_or("");
+                            v["online"] == true
+                                && v["dispatch_eligible"] == true
+                                && v["loaded"] != true
+                                && v["status"].as_str() != Some("MOVING")
+                                && v["status"].as_str() != Some("FAULTED")
+                                && !busy_vehicles.contains(vid)
+                                && (cur_node == target_tag || cur_node.eq_ignore_ascii_case(&target))
+                        })
+                    }) {
+                        if let Some(vid) = car["vehicle_id"].as_str() {
+                            job.vehicle_id = Some(vid.to_owned());
+                            change(
+                                job,
+                                "PICK",
+                                &format!("{vid} 已在取料站點 {target}，直接進入 ECS 設備握手"),
+                            );
+                            return Ok(());
+                        }
+                    }
                 }
+                let exclude_list: Vec<String> = if source && vid_opt.is_none() {
+                    busy_vehicles.iter().cloned().collect()
+                } else {
+                    Vec::new()
+                };
                 let (code, body) = http_response(
                     RCS,
                     "POST",
@@ -520,7 +554,9 @@ fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collecti
                         "created_by": job.created_by.clone().unwrap_or_else(|| "WCS".into()),
                         "kind": "MOVE",
                         "from": "",
-                        "to": target
+                        "to": target,
+                        "require_empty": source,
+                        "exclude_vehicles": exclude_list
                     }),
                 )?;
                 if code >= 400 {

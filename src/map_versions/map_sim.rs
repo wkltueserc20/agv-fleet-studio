@@ -1982,7 +1982,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
             if usable {
                 v
             } else {
-                match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT") {
+                match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT", kind == "TRANSPORT", &[]) {
                     Ok(reassigned) => {
                         let mut state = shared.lock().unwrap();
                         if let Some(task) = state.tasks.iter_mut().find(|t| t.id == tid && t.status == "QUEUED") {
@@ -2001,7 +2001,7 @@ pub(crate) fn tick_map(shared: &Shared<RcsState>, version: &Version) {
                 }
             }
         } else {
-            match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT") {
+            match select_best_vehicle(version, goal, forced_below_q, allow_low_bat, kind == "TRANSPORT", kind == "TRANSPORT", &[]) {
                 Ok(chosen) => chosen,
                 Err(_) => continue,
             }
@@ -2668,6 +2668,8 @@ fn select_best_vehicle(
     forced_below: u8,
     allow_low_battery: bool,
     require_empty: bool,
+    allow_same_node: bool,
+    exclude_vehicles: &[String],
 ) -> Result<String, String> {
     let configured = configured_vehicles(version);
     if configured.is_empty() {
@@ -2689,6 +2691,10 @@ fn select_best_vehicle(
     let mut low_bat_count = 0usize;
     let mut loaded_count = 0usize;
     for (vid, cur) in &states {
+        if exclude_vehicles.iter().any(|ex| ex == vid) {
+            busy_count += 1;
+            continue;
+        }
         let status = cur["status"].as_str().unwrap_or("");
         if status == "MOVING" {
             busy_count += 1;
@@ -2705,6 +2711,9 @@ fn select_best_vehicle(
         let Some(start) = cur["current_node"].as_str() else {
             continue;
         };
+        if !allow_same_node && start == goal_tag {
+            continue;
+        }
         let bat = cur["battery_percent"].as_f64().unwrap_or(DEFAULT_MAP_BATTERY);
         if !allow_low_battery && bat < forced_below as f64 {
             low_bat_count += 1;
@@ -3016,7 +3025,7 @@ pub(crate) fn rcs(shared: &Shared<RcsState>, request: &Request) -> Response {
         v
     } else if let Some((kind, ref from_opt, ref tgt)) = task_meta {
         let goal = from_opt.as_deref().unwrap_or(tgt.as_str());
-        match select_best_vehicle(&version_clone, goal, forced_below, chg_tags.contains(tgt), kind == "TRANSPORT") {
+        match select_best_vehicle(&version_clone, goal, forced_below, chg_tags.contains(tgt), kind == "TRANSPORT", kind == "TRANSPORT", &[]) {
             Ok(chosen) => chosen,
             Err(reason) if reason.contains("目前沒有空閒的模擬車輛") => {
                 let f_tag = from_opt.as_deref().unwrap_or(tgt.as_str());
@@ -3214,6 +3223,10 @@ struct ExternalMove {
     job_id: Option<String>,
     #[serde(default)]
     created_by: Option<String>,
+    #[serde(default)]
+    require_empty: bool,
+    #[serde(default)]
+    exclude_vehicles: Vec<String>,
 }
 
 fn resolve_tag<'a>(version: &'a Version, key: &str) -> Option<&'a str> {
@@ -3334,7 +3347,15 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         v
     } else {
         let goal = if is_transport { from_owned.as_str() } else { to_owned.as_str() };
-        match select_best_vehicle(&version_clone, goal, forced_below, chg_tags.contains(&to_owned), is_transport) {
+        match select_best_vehicle(
+            &version_clone,
+            goal,
+            forced_below,
+            chg_tags.contains(&to_owned),
+            is_transport || input.require_empty,
+            is_transport,
+            &input.exclude_vehicles,
+        ) {
             Ok(chosen) => chosen,
             Err(reason) if reason.contains("目前沒有空閒的模擬車輛") => {
                 let prio = if input.priority.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("URGENT")) {

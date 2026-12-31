@@ -105,9 +105,9 @@ pub fn rcs_check(shared:&Shared<RcsState>,r:&Request)->Response{
     if !custom_map && !lock.is_some_and(|l|l.vehicle_id==car_id){return error(409,"原用車保留不符，不能換車接續");}
     let Some(car)=fleet.iter().find(|c|c["vehicle_id"]==car_id)else{return error(409,"缺少原車車況");};
     if !custom_map && !fleet_health::session_matches(&s,car){return error(409,"原車重連待核對，無法自動接續");}
+    let exp = v["expected_node"].as_str().unwrap_or("");
+    let cur = car["current_node"].as_str().unwrap_or("");
     let node_matches = if custom_map {
-        let exp = v["expected_node"].as_str().unwrap_or("");
-        let cur = car["current_node"].as_str().unwrap_or("");
         if exp.is_empty() || cur.is_empty() {
             false
         } else if cur.eq_ignore_ascii_case(exp) || format!("TAG_{cur}").eq_ignore_ascii_case(exp) {
@@ -125,8 +125,16 @@ pub fn rcs_check(shared:&Shared<RcsState>,r:&Request)->Response{
     } else {
         v["expected_node"].as_str().and_then(node).is_some() && car["current_node"]==v["expected_node"]
     };
-    if car["online"]!=true||car["paused"]!=false||!car["execution_fault"].is_null()||!car["active"].is_null()||car["pending_callbacks"]!=0||!car["road_edge"].is_null()
-        ||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000||!node_matches{return error(409,"原車須在線、停止於預期站點、未暫停且回報送完；不會設定車輛位置");}
+    if car["online"]!=true { return error(409, &format!("原車 {car_id} 目前離線，須重新連線後才能接續")); }
+    if car["paused"]!=false { return error(409, &format!("原車 {car_id} 目前處於暫停狀態，請先解除暫停")); }
+    if !car["execution_fault"].is_null() || car["status"].as_str() == Some("FAULTED") { return error(409, &format!("原車 {car_id} 仍有未清除的異常故障")); }
+    if !car["active"].is_null() || car["status"].as_str() == Some("MOVING") { return error(409, &format!("原車 {car_id} 仍在移動／執行任務中，請等車輛停止")); }
+    if car["pending_callbacks"]!=0 || !car["road_edge"].is_null() { return error(409, &format!("原車 {car_id} 仍有未完成回報或路段占用")); }
+    if now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000 { return error(409, &format!("原車 {car_id} 車況回報逾時，等待最新心跳")); }
+    if !node_matches {
+        let cur_label = if cur.is_empty() { "未知".to_owned() } else { format!("Tag {cur}") };
+        return error(409, &format!("原車 {car_id} 目前位於 {cur_label}，與預期站點 {exp} 不符（若因重啟重置模擬位置或已被移走，請改用「取消整張作業」後重新下單）"));
+    }
     if s.tasks.iter().any(|t|t.assigned_vehicle.as_deref()==Some(car_id)&&!terminal(&t.status))||s.roads.leases.iter().any(|l|l.vehicle_id==car_id)||s.traffic.leases.iter().any(|l|l.vehicle_id==car_id){return error(409,"原車仍有任務或未確認的道路／站點預約");}
     ok(json!({"checked_at":now(),"vehicle":car,"retained":true}))
 }

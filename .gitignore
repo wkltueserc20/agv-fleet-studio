@@ -3,6 +3,7 @@
 /data/
 /bin/
 /backups/
+/dist/
 
 # Local credentials and environment settings
 /deployment.json

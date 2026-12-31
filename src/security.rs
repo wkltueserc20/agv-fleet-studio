@@ -456,7 +456,6 @@ pub(crate) fn check_request(r: &Request) -> Option<Response> {
         r.path.as_str(),
         "/api/attention/claim" | "/api/attention/test-webhook"
     ) || r.path.ends_with("/recover")
-        || r.path.ends_with("/continue")
     {
         "wcs_manage"
     } else {

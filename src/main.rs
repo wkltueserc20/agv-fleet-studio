@@ -120,6 +120,15 @@ fn theme_asset(request: &Request) -> Option<Response> {
             extra_headers: vec!["Cache-Control: public, max-age=86400".into()],
         });
     }
+    if request.path == "/assets/logo-chingtech.svg" {
+        let logo: &[u8] = include_bytes!("../web/logo-chingtech.svg");
+        return Some(Response {
+            code: 200,
+            body: logo.to_vec(),
+            content_type: "image/svg+xml",
+            extra_headers: vec!["Cache-Control: public, max-age=86400".into()],
+        });
+    }
     let js_asset: Option<&[u8]> = match request.path.as_str() {
         "/assets/vendor/number-flow/number-flow.mjs" => Some(include_bytes!("../web/vendor/number-flow/number-flow.mjs")),
         "/assets/vendor/number-flow/lite.mjs" => Some(include_bytes!("../web/vendor/number-flow/lite.mjs")),
@@ -1120,7 +1129,7 @@ fn common(role: &str, r: &Request, state: Option<&Shared<RcsState>>) -> Option<R
         }
     }
     if role != "agv" {
-        if r.path.starts_with("/api/jobs/") && (r.path.ends_with("/recover")||r.path.ends_with("/continue")) && role=="central" {return Some(error(403,"人工復歸／接續請至內部 WCS 操作頁"));}
+        if r.path.starts_with("/api/jobs/") && r.path.ends_with("/recover") && role=="central" {return Some(error(403,"人工復歸請至內部 WCS 操作頁（需主管以上權限）"));}
         if r.path == "/api/jobs" || r.path.starts_with("/api/jobs/") {
             return Some(proxy(workflow::WCS, r));
         }

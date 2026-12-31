@@ -87,13 +87,18 @@ foreach ($service in $services) {
     $service.web_url = if ($configured.web_url) { $configured.web_url } elseif ($configured.connect) { 'http://' + $configured.connect } else { $service.health_url }
 }
 $runtimeDir = Join-Path $runDir 'bin'
+$portableBinary = Join-Path $projectDir 'rust-rcs-lab.exe'
 $launcherTarget = Join-Path $projectDir 'target\launcher'
 $launcherBinary = Join-Path $launcherTarget 'debug\rust-rcs-lab.exe'
 $buildOutput = $launcherBinary
 if ($SkipBuild) {
-    $buildOutput = Get-Item -LiteralPath @($launcherBinary, (Join-Path $projectDir 'target\debug\rust-rcs-lab.exe')) -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTimeUtc -Descending |
-        Select-Object -First 1 -ExpandProperty FullName
+    if (Test-Path -LiteralPath $portableBinary) {
+        $buildOutput = $portableBinary
+    } else {
+        $buildOutput = Get-Item -LiteralPath @($launcherBinary, (Join-Path $projectDir 'target\debug\rust-rcs-lab.exe')) -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
 }
 if (-not $SkipBuild -or -not $buildOutput) {
     & (Join-Path $projectDir 'build.ps1') -Action build -TargetDirectory $launcherTarget

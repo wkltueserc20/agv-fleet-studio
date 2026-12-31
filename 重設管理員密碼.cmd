@@ -1,7 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal
-set "EXE=%~dp0target\debug\rust-rcs-lab.exe"
+set "EXE=%~dp0rust-rcs-lab.exe"
+if not exist "%EXE%" set "EXE=%~dp0target\debug\rust-rcs-lab.exe"
 if not exist "%EXE%" set "EXE=%~dp0target\launcher\debug\rust-rcs-lab.exe"
 if not exist "%EXE%" (
   echo 找不到執行檔，請先執行一次 啟動.cmd 或 build.ps1。

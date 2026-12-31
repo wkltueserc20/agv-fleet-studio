@@ -73,7 +73,10 @@ function ensureModals() {
   loginDlg.innerHTML = `
     <form id="rbac-login-form" method="dialog">
       <div class="panel-head">
-        <div><div class="eyebrow">ACCESS CONTROL</div><h2>操作員帳號登入</h2></div>
+        <div>
+          <img src="/assets/logo-chingtech.svg" alt="Ching Tech 擎添工業" style="height:36px;width:auto;display:block;margin-bottom:6px">
+          <h2>操作員帳號登入</h2>
+        </div>
         <button type="button" class="button" id="rbac-login-close">關閉</button>
       </div>
       <div class="recovery-body">
