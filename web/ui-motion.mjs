@@ -158,9 +158,151 @@ function initTabIndicator(tablist) {
   setTimeout(sync, 220);
 }
 
-/** Universal page enhancers: sliding tabs, spring <dialog>, and alert banner slide-in. */
+/** Magnetic hover highlight pill that glides smoothly behind top nav items. */
+function initNavHighlight(nav) {
+  if (!nav || nav.dataset.motionNav) return;
+  nav.dataset.motionNav = '1';
+  if (getComputedStyle(nav).position === 'static') nav.style.position = 'relative';
+  const pill = document.createElement('span');
+  pill.className = 'motion-nav-highlight';
+  pill.setAttribute('aria-hidden', 'true');
+  nav.prepend(pill);
+
+  let active = false;
+  const moveTo = (item) => {
+    if (!item || reducedMotion()) return;
+    const x = item.offsetLeft;
+    const y = item.offsetTop;
+    const w = item.offsetWidth;
+    const h = item.offsetHeight;
+    if (w <= 0 || h <= 0) return;
+    if (!active) {
+      active = true;
+      pill.style.transform = `translate(${x}px, ${y}px)`;
+      pill.style.width = `${w}px`;
+      pill.style.height = `${h}px`;
+      try { animate(pill, { opacity: [0, 1] }, { duration: 0.14 }); } catch { pill.style.opacity = '1'; }
+    } else {
+      try { animate(pill, { opacity: 1, x, y, width: w, height: h }, SPRING_SNAPPY); }
+      catch { pill.style.transform = `translate(${x}px, ${y}px)`; pill.style.width = `${w}px`; pill.style.height = `${h}px`; }
+    }
+  };
+  nav.querySelectorAll('a').forEach((a) => {
+    a.addEventListener('pointerenter', () => moveTo(a));
+    a.addEventListener('focus', () => moveTo(a));
+  });
+  nav.addEventListener('pointerleave', () => {
+    active = false;
+    try { animate(pill, { opacity: 0 }, { duration: 0.16 }); } catch { pill.style.opacity = '0'; }
+  });
+}
+
+/** Animated SVG icon micro-feedback on nav links, view tabs, and brand mark. */
+function initAnimatedIcons() {
+  if (reducedMotion()) return;
+  const brand = document.querySelector('.app-brand');
+  const brandIcon = brand?.querySelector('svg');
+  if (brand && brandIcon) {
+    brand.addEventListener('pointerenter', () => {
+      try { animate(brandIcon, { x: [0, 3, 0] }, { duration: 0.34, ease: EASE_OUT }); } catch {}
+    });
+  }
+  document.addEventListener('pointerenter', (e) => {
+    const target = e.target?.closest?.('.app-nav a, .view-tab, .service-tab');
+    if (!target) return;
+    const svg = target.querySelector('svg.nav-icon, svg.tab-icon');
+    if (!svg || svg.dataset.iconAnim === '1') return;
+    svg.dataset.iconAnim = '1';
+    try {
+      animate(svg, { scale: [1, 1.14, 1], y: [0, -1.5, 0] }, { duration: 0.3, ease: EASE_OUT })
+        .finished.finally(() => { delete svg.dataset.iconAnim; });
+    } catch { delete svg.dataset.iconAnim; }
+  }, true);
+}
+
+/** Smooth accordion reveal/collapse for all native <details> elements (delegated). */
+function initSmoothDetails() {
+  document.addEventListener('click', (e) => {
+    if (reducedMotion()) return;
+    const summary = e.target?.closest?.('details > summary');
+    if (!summary) return;
+    const details = summary.parentElement;
+    if (!details || details.tagName !== 'DETAILS') return;
+    const bodyEls = [...details.children].filter((c) => c !== summary);
+    if (!bodyEls.length) return;
+    if (!details.open) {
+      // Opening: let native open happen, then animate content in smoothly.
+      requestAnimationFrame(() => {
+        if (!details.open) return;
+        bodyEls.forEach((node) => {
+          try { animate(node, { opacity: [0, 1], y: [-5, 0] }, { duration: 0.2, ease: EASE_OUT }); } catch {}
+        });
+      });
+    } else {
+      // Closing: animate content out briefly before closing.
+      e.preventDefault();
+      Promise.all(bodyEls.map((node) => {
+        try { return animate(node, { opacity: [1, 0], y: [0, -4] }, { duration: 0.13, ease: EASE_OUT }).finished; }
+        catch { return Promise.resolve(); }
+      })).finally(() => {
+        details.open = false;
+        bodyEls.forEach((node) => { node.style.opacity = ''; node.style.transform = ''; });
+      });
+    }
+  });
+}
+
+/** Tactile spring press feedback on interactive buttons & copy confirmation flash. */
+function initTactileButtons() {
+  if (reducedMotion()) return;
+  const sel = '.button, button.primary, button.danger, .signal-toggle, .job-subtask-chip';
+  document.addEventListener('pointerdown', (e) => {
+    const btn = e.target?.closest?.(sel);
+    if (!btn || btn.disabled) return;
+    try { animate(btn, { scale: 0.97 }, { duration: 0.08, ease: EASE_OUT }); } catch {}
+  }, true);
+  const release = (e) => {
+    const btn = e.target?.closest?.(sel);
+    if (!btn) return;
+    try { animate(btn, { scale: 1 }, SPRING_SNAPPY); } catch { btn.style.transform = ''; }
+  };
+  document.addEventListener('pointerup', release, true);
+  document.addEventListener('pointercancel', release, true);
+  document.addEventListener('pointerleave', (e) => {
+    const btn = e.target?.closest?.(sel);
+    if (btn && btn.style.transform) {
+      try { animate(btn, { scale: 1 }, { duration: 0.12 }); } catch { btn.style.transform = ''; }
+    }
+  }, true);
+
+  // Copy button feedback pop when clicking buttons labeled 複製
+  document.addEventListener('click', (e) => {
+    const btn = e.target?.closest?.('button');
+    if (!btn || btn.disabled) return;
+    const txt = (btn.textContent || '').trim();
+    if (!txt.includes('複製') || btn.dataset.copyFlashing) return;
+    btn.dataset.copyFlashing = '1';
+    const orig = btn.textContent;
+    btn.classList.add('copy-success-flash');
+    try { animate(btn, { scale: [0.96, 1.04, 1] }, { duration: 0.28, ease: EASE_OUT }); } catch {}
+    setTimeout(() => {
+      if (btn.textContent === orig) btn.textContent = '✓ 已複製';
+      setTimeout(() => {
+        if (btn.textContent === '✓ 已複製') btn.textContent = orig;
+        btn.classList.remove('copy-success-flash');
+        delete btn.dataset.copyFlashing;
+      }, 1300);
+    }, 60);
+  });
+}
+
+/** Universal page enhancers: sliding tabs, magnetic nav, animated icons, smooth details, tactile press, spring <dialog>, and alert banner slide-in. */
 function bootstrapUniversalMotion() {
   document.querySelectorAll('[role="tablist"]').forEach(initTabIndicator);
+  document.querySelectorAll('.app-nav').forEach(initNavHighlight);
+  initAnimatedIcons();
+  initSmoothDetails();
+  initTactileButtons();
 
   // Patch HTMLDialogElement.prototype.showModal once so every modal gets spring entrance.
   if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.__uiMotionPatched) {

@@ -521,8 +521,13 @@ function renderDevices(){
     pill(head,hasFault?'fault':uncertain?'INTERRUPTED':'healthy',hasFault?'故障':uncertain?'待確認':'正常');
     const signals=txt('div','',card,'equipment-signals');
     for(const [key,label,on,off] of [['material_ready','有料信號','有料','無料'],['can_receive','收料允許','允許','未允許'],['fault','設備故障','故障','正常'],['auto_complete','交接完成模式','自動完成','手動等待']]){
-      const active=!!device[key],row=txt(service==='ecs'?'button':'div','',signals,(service==='ecs'?'signal-toggle':'signal-row')+(key==='fault'&&active?' alert':active?' active':''));txt('span',label,row);txt('span',active?on:off,row,'signal-value');
+      const active=!!device[key],row=txt(service==='ecs'?'button':'div','',signals,(service==='ecs'?'signal-toggle':'signal-row')+(key==='fault'&&active?' alert':active?' active':''));txt('span',label,row);
+      const valWrap=txt('span','',row,'signal-value-wrap');
+      txt('span',active?on:off,valWrap,'signal-value');
       if(service==='ecs'){
+        const sw=txt('span','',valWrap,'ui-switch'+(key==='fault'&&active?' is-alert':active?' is-on':''));
+        sw.setAttribute('aria-hidden','true');
+        txt('span','',sw,'ui-switch-thumb');
         row.type='button';row.setAttribute('aria-pressed',String(active));row.disabled=!!eq.storage_error;
         row.onclick=async()=>{if(pendingDevices.has(device.id))return;pendingDevices.add(device.id);row.disabled=true;try{await api('/api/equipment/sim/signals',{...device,[key]:!active});actionError='';}catch(error){actionError=error.message;}finally{pendingDevices.delete(device.id);deviceKey='';await refresh();}};
       }
@@ -581,8 +586,12 @@ function renderDevices(){
       txt('span',sig.direction||'DI',left,'sig-dir '+(sig.direction||'DI'));
       left.append(document.createTextNode(sig.label||sig.key));
       txt('span',(ROLE_LABELS[sig.role]||sig.role)+(sig.address?' · '+sig.address:'')+(sig.inverted?' · NC':''),left,'sig-sub');
-      txt('span',raw?'ON':'OFF',row,'signal-value');
+      const cValWrap=txt('span','',row,'signal-value-wrap');
+      txt('span',raw?'ON':'OFF',cValWrap,'signal-value');
       if(service==='ecs'){
+        const sw=txt('span','',cValWrap,'ui-switch'+(isAlert?' is-alert':eff?' is-on':''));
+        sw.setAttribute('aria-hidden','true');
+        txt('span','',sw,'ui-switch-thumb');
         row.type='button';row.setAttribute('aria-pressed',String(raw));row.disabled=!!eq.storage_error;
         row.onclick=async()=>{
           if(pendingDevices.has(device.id))return;pendingDevices.add(device.id);row.disabled=true;

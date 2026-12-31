@@ -987,3 +987,19 @@ number-flow{font-variant-numeric:tabular-nums;display:inline-flex;align-items:ba
 tr.history-subtask-row td{background:#fafcfa;font-size:12px;color:#475569;padding-top:6px;padding-bottom:6px;border-top:1px dashed var(--line,#e2e8e2)}
 tr.history-subtask-row td:first-child{padding-left:22px}
 .subtask-branch{font-size:11px;font-weight:600;color:#2e6942;background:#e8f3ec;padding:1px 6px;border-radius:4px}
+
+/* Animate-UI inspired micro-interactions: magnetic nav highlight, copy flash, spring switch */
+.app-nav{position:relative}
+.app-nav>a{position:relative;z-index:1}
+.motion-nav-highlight{position:absolute;top:0;left:0;border-radius:8px;background:color-mix(in srgb,var(--color-accent,#266549) 10%,transparent);pointer-events:none;z-index:0;opacity:0;will-change:transform,width,height,opacity}
+.copy-success-flash{border-color:#237a4b!important;color:#1d633d!important;background:#eaf7ef!important}
+.signal-value-wrap{display:inline-flex;align-items:center;gap:8px}
+.ui-switch{position:relative;display:inline-flex;align-items:center;width:34px;height:19px;border-radius:999px;background:#cbd5e1;padding:2px;flex-shrink:0;transition:background-color .2s ease}
+.ui-switch.is-on{background:#237a4b}
+.ui-switch.is-alert{background:#c53b3b}
+.ui-switch-thumb{width:15px;height:15px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.28);transform:translateX(0);transition:transform .24s cubic-bezier(.34,1.56,.64,1)}
+.ui-switch.is-on .ui-switch-thumb,.ui-switch.is-alert .ui-switch-thumb{transform:translateX(15px)}
+details>summary{cursor:pointer}
+@media (prefers-reduced-motion: reduce){
+  .motion-nav-highlight,.ui-switch,.ui-switch-thumb{transition:none!important}
+}
