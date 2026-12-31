@@ -160,8 +160,9 @@ function renderConsole(s){
       const route=document.createElement('strong');route.textContent=stationDisplayName(job.from)+' → '+stationDisplayName(job.to);
       title.append(route);
       const sub=document.createElement('small');sub.className='job-card-sub';
+      const actorTxt=(job.created_by?' · 提出 '+job.created_by:'')+(job.canceled_by?' · 取消 '+job.canceled_by:'');
       const detailTxt=job.status==='CANCELED'?(job.cancel_reason||'已取消'):job.status==='COMPLETED'?'移動與設備交接已完成':(job.wait_reason||'');
-      sub.textContent=job.id+' · '+shortTime(job.created_at)+(detailTxt?' · '+detailTxt:'');
+      sub.textContent=job.id+' · '+shortTime(job.created_at)+actorTxt+(detailTxt?' · '+detailTxt:'');
       main.append(title,sub);
       const meta=document.createElement('div');meta.className='job-card-meta';
       const car=document.createElement('span');car.className='job-vehicle';car.textContent=job.vehicle_id||'尚未派車';
@@ -233,7 +234,8 @@ function renderConsole(s){
     const route=document.createElement('strong');route.textContent=stationDisplayName(task.from)+' → '+stationDisplayName(task.to);
     title.append(route);
     const sub=document.createElement('small');sub.className='job-card-sub';
-    sub.textContent=task.id+' · '+shortTime(task.created_at)+(task.wait_reason?' · '+task.wait_reason:'');
+    const rActor=(task.created_by?' · 提出 '+task.created_by:'')+(task.canceled_by?' · 取消 '+task.canceled_by:'');
+    sub.textContent=task.id+' · '+shortTime(task.created_at)+rActor+(task.wait_reason?' · '+task.wait_reason:'');
     main.append(title,sub);
     const meta=document.createElement('div');meta.className='job-card-meta';
     const car=document.createElement('span');car.className='job-vehicle';car.textContent=task.assigned_vehicle||'尚未派車';

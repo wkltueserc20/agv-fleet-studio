@@ -137,6 +137,8 @@ function renderJobs(){
       chip.append(document.createTextNode(label));
     });
     const context=txt('div','',body,'job-context');txt('span','作業用車：'+(job.vehicle_id||'尚未指派'),context);txt('span',job.status==='INTERRUPTED'?'載貨／交接結果待確認':'WCS 最近載貨紀錄：'+(job.loaded?'模擬已取料':'模擬未載貨'),context);
+    if(job.created_by)txt('span','提出人：'+job.created_by,context);
+    if(job.canceled_by)txt('span','取消人：'+job.canceled_by,context);
     if(job.wait_reason){
       const isInterlock=/交接條件|互鎖|ECS|故障|有料|可收料|門檻/.test(job.wait_reason)&&job.status==='WAITING';
       const wBox=txt('div','',body,'job-wait'+(job.status==='INTERRUPTED'?' interrupted':isInterlock?' interlock':''));

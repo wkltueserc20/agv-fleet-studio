@@ -441,7 +441,7 @@ fn close_mission(m: &mut Mission, c: &Confirmation) -> Result<Value, String> {
     let lock = state["job_locks"]
         .as_array()
         .and_then(|ls| ls.iter().find(|l| l["job_id"] == m.id));
-    if lock.and_then(|l| l["vehicle_id"].as_str()) != m.robot.as_deref() {
+    if m.custom_map_version.is_none() && lock.and_then(|l| l["vehicle_id"].as_str()) != m.robot.as_deref() {
         return Err("原車資源保留不符，不會移動或停止其他任務的車".into());
     }
     http(RCS, "POST", "/api/job-cancel", json!({"job_id":m.id}))?;

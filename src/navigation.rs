@@ -229,15 +229,18 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
     let Some(port) = vehicle_port(id) else {
         return error(400, "未知車號");
     };
-    if !PARKING_NODES.contains(&target) {
-        return error(400, "模擬復歸僅可選避讓點 P1/P2/P3 或空閒位 I1/I2");
-    }
     let mut s = s.lock().unwrap();
     if s.storage_error.is_some() {
         return error(503, "儲存異常，不允許復歸");
     }
-    let fleet = fleet_states();
-    s.traffic.refresh(&fleet);
+    let custom_map = s.maps.custom_map_id().is_some();
+    if !custom_map && !PARKING_NODES.contains(&target) {
+        return error(400, "模擬復歸僅可選避讓點 P1/P2/P3 或空閒位 I1/I2");
+    }
+    let fleet = map_versions::map_sim::fleet(&s).unwrap_or_else(fleet_states);
+    if !custom_map {
+        s.traffic.refresh(&fleet);
+    }
     let Some(car) = fleet
         .iter()
         .find(|v| v["vehicle_id"] == id && v["online"] == true)
@@ -247,10 +250,10 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
     if !car["execution_fault"].is_null() {
         return error(409, "請先在車端清除故障，保留目前路權");
     }
-    if !s.charging.can_recover(id)||!car["charging"].is_null() {
+    if !custom_map && (!s.charging.can_recover(id)||!car["charging"].is_null()) {
         return error(409,"充電任務仍在進行，保留充電站");
     }
-    if s.job_locks.iter().any(|l|l.vehicle_id==id)
+    if (!custom_map && s.job_locks.iter().any(|l|l.vehicle_id==id))
         || !car["active"].is_null()
         || car["pending_callbacks"] != 0
         || s.tasks
@@ -259,14 +262,18 @@ pub fn recover(s: &Shared<RcsState>, r: &Request) -> Response {
     {
         return error(409, "請先取消車端任務並等待回報送完，才能模擬復歸");
     }
-    let mut blockers = s.traffic.blockers(target, id);
-    blockers.extend(s.roads.conflict(&[target.into()], id));
-    if !blockers.is_empty() {
-        return error(409, &blockers.join("；"));
-    }
-    let position=match http(port, "POST", "/api/sim/position", json!({"node":target})) {
-        Ok(position) if position["current_node"]==target && position["active"].is_null() && position["road_edge"].is_null()=>position,
-        _=>return error(502,"復歸位置尚未確認，保留預約"),
+    let position = if custom_map {
+        car.clone()
+    } else {
+        let mut blockers = s.traffic.blockers(target, id);
+        blockers.extend(s.roads.conflict(&[target.into()], id));
+        if !blockers.is_empty() {
+            return error(409, &blockers.join("；"));
+        }
+        match http(port, "POST", "/api/sim/position", json!({"node":target})) {
+            Ok(position) if position["current_node"]==target && position["active"].is_null() && position["road_edge"].is_null()=>position,
+            _=>return error(502,"復歸位置尚未確認，保留預約"),
+        }
     };
     s.roads.leases.retain(|l| l.vehicle_id != id);
     let done: Vec<String> = s

@@ -11,6 +11,8 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
     let Some(job)=state.jobs.iter_mut().find(|j|j.id==id)else{return error(404,"找不到作業");};
     if job.status=="COMPLETED" {return error(409,"整張作業已完成，不能以取消撤銷已完成的交接");}
     let timestamp=now();
+    let cancel_actor=security::actor_label(r).or_else(|| Some("本機操作".into()));
+    job.canceled_by=cancel_actor.clone();
     if is_map_task_id(&job.id) {
         let jid=job.id.clone();
         let reason=value.reason.filter(|s|!s.trim().is_empty()).unwrap_or_else(||"操作員從待人工確認清單取消結案".into());
@@ -43,7 +45,7 @@ pub(super) fn request(shared: &Shared<Jobs>, r: &Request) -> Response {
     job.cancel_phase=Some("REQUESTED".into());job.status="CANCELING".into();job.paused=false;
     job.wait_reason=Some("已保存取消要求，正在協調車輛與設備；尚未確認停止或解除保留".into());
     job.updated_at=timestamp;
-    job.events.push(json!({"kind":"CANCEL_REQUESTED","at":timestamp,"step":job.step,"message":"收到整張作業取消要求，停止推進正常流程"}));
+    job.events.push(json!({"kind":"CANCEL_REQUESTED","at":timestamp,"step":job.step,"message":format!("收到整張作業取消要求（操作人：{}），停止推進正常流程",cancel_actor.as_deref().unwrap_or("本機操作"))}));
     let response_job=job.clone();save_jobs(&mut state);
     if state.storage_error.is_some(){return error(503,"取消要求保存失敗，請對同一 job_id 重試");}
     let mut response=ok(json!({"job":response_job,"accepted":true,"duplicate":false}));response.code=202;response

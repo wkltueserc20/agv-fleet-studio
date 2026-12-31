@@ -126,7 +126,8 @@ pub fn rcs(shared:&Shared<RcsState>,r:&Request)->Response{
     let related=|t:&Task|t.job_id.as_deref()==Some(&v.job_id)||t.parent_task.as_ref().is_some_and(|id|ids.contains(id));
     if s.tasks.iter().any(|t|related(t)&&!terminal(&t.status)){return error(409,"作業或關聯讓位任務尚未停止");}
     if let Some(id)=&v.vehicle_id {
-        let fleet=fleet_states();s.traffic.refresh(&fleet);
+        let fleet = map_versions::map_sim::fleet(&s).unwrap_or_else(fleet_states);
+        if !custom_map { s.traffic.refresh(&fleet); }
         let Some(car)=fleet.iter().find(|c|c["vehicle_id"]==*id&&c["online"]==true)else{return error(409,"車輛未連線，不能復歸");};
         if !car["active"].is_null()||car["pending_callbacks"]!=0||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000
             ||s.tasks.iter().any(|t|t.assigned_vehicle.as_deref()==Some(id)&&!terminal(&t.status)) {return error(409,"車輛仍在執行、回報未送完或車況過期");}

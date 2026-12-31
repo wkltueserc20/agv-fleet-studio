@@ -92,19 +92,41 @@ pub fn rcs_check(shared:&Shared<RcsState>,r:&Request)->Response{
     if r.source!="wcs"{return error(403,"僅供 WCS 接續核對（來源標頭非正式認證）");}
     let v:Value=match parse(r){Ok(v)=>v,Err(e)=>return e};
     let Some(id)=v["job_id"].as_str().filter(|id|!id.is_empty())else{return error(400,"缺少 job_id");};
-    let fleet=fleet_states();let s=shared.lock().unwrap();
+    let s=shared.lock().unwrap();
+    let fleet = map_versions::map_sim::fleet(&s).unwrap_or_else(fleet_states);
     if s.storage_error.is_some(){return error(503,"RCS 儲存異常");}
     if canceled(&s,id){return error(409,"已取消作業不得接續");}
+    let custom_map = s.maps.custom_map_id().is_some();
     let lock=s.job_locks.iter().find(|l|l.job_id==id);
     if s.tasks.iter().any(|t|t.job_id.as_deref()==Some(id)&&t.status!="COMPLETED"){return error(409,"有未完成或中止的子任務，不能接續");}
     let Some(car_id)=v["vehicle_id"].as_str()else{
         return if lock.is_none()&&!s.tasks.iter().any(|t|t.job_id.as_deref()==Some(id)){ok(json!({"checked_at":now(),"vehicle":null,"retained":false}))}else{error(409,"作業缺少原用車資訊")};
     };
-    if !lock.is_some_and(|l|l.vehicle_id==car_id){return error(409,"原用車保留不符，不能換車接續");}
+    if !custom_map && !lock.is_some_and(|l|l.vehicle_id==car_id){return error(409,"原用車保留不符，不能換車接續");}
     let Some(car)=fleet.iter().find(|c|c["vehicle_id"]==car_id)else{return error(409,"缺少原車車況");};
-    if !fleet_health::session_matches(&s,car){return error(409,"原車重連待核對，無法自動接續");}
+    if !custom_map && !fleet_health::session_matches(&s,car){return error(409,"原車重連待核對，無法自動接續");}
+    let node_matches = if custom_map {
+        let exp = v["expected_node"].as_str().unwrap_or("");
+        let cur = car["current_node"].as_str().unwrap_or("");
+        if exp.is_empty() || cur.is_empty() {
+            false
+        } else if cur.eq_ignore_ascii_case(exp) || format!("TAG_{cur}").eq_ignore_ascii_case(exp) {
+            true
+        } else if let Some(nodes) = s.maps.graph()["nodes"].as_array() {
+            nodes.iter().any(|n| {
+                n["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(cur))
+                    && (n["code"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(exp))
+                        || n["station_code"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(exp))
+                        || n["name"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(exp)))
+            })
+        } else {
+            false
+        }
+    } else {
+        v["expected_node"].as_str().and_then(node).is_some() && car["current_node"]==v["expected_node"]
+    };
     if car["online"]!=true||car["paused"]!=false||!car["execution_fault"].is_null()||!car["active"].is_null()||car["pending_callbacks"]!=0||!car["road_edge"].is_null()
-        ||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000||v["expected_node"].as_str().and_then(node).is_none()||car["current_node"]!=v["expected_node"]{return error(409,"原車須在線、停止於預期站點、未暫停且回報送完；不會設定車輛位置");}
+        ||now().saturating_sub(car["sample_at"].as_u64().unwrap_or(0))>5000||!node_matches{return error(409,"原車須在線、停止於預期站點、未暫停且回報送完；不會設定車輛位置");}
     if s.tasks.iter().any(|t|t.assigned_vehicle.as_deref()==Some(car_id)&&!terminal(&t.status))||s.roads.leases.iter().any(|l|l.vehicle_id==car_id)||s.traffic.leases.iter().any(|l|l.vehicle_id==car_id){return error(409,"原車仍有任務或未確認的道路／站點預約");}
     ok(json!({"checked_at":now(),"vehicle":car,"retained":true}))
 }

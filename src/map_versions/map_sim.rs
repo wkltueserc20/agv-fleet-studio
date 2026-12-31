@@ -1534,6 +1534,8 @@ fn queue_unassigned_task(
                 wait_since: Some(t),
                 timing: TaskTiming::default(),
                 routes: Vec::new(),
+                created_by: None,
+                canceled_by: None,
             });
             log_event(&mut state, &tid, &format!("任務已進入排隊佇列（{display_from} → {to_tag}）：{reason}"));
             save(&mut state);
@@ -1597,6 +1599,8 @@ fn queue_for_ecs_wait(
                 wait_since: Some(t),
                 timing: TaskTiming::default(),
                 routes: Vec::new(),
+                created_by: None,
+                canceled_by: None,
             });
             log_event(&mut state, &tid, &format!("搬運排隊等待 ECS：{reason}"));
             save(&mut state);
@@ -1680,6 +1684,12 @@ fn record_map_task(
             ..TaskTiming::default()
         },
         routes: Vec::new(),
+        created_by: if charge_move || kind == "YIELD" {
+            Some("SYSTEM:RCS".into())
+        } else {
+            None
+        },
+        canceled_by: None,
     });
     log_event(
         state,
@@ -2424,6 +2434,8 @@ fn try_auto_yield_and_queue(
             wait_since: Some(t),
             timing: TaskTiming::default(),
             routes: Vec::new(),
+            created_by: Some("SYSTEM:RCS".into()),
+            canceled_by: None,
         });
         log_event(
             &mut state,
@@ -3200,6 +3212,8 @@ struct ExternalMove {
     priority: Option<String>,
     #[serde(default)]
     job_id: Option<String>,
+    #[serde(default)]
+    created_by: Option<String>,
 }
 
 fn resolve_tag<'a>(version: &'a Version, key: &str) -> Option<&'a str> {
@@ -3257,15 +3271,37 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 120)
         .map(str::to_owned);
+    let actor_opt = security::actor_label(request)
+        .or_else(|| {
+            if security::is_internal_verified(request) {
+                input
+                    .created_by
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 120)
+                    .map(str::to_owned)
+            } else {
+                None
+            }
+        })
+        .or_else(|| Some("本機操作".into()));
     let stamp_job_id = |resp: Response| -> Response {
         if resp.code < 400 {
-            if let Some(ref jid) = job_id_opt {
-                let mut s = shared.lock().unwrap();
-                if let Some(t) = s.tasks.iter_mut().find(|tk| tk.request_id == req_id_copy) {
+            let mut s = shared.lock().unwrap();
+            if let Some(t) = s.tasks.iter_mut().find(|tk| tk.request_id == req_id_copy) {
+                let mut changed = false;
+                if let Some(ref jid) = job_id_opt {
                     if t.job_id.is_none() {
                         t.job_id = Some(jid.clone());
-                        save(&mut s);
+                        changed = true;
                     }
+                }
+                if t.created_by.is_none() {
+                    t.created_by = actor_opt.clone();
+                    changed = true;
+                }
+                if changed {
+                    save(&mut s);
                 }
             }
         }
@@ -3426,9 +3462,17 @@ pub(crate) fn external_move(shared: &Shared<RcsState>, request: &Request) -> Res
         let chg = charging_tags_of(&version_clone).contains(&to_owned) && !is_transport;
         let mut state = shared.lock().unwrap();
         let tid = record_map_task(&mut state, &vid, &req_id_copy, kind, &from_owned, &to_owned, chg, &phase, "EXT");
-        if let Some(ref jid) = job_id_opt {
-            if let Some(t) = state.tasks.iter_mut().find(|tk| tk.id == tid) {
+        if let Some(t) = state.tasks.iter_mut().find(|tk| tk.id == tid) {
+            let mut changed = false;
+            if let Some(ref jid) = job_id_opt {
                 t.job_id = Some(jid.clone());
+                changed = true;
+            }
+            if t.created_by.is_none() {
+                t.created_by = actor_opt.clone();
+                changed = true;
+            }
+            if changed {
                 save(&mut state);
             }
         }

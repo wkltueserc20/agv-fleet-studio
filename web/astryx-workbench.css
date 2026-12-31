@@ -1003,3 +1003,30 @@ details>summary{cursor:pointer}
 @media (prefers-reduced-motion: reduce){
   .motion-nav-highlight,.ui-switch,.ui-switch-thumb{transition:none!important}
 }
+
+/* Universal RBAC UI styles */
+.auth-pill[data-role="admin"]{background:#e6f4ec;border-color:#93cfa9;color:#1d5e3a}
+.auth-pill[data-role="operator"]{background:#eaf2fe;border-color:#9fc1f8;color:#1d4ed8}
+.auth-pill[data-role="viewer"]{background:#f3f4f6;border-color:#d1d5db;color:#4b5563}
+.auth-pill[data-role="guest"]{background:#fff4e0;border-color:#f0c36d;color:#8c5207}
+.rbac-admin-dialog{width:min(680px,94vw)}
+.rbac-me-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line,#d6e1d2);border-radius:8px;background:var(--soft,#f7f9f7);margin-bottom:12px;font-size:13px}
+.rbac-table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px}
+.rbac-table th,.rbac-table td{padding:8px 10px;border-bottom:1px solid var(--line,#e2e8e2);text-align:left;vertical-align:middle}
+.rbac-table th{font-size:11.5px;color:var(--muted,#64748b);font-weight:600}
+.rbac-role-sel{padding:4px 8px;border:1px solid var(--line,#cbd5e1);border-radius:6px;font-size:12px;background:#fff}
+.rbac-row-actions{display:flex;gap:6px;flex-wrap:wrap}
+.rbac-row-actions .button{padding:3px 8px;min-height:26px;font-size:11.5px}
+.rbac-add-form{padding:12px;border:1px solid var(--line,#d6e1d2);border-radius:8px;background:var(--soft,#f7f9f7);display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.rbac-admin-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.rbac-preset-list{margin:8px 0 0;padding-left:20px;line-height:1.8;font-size:12.5px}
+.rbac-gate{position:fixed;inset:0;z-index:9000;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:20px}
+.rbac-gate[hidden]{display:none}
+.rbac-gate-card{max-width:460px;width:100%;background:#fff;border:1px solid var(--line,#d6e1d2);border-radius:14px;padding:24px;box-shadow:0 20px 50px rgba(15,23,42,.22)}
+.rbac-gate-card h2{margin:6px 0 10px;font-size:19px}
+.rbac-gate-card p{margin:0 0 18px;font-size:13.5px;color:var(--muted,#475569);line-height:1.6}
+.rbac-gate-actions{display:flex;gap:10px;flex-wrap:wrap}
+body.rbac-readonly .job-cancel-btn,body.rbac-readonly button.cancel,body.rbac-readonly #order-panel button[type="submit"]{opacity:.45;pointer-events:none}
+.auth-pill[data-role="fleet_eng"]{background:#ede9fe;border-color:#c4b5fd;color:#5b21b6}
+.auth-pill[data-role="equipment_eng"]{background:#fef3c7;border-color:#fcd34d;color:#92400e}
+.auth-pill[data-role="supervisor"]{background:#e0f2fe;border-color:#7dd3fc;color:#0369a1}

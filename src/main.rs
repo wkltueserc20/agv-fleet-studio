@@ -126,6 +126,7 @@ fn theme_asset(request: &Request) -> Option<Response> {
         "/assets/vendor/number-flow/plugins.mjs" => Some(include_bytes!("../web/vendor/number-flow/plugins.mjs")),
         "/assets/vendor/motion/motion.mjs" => Some(include_bytes!("../web/vendor/motion/motion.mjs")),
         "/assets/ui-motion.mjs" => Some(include_bytes!("../web/ui-motion.mjs")),
+        "/assets/ui-auth.mjs" => Some(include_bytes!("../web/ui-auth.mjs")),
         _ => None,
     };
     if let Some(body) = js_asset {
@@ -224,6 +225,10 @@ struct Task {
     timing: TaskTiming,
     #[serde(default)]
     routes: Vec<navigation::RouteGrant>,
+    #[serde(default)]
+    created_by: Option<String>,
+    #[serde(default)]
+    canceled_by: Option<String>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct TaskTiming {
@@ -940,9 +945,18 @@ fn http_vehicle_response(vid: &str, method: &str, path: &str, body: Value) -> Re
     http_response_addr(addr, method, path, body)
 }
 fn http_response(port: u16, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
-    http_response_addr(deployment::connect(port), method, path, body)
+    http_response_addr_with_actor(deployment::connect(port), method, path, body, None)
 }
 fn http_response_addr(addr: std::net::SocketAddr, method: &str, path: &str, body: Value) -> Result<(u16, Value), String> {
+    http_response_addr_with_actor(addr, method, path, body, None)
+}
+fn http_response_addr_with_actor(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    body: Value,
+    actor: Option<&str>,
+) -> Result<(u16, Value), String> {
     let mut s =
         TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(3)))
@@ -957,7 +971,11 @@ fn http_response_addr(addr: std::net::SocketAddr, method: &str, path: &str, body
     let token_header = security::internal_token()
         .map(|t| format!("X-Internal-Token: {t}\r\n"))
         .unwrap_or_default();
-    write!(s,"{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\n{token_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
+    let actor_header = actor
+        .filter(|a| !a.is_empty())
+        .map(|a| format!("X-Actor-Label: {a}\r\n"))
+        .unwrap_or_default();
+    write!(s,"{method} {path} HTTP/1.1\r\nHost: {addr}\r\nX-Lab-Source: {}\r\n{token_header}{actor_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",ROLE.get().map(String::as_str).unwrap_or("test"),b.len()).map_err(|e|e.to_string())?;
     s.write_all(&b).map_err(|e| e.to_string())?;
     let mut bytes = vec![];
     std::io::Read::by_ref(&mut s)
@@ -979,7 +997,8 @@ fn http_response_addr(addr: std::net::SocketAddr, method: &str, path: &str, body
 }
 fn proxy(port: u16, r: &Request) -> Response {
     let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
-    match http_response(port, &r.method, &r.path, body) {
+    let actor = security::actor_label(r);
+    match http_response_addr_with_actor(deployment::connect(port), &r.method, &r.path, body, actor.as_deref()) {
         Ok((code, v)) => {
             let mut response = ok(v);
             response.code = code;
@@ -1349,6 +1368,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
             } else {
                 "NORMAL".into()
             };
+            let actor = security::actor_label(r).or_else(|| Some("本機操作".into()));
             let t = Task {
                 charge_move: false,
                 kind: n.kind,
@@ -1375,9 +1395,11 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 wait_since: None,
                 timing: TaskTiming::default(),
                 routes: vec![],
+                created_by: actor.clone(),
+                canceled_by: None,
             };
             s.tasks.push(t.clone());
-            log_event(&mut s, &t.id, "介接服務已建立任務，進入 RCS 佇列");
+            log_event(&mut s, &t.id, &format!("介接服務已建立任務（操作人：{}），進入 RCS 佇列", actor.as_deref().unwrap_or("本機操作")));
             save(&mut s);
             if s.storage_error.is_some() {
                 return error(503, "任務儲存失敗；請用相同請求編號重試，勿另建任務。");
@@ -1486,8 +1508,17 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
         }
         _ if r.method == "POST" && r.path.starts_with("/api/cancel/") => {
             let id = r.path.trim_start_matches("/api/cancel/");
+            let cancel_actor = security::actor_label(r).or_else(|| Some("本機操作".into()));
             if is_map_task_id(id) {
-                return map_versions::map_sim::cancel_task(s, id);
+                let resp = map_versions::map_sim::cancel_task(s, id);
+                if resp.code < 400 {
+                    let mut st = s.lock().unwrap();
+                    if let Some(t) = st.tasks.iter_mut().find(|tk| tk.id == id) {
+                        t.canceled_by = cancel_actor;
+                        save(&mut st);
+                    }
+                }
+                return resp;
             }
             let assigned_port;
             {
@@ -1495,6 +1526,7 @@ fn rcs_handler(s: &Shared<RcsState>, r: &Request) -> Response {
                 let Some(i) = s.tasks.iter().position(|t| t.id == id) else {
                     return error(404, "找不到任務");
                 };
+                s.tasks[i].canceled_by = cancel_actor.clone();
                 let cancel_uncertain=s.tasks[i].status=="INTERRUPTED"
                     && s.tasks[i].job_id.as_deref().is_some_and(|job|workflow::canceled(&s,job));
                 if terminal(&s.tasks[i].status) && !cancel_uncertain {
@@ -2131,6 +2163,22 @@ fn serve(
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(pw) = args
+        .windows(2)
+        .find(|w| w[0] == "--reset-admin")
+        .map(|w| w[1].as_str())
+    {
+        match security::reset_admin_password(pw) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("重設失敗：{err}");
+                std::process::exit(1);
+            }
+        }
+    }
     let role = args
         .windows(2)
         .find(|w| w[0] == "--role")

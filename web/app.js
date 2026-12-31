@@ -649,6 +649,8 @@ function render(s){
         created_at:j.created_at||0,
         timing:{completed_at:j.status==='COMPLETED'?j.updated_at:null},
         cancel_requested_at:j.cancel_requested_at||null,
+        created_by:j.created_by||null,
+        canceled_by:j.canceled_by||null,
       };
     });
   const topRcsTasks=rcsTasks.filter(t=>!histAttachedTaskIds.has(t.id));
@@ -659,7 +661,7 @@ function render(s){
   const scopedTasks=tasks.filter(t=>{
     if(dateVal&&labTime(t.created_at).slice(0,10)!==dateVal)return false;
     if(queryVal){
-      const hay=[t.id,t.from,t.to,stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle,t.status,t.phase,t.note].join(' ').toLowerCase();
+      const hay=[t.id,t.from,t.to,stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle,t.status,t.phase,t.note,t.created_by,t.canceled_by].join(' ').toLowerCase();
       if(!hay.includes(queryVal))return false;
     }
     return true;
@@ -698,6 +700,8 @@ function render(s){
     const tr=document.createElement('tr');const id=document.createElement('td');id.textContent=t.id;if(t.priority==='URGENT'){const ub=document.createElement('span');ub.className='badge urgent';ub.textContent='急單';id.append(ub);}const when=document.createElement('small');when.textContent=labTime(t.created_at);id.append(when);const kindRow=document.createElement('div');kindRow.className='kind-inline-row';kindRow.append(taskKindPill(t.kind,t.job_id,t.charge_move));if(t.kind==='YIELD'&&t.parent_task){const pm=document.createElement('small');pm.textContent='原任務 '+t.parent_task;kindRow.append(pm);}else if(t.kind==='MOVE'&&t.job_id){const jm=document.createElement('small');jm.textContent=t.job_id;kindRow.append(jm);}id.append(kindRow);
     const route=document.createElement('td');route.textContent=stationDisplayName(t.from)+' → '+stationDisplayName(t.to);
     const car=document.createElement('td');car.textContent=t.assigned_vehicle||'尚未指派／舊版未記錄';
+    if(t.created_by){const cb=document.createElement('small');cb.textContent='提出：'+t.created_by;car.append(cb);}
+    if(t.canceled_by){const xb=document.createElement('small');xb.textContent='取消：'+t.canceled_by;car.append(xb);}
     const state=document.createElement('td');const badge=document.createElement('span');badge.className='badge '+t.status;badge.textContent=labels[t.status]||t.status;const phase=document.createElement('small');phase.textContent=(t.wait_reason||(t.kind==='MOVE'&&t.job_id&&t.status==='COMPLETED'?'作業移動子任務到站':t.phase))+' · '+t.progress+'%';state.append(badge,phase);if(t.note){const n=document.createElement('small');n.textContent=t.note;state.append(n);}
     const action=document.createElement('td');const actRow=document.createElement('div');actRow.className='kind-inline-row';const trk=document.createElement('button');trk.className='button';trk.type='button';trk.style.cssText='padding:3px 8px;min-height:26px;font-size:11.5px';trk.textContent='追蹤';trk.onclick=()=>{if(t._isWcs){if(typeof trackWorkflow==='function')trackWorkflow(t.id);}else if(typeof trackTask==='function'){trackTask(t.id);}if(typeof setView==='function')setView('tracking',true);};actRow.append(trk);if(['QUEUED','RUNNING','DISPATCHING'].includes(t.status)&&!(t._isWcs&&t.cancel_requested_at)){const b=document.createElement('button');b.className='cancel';b.type='button';b.textContent='取消';b.disabled=t.status==='DISPATCHING';b.onclick=async()=>{b.disabled=true;try{if(t._isWcs){await api('/api/jobs/'+encodeURIComponent(t.id)+'/cancel',{reason:'操作員從歷史與日誌取消整張作業'});message('已送出 WCS 作業取消：'+t.id);if(typeof refreshWorkflow==='function')await refreshWorkflow();}else{await api('/api/cancel/'+encodeURIComponent(t.id),{});message('已送出取消：'+t.id);}}catch(e){message(e.message,true);}await pollOnce();};actRow.append(b);}action.append(actRow);
     if(t.wait_reason){const w=document.createElement('small');w.textContent='開始等待：'+labTime(t.wait_since);state.append(w);}tr.append(id,route,car,state,action);$('tasks').append(tr);
@@ -1353,48 +1357,7 @@ if(swapBtn){
     }
   };
 }
-(function initAuthUi(){
-  const pill=$('auth-pill'),dialog=$('auth-dialog'),form=$('auth-login-form');
-  if(!pill||!dialog||!form)return;
-  let currentOp=null;
-  const refreshMe=async()=>{
-    try{
-      const data=await api('/api/auth/me');
-      if(!data.auth_enabled){pill.hidden=true;return;}
-      pill.hidden=false;
-      currentOp=data.operator||null;
-      pill.textContent=currentOp?`${currentOp.username} (${currentOp.role}) · 登出`:'操作員登入';
-    }catch{pill.hidden=true;}
-  };
-  pill.onclick=async()=>{
-    if(currentOp){
-      if(!window.confirm(`確定登出 ${currentOp.username}？`))return;
-      try{await api('/api/auth/logout',{});showToast('已登出操作員帳號。');}
-      catch(e){showToast(e.message,true);}
-      await refreshMe();
-    }else{
-      $('auth-dialog-error').textContent='';
-      $('auth-password').value='';
-      dialog.showModal();
-      $('auth-username').focus();
-    }
-  };
-  $('auth-dialog-close').onclick=()=>dialog.close();
-  $('auth-dialog-cancel').onclick=()=>dialog.close();
-  form.onsubmit=async e=>{
-    e.preventDefault();
-    const errEl=$('auth-dialog-error'),submitBtn=$('auth-dialog-submit');
-    errEl.textContent='';submitBtn.disabled=true;
-    try{
-      await api('/api/auth/login',{username:$('auth-username').value.trim(),password:$('auth-password').value});
-      dialog.close();
-      showToast('操作員登入成功。');
-      await refreshMe();
-    }catch(err){errEl.textContent=err.message;}
-    finally{submitBtn.disabled=false;}
-  };
-  refreshMe();
-})();
+// Auth UI is managed globally by /assets/ui-auth.mjs across all 7 services.
 
 // Deadlock unlock, CSV export, and 1-click EBD scenario test runners
 const unlockBtn=$('unlock-deadlock-btn');
@@ -1424,17 +1387,17 @@ if(exportCsvBtn){
       if(!stOk)return false;
       if(dateVal&&labTime(t.created_at).slice(0,10)!==dateVal)return false;
       if(queryVal){
-        const hay=[t.id,t.from,t.to,stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle,t.status,t.phase,t.note].join(' ').toLowerCase();
+        const hay=[t.id,t.from,t.to,stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle,t.status,t.phase,t.note,t.created_by,t.canceled_by].join(' ').toLowerCase();
         if(!hay.includes(queryVal))return false;
       }
       return true;
     });
     if(!tasks.length){showToast('目前篩選條件下沒有任務紀錄可匯出。',true);return;}
     const esc=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
-    const header=['任務編號','類型','優先權','起點','終點','車輛','狀態','進度%','建立時間','完成時間','耗時秒數','說明'];
+    const header=['任務編號','類型','優先權','起點','終點','車輛','提出人','取消人','狀態','進度%','建立時間','完成時間','耗時秒數','說明'];
     const rows=tasks.map(t=>{
       const sec=(t.timing?.completed_at&&t.created_at)?((t.timing.completed_at-t.created_at)/1000).toFixed(1):'';
-      return [t.id,t.kind,t.priority||'NORMAL',stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle||'',t.status,t.progress,labTime(t.created_at),t.timing?.completed_at?labTime(t.timing.completed_at):'',sec,t.phase].map(esc).join(',');
+      return [t.id,t.kind,t.priority||'NORMAL',stationDisplayName(t.from),stationDisplayName(t.to),t.assigned_vehicle||'',t.created_by||'',t.canceled_by||'',t.status,t.progress,labTime(t.created_at),t.timing?.completed_at?labTime(t.timing.completed_at):'',sec,t.phase].map(esc).join(',');
     });
     const csv='\uFEFF'+[header.map(esc).join(','),...rows].join('\r\n');
     const a=document.createElement('a');

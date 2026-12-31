@@ -112,6 +112,8 @@ pub fn plan(s: &mut RcsState, parent: usize, target: &str, requester: &str) -> S
             wait_since: None,
             timing: TaskTiming::default(),
             routes: vec![],
+            created_by: Some("SYSTEM:RCS".into()),
+            canceled_by: None,
         };
         // Reserve the waiting point before dispatch so two relocations cannot select it.
         s.traffic.leases.push(traffic::Lease {

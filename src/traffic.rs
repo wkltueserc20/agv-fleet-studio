@@ -380,6 +380,8 @@ pub fn demo(s: &Shared<RcsState>) -> Response {
         routes: vec![],
         wait_reason: None,
         wait_since: None,
+        created_by: Some("SYSTEM:DEMO".into()),
+        canceled_by: None,
     };
     s.tasks.push(t.clone());
     s.auto_dispatch = true;

@@ -144,6 +144,8 @@ struct Job {
     #[serde(default)] wait_deadline_at: Option<u64>,
     #[serde(default)] alarm: Option<limits::Alarm>,
     #[serde(default)] attention_since: Option<u64>,
+    #[serde(default)] created_by: Option<String>,
+    #[serde(default)] canceled_by: Option<String>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Jobs {
@@ -515,6 +517,7 @@ fn step_custom_map(job: &mut Job, version_id: u64, busy_vehicles: &std::collecti
                         "priority": "NORMAL",
                         "request_id": req_id,
                         "job_id": job.id,
+                        "created_by": job.created_by.clone().unwrap_or_else(|| "WCS".into()),
                         "kind": "MOVE",
                         "from": "",
                         "to": target
@@ -834,6 +837,8 @@ fn jobs_handler(r: &Request) -> Response {
             wait_deadline_at: None,
             alarm: None,
             attention_since: (v.status == "INTERRUPTED").then_some(t),
+            created_by: Some("RCS:SYNC".into()),
+            canceled_by: None,
         };
         s.jobs.push(job.clone());
         save_jobs(&mut s);
@@ -885,7 +890,9 @@ fn jobs_handler(r: &Request) -> Response {
         }
         if s.storage_error.is_some(){return error(503,"WCS 儲存異常");}
         if s.jobs.len()>=10000{return error(409,"作業數量達上限");}
-        let mut job=Job{id:format!("JOB-{}-{}",now(),s.jobs.len()+1),request_id:n.request_id,from:n.from,to:n.to,requested_vehicle:n.requested_vehicle,vehicle_id:None,status:"QUEUED".into(),step:"WAIT_SOURCE".into(),paused:false,loaded:false,created_at:now(),updated_at:now(),wait_reason:None,task_ids:vec![],events:vec![json!({"at":now(),"step":"WAIT_SOURCE","message":"介接服務已建立整張作業，等待來源設備"})],cancel_requested_at:None,cancel_deadline_at:None,canceled_at:None,cancel_reason:None,cancel_phase:None,cancel_requires_review:false,cancel_evidence:Value::Null,cancel_verify_since:None,recovery:None,continuations:vec![],timeout_policy:s.policy.clone(),wait_started_at:None,wait_deadline_at:None,alarm:None,attention_since:None};
+        let actor = security::actor_label(r).or_else(|| Some("本機操作".into()));
+        let actor_txt = actor.as_deref().unwrap_or("本機操作");
+        let mut job=Job{id:format!("JOB-{}-{}",now(),s.jobs.len()+1),request_id:n.request_id,from:n.from,to:n.to,requested_vehicle:n.requested_vehicle,vehicle_id:None,status:"QUEUED".into(),step:"WAIT_SOURCE".into(),paused:false,loaded:false,created_at:now(),updated_at:now(),wait_reason:None,task_ids:vec![],events:vec![json!({"at":now(),"step":"WAIT_SOURCE","message":format!("介接服務已建立整張作業（操作人：{actor_txt}），等待來源設備")})],cancel_requested_at:None,cancel_deadline_at:None,canceled_at:None,cancel_reason:None,cancel_phase:None,cancel_requires_review:false,cancel_evidence:Value::Null,cancel_verify_since:None,recovery:None,continuations:vec![],timeout_policy:s.policy.clone(),wait_started_at:None,wait_deadline_at:None,alarm:None,attention_since:None,created_by:actor,canceled_by:None};
         limits::enter(&mut job,"WAIT_SOURCE");
         s.jobs.push(job.clone());save_jobs(&mut s);
         if s.storage_error.is_some(){return error(503,"作業保存失敗，請用原 request_id 重試");}

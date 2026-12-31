@@ -433,6 +433,8 @@ fn add_move(state: &mut RcsState, cycle: &Cycle, from: &str, to: &str, phase: &s
         wait_since: None,
         timing: TaskTiming::default(),
         routes: vec![],
+        created_by: Some("SYSTEM:RCS".into()),
+        canceled_by: None,
     });
     id
 }

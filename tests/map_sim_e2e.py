@@ -627,7 +627,69 @@ def main():
         wait(lambda: v1_get().get('status') == 'COMPLETED', f'v1 3-step mission {v1_code} completed', seconds=45)
         final_v1 = v1_get()
         assert final_v1.get('currentStep') == 3, f'Expected currentStep=3, got {final_v1}'
-        print(f'PASS 10/10: /api/v1/missions custom-map 3-step multi-step ({v1_code}) verified', flush=True)
+        assert final_v1.get('submittedBy') == 'MCS:e2e-mcs', f'Expected submittedBy=MCS:e2e-mcs, got {final_v1}'
+        v1_task_ids = final_v1.get('taskIds') or []
+        assert v1_task_ids and any(t['id'] in v1_task_ids and t.get('created_by') == 'MCS:e2e-mcs' for t in tasks()), (
+            f'Expected RCS child task created_by=MCS:e2e-mcs for {v1_task_ids}'
+        )
+        print(f'PASS 10/11: /api/v1/missions custom-map 3-step multi-step ({v1_code}, created_by=MCS:e2e-mcs) verified', flush=True)
+
+        # ── 11. WCS custom-map WAIT_DEST timeout -> INTERRUPTED -> /continue with same vehicle -> DONE ──
+        reset_clean(ver, rev)
+        call(
+            8215,
+            '/api/policy',
+            {'source_wait_ms': 15000, 'destination_wait_ms': 2000, 'equipment_response_ms': 15000},
+            expected=200,
+        )
+        set_ecs(p_code, material_ready=True, can_receive=False, fault=False)
+        set_ecs(d_code, material_ready=False, can_receive=False, fault=False)
+        _, cjob_resp = call(
+            8215,
+            '/api/jobs',
+            {'request_id': rid('wcs-cont'), 'from': p_code, 'to': d_code, 'requested_vehicle': None},
+            expected=201,
+        )
+        cjob_id = cjob_resp['job']['id']
+        wait(
+            lambda: any(
+                j['id'] == cjob_id and j['status'] == 'INTERRUPTED' and j['step'] == 'WAIT_DEST'
+                for j in wcs_jobs()
+            ),
+            f'WCS job {cjob_id} timed out at WAIT_DEST into INTERRUPTED',
+            seconds=45,
+        )
+        # Clear destination can_receive and continue with the SAME vehicle
+        set_ecs(d_code, material_ready=False, can_receive=True, fault=False)
+        call(
+            8215,
+            f'/api/jobs/{cjob_id}/continue',
+            {
+                'request_id': rid('cont-confirm'),
+                'operator': 'e2e-supervisor',
+                'note': 'destination cleared, continue same vehicle',
+                'equipment_ready': True,
+                'vehicle_stopped': True,
+                'cargo_confirmed': True,
+                'interaction_result': None,
+            },
+            expected=202,
+        )
+        wait(
+            lambda: any(
+                j['id'] == cjob_id and j['status'] == 'COMPLETED' and j['step'] == 'DONE'
+                for j in wcs_jobs()
+            ),
+            f'WCS job {cjob_id} continued on custom map and completed DONE',
+            seconds=45,
+        )
+        call(
+            8215,
+            '/api/policy',
+            {'source_wait_ms': 300000, 'destination_wait_ms': 300000, 'equipment_response_ms': 120000},
+            expected=200,
+        )
+        print(f'PASS 11/11: WCS custom-map INTERRUPTED -> /continue (same vehicle) -> DONE ({cjob_id}) verified', flush=True)
         print('ALL MAP-SIM E2E CHECKS PASSED!', flush=True)
     finally:
         for proc in processes.values():

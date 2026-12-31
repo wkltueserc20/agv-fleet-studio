@@ -210,6 +210,7 @@ fn mission_json(m: &Mission) -> Value {
         "updatedAt":iso(m.updated),"finishedAt":m.finished.map(iso),"errorMessage":m.error,
         "steps":m.plan.steps,"resolvedNode":m.resolved,"phase":m.stage,"loaded":m.loaded,
         "cancelMode":m.cancel,"cancelReason":m.cancel_reason,"internalJobId":m.id,"taskIds":m.tasks,
+        "submittedBy":format!("MCS:{}",m.client),
         "reviewState":m.reviews.last().map(|a|a.state.as_str())})
 }
 fn emit(s: &mut Store, m: &Mission, kind: &str, message: &str) {
@@ -1298,10 +1299,12 @@ fn advance_custom_map(
                 .clone();
             let priority = if m.plan.priority >= 80 { "URGENT" } else { "NORMAL" };
             let requested_vehicle = m.plan.robot_ids.first().cloned();
+            let mcs_actor = format!("MCS:{}", m.client);
             let body = if m.plan.steps.len() == 2 {
                 json!({
                     "version": ver,
                     "request_id": req_id,
+                    "created_by": mcs_actor,
                     "kind": "TRANSPORT",
                     "from": m.plan.steps[0].target.code,
                     "to": m.plan.steps[1].target.code,
@@ -1312,6 +1315,7 @@ fn advance_custom_map(
                 json!({
                     "version": ver,
                     "request_id": req_id,
+                    "created_by": mcs_actor,
                     "kind": "MOVE",
                     "from": "",
                     "to": m.plan.steps[0].target.code,
@@ -1476,6 +1480,7 @@ fn advance_custom_map_multistep(
                 "version": ver,
                 "request_id": step_req_id,
                 "job_id": m.id,
+                "created_by": format!("MCS:{}", m.client),
                 "kind": "MOVE",
                 "from": "",
                 "to": step.target.code,
